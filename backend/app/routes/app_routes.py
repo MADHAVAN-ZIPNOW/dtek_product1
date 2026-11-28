@@ -27,6 +27,14 @@ public = APIRouter(tags=["phone-app-download"])  # the download link and the ins
 DOWNLOADS = Path(os.getenv("DOWNLOADS_DIR") or Path(__file__).resolve().parents[3] / "downloads")
 _limiter = RateLimiter(max_requests=12, window_seconds=60)  # sign-in / sign-up attempts per address
 _limiter_chat = RateLimiter(max_requests=20, window_seconds=60)  # chat messages per person
+
+
+def looks_like_audio(head: bytes) -> bool:
+    """The first bytes of the common audio containers: MP4/M4A/3GP, MP3, WAV, Ogg/Opus, AMR, FLAC, WebM, AAC."""
+    return (head[4:8] == b"ftyp" or head[:3] == b"ID3" or head[:4] in (b"RIFF", b"OggS", b"fLaC", b"\x1aE\xdf\xa3") or head[:5] == b"#!AMR"
+            or (len(head) > 1 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0))
+
+
 AUDIO_TYPES = (".m4a", ".mp3", ".aac", ".wav", ".amr", ".ogg", ".opus", ".3gp", ".mp4", ".flac", ".webm")
 
 
@@ -115,14 +123,20 @@ async def upload_call(
 ) -> dict:
     """The phone sends one recorded call. Returns at once; the text, notes, files and WhatsApp message are made in the background."""
     ext = Path(audio.filename or "").suffix.lower()
-    if ext not in AUDIO_TYPES:
-        raise HTTPException(status_code=422, detail="That is not an audio recording.")
+    ctype = (audio.content_type or "").lower()
     agent = request.app.state.calls
     workdir = Path(tempfile.mkdtemp(prefix="call-"))
-    path, size, cap = workdir / f"call{ext}", 0, settings.meeting_upload_max_mb * 1024 * 1024
+    path, size, cap = workdir / "call.bin", 0, settings.meeting_upload_max_mb * 1024 * 1024
     try:
         with path.open("wb") as out:
+            first = True
             while chunk := await audio.read(1024 * 1024):
+                if first:
+                    first = False
+                    # Phones name recordings in all sorts of ways (dates with dots, no extension, odd types). Accept it if the name, the
+                    # declared type OR the first bytes say audio: ffmpeg works out the real format from the content, never from the name.
+                    if ext not in AUDIO_TYPES and not ctype.startswith(("audio/", "video/")) and not looks_like_audio(chunk):
+                        raise HTTPException(status_code=422, detail=f"That is not an audio recording ({ext or ctype or 'unknown type'}).")
                 size += len(chunk)
                 if size > cap:
                     raise HTTPException(status_code=413, detail="That recording is too large.")

@@ -13,6 +13,7 @@ from app.routes import app_routes
 from app.services import call_agent, call_files, speech_groq
 from app.services.app_users import UserStore
 from app.services.call_agent import CallAgent, CallStore
+from app.services.rate_limit import RateLimiter
 from app.services.storage import FileStorage
 
 ROWS = json.dumps([
@@ -38,6 +39,7 @@ def world(tmp_path, monkeypatch):
         return [{"speaker": "", "text": "Let us do a weekly demo. Budget approved. Ravi will send the quote.", "offset": 0}]
 
     monkeypatch.setattr(speech_groq, "transcribe", fake_transcribe)
+    monkeypatch.setattr(app_routes, "_limiter", RateLimiter(max_requests=1000, window_seconds=60))  # each test starts with a fresh rate limit
     monkeypatch.setattr(call_agent, "find_ffmpeg", lambda *a, **k: "ffmpeg")
     jarvis_seen = []
 
@@ -153,7 +155,7 @@ def test_whatsapp_tone_and_delete(world):
 def test_bad_uploads_are_refused(world):
     client, _, _ = world
     h = sign_up(client)
-    assert client.post("/api/app/calls", headers=h, files=audio("evil.exe", b"x")).status_code == 422
+    assert client.post("/api/app/calls", headers=h, files={"audio": ("evil.exe", io.BytesIO(b"MZ-not-audio"), "application/octet-stream")}).status_code == 422
     assert client.post("/api/app/calls", headers=h, files=audio("c.m4a", b"")).status_code == 422
     assert client.post("/api/app/calls", headers=h, files=audio("c.m4a", b"x" * (6 * 1024 * 1024))).status_code == 413
 
@@ -215,3 +217,17 @@ def test_app_update_check_download_and_install_page(world, tmp_path, monkeypatch
     (tmp_path / "DTEK.apk").unlink()
     assert client.get("/api/app/version").json()["available"] is False  # nothing published: the app offers no update
     assert client.get("/download/DTEK.apk").status_code == 404
+
+
+def test_recordings_with_odd_names_are_accepted_by_type_or_content(world):
+    client, _, _ = world
+    h = sign_up(client)
+    # a name that is only a date with dots (no real extension), declared as audio
+    r = client.post("/api/app/calls", headers=h, files={"audio": ("call.2026_17-45", io.BytesIO(b"fake"), "audio/mp4")})
+    assert r.status_code == 202
+    # no name, no type, but the bytes are an MP4/M4A container
+    r = client.post("/api/app/calls", headers=h, files={"audio": ("rec", io.BytesIO(b"\x00\x00\x00\x18ftypM4A " + b"x" * 20), "application/octet-stream")})
+    assert r.status_code == 202
+    # and a file that is not audio at all is still refused, with the reason
+    bad = client.post("/api/app/calls", headers=h, files={"audio": ("notes.txt", io.BytesIO(b"hello world"), "text/plain")})
+    assert bad.status_code == 422 and "not an audio recording" in bad.json()["detail"]

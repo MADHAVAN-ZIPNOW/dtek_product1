@@ -39,6 +39,10 @@ function orb(size, state = "idle", id = "") {
 }
 const setOrb = (id, state) => { const o = document.getElementById(id); if (o) o.dataset.state = state; };
 
+const EYE = {
+  on: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  off: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.9 17.9A10.9 10.9 0 0 1 12 19c-7 0-11-7-11-7a19.8 19.8 0 0 1 5.1-5.9M9.9 4.2A10.7 10.7 0 0 1 12 4c7 0 11 7 11 7a19.9 19.9 0 0 1-3.2 4.2M14.1 14.1a3 3 0 1 1-4.2-4.2"/><path d="M1 1l22 22"/></svg>',
+};
 const ICON = {
   calls: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>',
   chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg>',
@@ -95,7 +99,7 @@ function renderAuth(mode = "in") {
         <form id="authForm" class="stack" autocomplete="on">
           ${mode === "up" ? `<label class="field">Your name<input class="input" name="name" autocomplete="name" required minlength="2" /></label>` : ""}
           <label class="field">Email<input class="input" name="email" type="email" autocomplete="email" inputmode="email" required /></label>
-          <label class="field">Password${mode === "up" ? " (at least 8 characters)" : ""}<input class="input" name="password" type="password" autocomplete="${mode === "up" ? "new-password" : "current-password"}" required minlength="8" /></label>
+          <label class="field">Password${mode === "up" ? " (at least 8 characters)" : ""}<div class="pw"><input class="input" id="pwIn" name="password" type="password" autocomplete="${mode === "up" ? "new-password" : "current-password"}" required minlength="8" /><button type="button" class="eye" id="eye" aria-label="Show password">${EYE.on}</button></div></label>
           <div class="err" id="authErr"></div>
           <button class="btn primary" id="authBtn">${mode === "in" ? "Sign in" : "Create my account"}</button>
         </form>
@@ -105,6 +109,12 @@ function renderAuth(mode = "in") {
   enableTilt($("#stage"));
   app.querySelectorAll(".seg button").forEach((b) => (b.onclick = () => renderAuth(b.dataset.m)));
   $("#srv").onclick = serverSheet;
+  $("#eye").onclick = () => {
+    const i = $("#pwIn"), show = i.type === "password";
+    i.type = show ? "text" : "password";
+    $("#eye").innerHTML = show ? EYE.off : EYE.on;
+    $("#eye").setAttribute("aria-label", show ? "Hide password" : "Show password");
+  };
   app.querySelectorAll(".input").forEach((i) => (i.onfocus = () => setOrb("authOrb", "listening")));
   $("#authForm").onsubmit = async (e) => {
     e.preventDefault();
@@ -427,9 +437,12 @@ async function troubleshoot() {
 
 // ---------- app updates: a pop-up when a newer version is available ----------
 let updateShown = false, lastUpdateCheck = 0;
+window.__updateResult = (msg) => { const e = document.getElementById("updErr"); if (e) e.textContent = msg; const g = document.getElementById("updGo"); if (g) g.disabled = false; const p = document.getElementById("updProg"); if (p) p.style.display = "none"; };
 window.__updateProgress = (pct) => { const b = document.getElementById("updBar"); if (b) b.style.width = pct + "%"; const t = document.getElementById("updPct"); if (t) t.textContent = pct + "%"; };
 async function checkUpdate(manual) {
-  if (updateShown || (!manual && Date.now() - lastUpdateCheck < 30 * 60 * 1000)) return;
+  let snooze = 0;
+  try { snooze = Number(localStorage.getItem("updSnooze") || 0); } catch (e) { /* storage blocked */ }
+  if (updateShown || (!manual && (Date.now() - lastUpdateCheck < 30 * 60 * 1000 || Date.now() < snooze))) return;
   lastUpdateCheck = Date.now();
   let u;
   try { u = await native("checkUpdate"); } catch (e) { if (manual) toast(e.message); return; }
@@ -446,7 +459,8 @@ async function checkUpdate(manual) {
     ${u.mandatory ? "" : `<button class="btn ghost" id="updLater" style="margin-top:6px">Later</button>`}</div>`;
   document.body.appendChild(s);
   const close = () => { s.remove(); updateShown = false; };
-  if (!u.mandatory) { s.onclick = (e) => { if (e.target === s) close(); }; $("#updLater", s).onclick = close; }
+  const later = () => { try { localStorage.setItem("updSnooze", String(Date.now() + 6 * 3600 * 1000)); } catch (e) { /* storage blocked */ } close(); };  // Later = ask again in 6 hours
+  if (!u.mandatory) { s.onclick = (e) => { if (e.target === s) later(); }; $("#updLater", s).onclick = later; }
   $("#updGo", s).onclick = async () => {
     $("#updGo", s).disabled = true; $("#updErr", s).textContent = ""; $("#updProg", s).style.display = "block";
     try {
