@@ -106,6 +106,9 @@ async def analyze(claude: Any, options: Any, lines: list[dict[str, Any]], date: 
     )
     rows = parse_rows(answer)
     if not rows:
+        low = (answer or "").lower()
+        if "limit" in low or "usage" in low or "quota" in low or not low.strip():
+            raise ClaudeCodeError("Claude has reached its usage limit. The admin can switch the Claude account in the web app (Claude tab), then retry this call.")
         raise ClaudeCodeError("Claude did not find any topics to log in that meeting.")
     return rows
 
