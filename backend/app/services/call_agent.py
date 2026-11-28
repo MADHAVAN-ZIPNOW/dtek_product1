@@ -275,7 +275,7 @@ class CallAgent:
             # Whatever the phone recorded (AMR, 3GP, AAC, ...) becomes a small clean MP3 first, the same as for meetings: Groq only takes
             # a few formats and checks the file's type, so the raw recording must never go to it directly.
             mp3 = str(Path(audio_path).with_name("call.mp3"))
-            await extract_audio(audio_path, mp3, ffmpeg)
+            await extract_audio(audio_path, mp3, ffmpeg, clean=True)
             lines = await speech_groq.transcribe(mp3, ffmpeg)
             if not lines:
                 raise RuntimeError("No speech was heard in this recording.")

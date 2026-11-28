@@ -37,7 +37,7 @@ PROMPT_HINT = ("இது தமிழ் மற்றும் English கல�
 
 
 def model() -> str:
-    return os.getenv("GROQ_MODEL", "whisper-large-v3-turbo").strip() or "whisper-large-v3-turbo"
+    return os.getenv("GROQ_MODEL", "whisper-large-v3").strip() or "whisper-large-v3"  # the full model: clearly better than turbo on Tamil
 
 
 def api_key() -> str:
@@ -129,6 +129,9 @@ async def transcribe(audio: str, ffmpeg: str, on_progress: Callable[[float, floa
                 result = await _send(http, path, key)
                 for s in result.get("segments") or []:
                     text = collapse_repeats(str(s.get("text") or "").strip())
+                    # Whisper invents words in silence and noise: drop a part it itself marks as probably-not-speech and not confident
+                    if float(s.get("no_speech_prob") or 0) > 0.6 and float(s.get("avg_logprob") or 0) < -0.8:
+                        continue
                     if text:
                         segs.append((start + float(s.get("start", 0)), start + float(s.get("end", 0)), text))
                 if not result.get("segments") and str(result.get("text") or "").strip():

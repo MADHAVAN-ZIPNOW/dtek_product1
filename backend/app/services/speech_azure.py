@@ -29,10 +29,12 @@ def find_ffmpeg(configured: str = "") -> str | None:
     return configured if configured and Path(configured).is_file() else shutil.which("ffmpeg")
 
 
-async def extract_audio(src: str, dst: str, ffmpeg: str) -> None:
+async def extract_audio(src: str, dst: str, ffmpeg: str, clean: bool = False) -> None:
     """Video or audio in, small mono 16 kHz MP3 out (about 30 MB per hour)."""
+    # clean=True (phone calls): cut rumble and hiss and even out the volume, so the quiet person on the line is heard as well as the loud one
+    voice = ["-af", "highpass=f=100,lowpass=f=7000,dynaudnorm=f=200:g=11"] if clean else []
     proc = await asyncio.create_subprocess_exec(
-        ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "64k", dst,
+        ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", src, "-vn", "-ac", "1", "-ar", "16000", *voice, "-b:a", "64k", dst,
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
     )
     try:
