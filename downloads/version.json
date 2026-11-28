@@ -1,1 +1,1 @@
-{"versionCode": 2, "versionName": "1.0.1", "notes": "Fixes the Start button, new DTEK 3D animation, and the app can now update itself.", "mandatory": false}
+{"versionCode": 3, "versionName": "1.0.2", "notes": "New Troubleshoot screen: shows why a call recording is not picked up, and can treat every new voice recording as a call.", "mandatory": false}

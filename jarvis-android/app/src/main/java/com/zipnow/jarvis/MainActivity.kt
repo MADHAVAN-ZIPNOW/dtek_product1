@@ -188,6 +188,8 @@ class MainActivity : Activity() {
             "openFile" -> { viewOrShare(a.getString("uri"), a.getString("mime"), false); return "{}" }
             "shareFile" -> { viewOrShare(a.getString("uri"), a.getString("mime"), true); return "{}" }
             "whatsapp" -> { openWhatsApp(a.getString("link")); return "{}" }
+            "diagnose" -> return Uploader.diagnose(this).toString()
+            "setAllAudio" -> { Prefs.setAllAudio(this, a.getBoolean("on")); return "{}" }
             "checkUpdate" -> return Updater.check(this).toString()
             "installUpdate" -> {
                 val r = Updater.install(this, a.getString("url")) { pct ->

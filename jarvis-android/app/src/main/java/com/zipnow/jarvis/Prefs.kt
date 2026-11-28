@@ -30,6 +30,14 @@ object Prefs {
     fun lastSeen(c: Context): Long = sp(c).getLong("lastSeen", 0L)
     fun setLastSeen(c: Context, seconds: Long) = sp(c).edit().putLong("lastSeen", seconds).apply()
 
+    /** What the last automatic check did, shown in Troubleshoot. */
+    fun lastRun(c: Context): String = sp(c).getString("lastRun", "") ?: ""
+    fun setLastRun(c: Context, text: String) = sp(c).edit().putString("lastRun", text).apply()
+
+    /** Off by default. When on, every new audio file counts as a call (for phones whose recorder saves under an unusual name). */
+    fun allAudio(c: Context): Boolean = sp(c).getBoolean("allAudio", false)
+    fun setAllAudio(c: Context, on: Boolean) = sp(c).edit().putBoolean("allAudio", on).apply()
+
     private fun set(c: Context, key: String): MutableSet<String> = HashSet(sp(c).getStringSet(key, emptySet()) ?: emptySet())
     private fun putSet(c: Context, key: String, v: Set<String>) = sp(c).edit().putStringSet(key, v).apply()
 

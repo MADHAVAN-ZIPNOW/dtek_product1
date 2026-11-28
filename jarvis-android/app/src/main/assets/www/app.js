@@ -250,7 +250,8 @@ async function loadCalls() {
   if (!l) return;
   const sub = $("#subline");
   if (sub) sub.textContent = calls.length ? calls.length + " call" + (calls.length === 1 ? "" : "s") + " noted" : "Ready for your first call";
-  if (!calls.length) { l.innerHTML = `<div class="glass empty">${orb(90, "idle")}<p style="margin-top:12px"><b>No calls yet.</b></p><p>Make or take a call with call recording on. A minute after it ends, your notes, files and WhatsApp message appear here.</p></div>`; return; }
+  if (!calls.length) { l.innerHTML = `<div class="glass empty">${orb(90, "idle")}<p style="margin-top:12px"><b>No calls yet.</b></p><p>Make or take a call with call recording on. A minute after it ends, your notes, files and WhatsApp message appear here.</p><button class="btn small" id="trouble" style="margin-top:12px">Not showing? Troubleshoot</button></div>`;
+    const tb = $("#trouble"); if (tb) tb.onclick = troubleshoot; return; }
   l.innerHTML = calls.map((c) => {
     const who = esc(c.contact_name || c.phone || "Unknown caller");
     const cnt = c.counts || {};
@@ -362,6 +363,7 @@ async function renderSettings() {
       <div class="setrow"><div class="t"><b>Take notes of my calls</b><small>DTEK picks up each call recording and makes your notes.</small></div><button class="switch ${cfg.watching ? "on" : ""}" id="tWatch" aria-label="Take notes of my calls"></button></div>
       <div class="setrow"><div class="t"><b>Save files automatically</b><small>Excel, Word and PowerPoint go to your folder when notes are ready.</small></div><button class="switch ${cfg.autoSave ? "on" : ""}" id="tAuto" aria-label="Save files automatically"></button></div>
       <div class="setrow"><div class="t"><b>Where my files go</b><small id="fol">${cfg.folder ? esc(cfg.folder) : "Downloads/DTEK"}</small></div><button class="btn small" id="pick">Change</button></div>
+      <div class="setrow"><div class="t"><b>Troubleshoot</b><small>See why a call is not showing up.</small></div><button class="btn small" id="trb">Open</button></div>
       <div class="setrow"><div class="t"><b>Call recorder help</b><small>Steps to turn on your phone's automatic call recording.</small></div><button class="btn small" id="rec">Show</button></div>
     </div>
     <div class="glass pad" style="margin-bottom:12px"><b>Permissions</b>${[["audio", "Audio files"], ["callLog", "Call log"], ["contacts", "Contacts"], ["notifications", "Notifications"], ["battery", "Run in background"]].map(([k, t]) => `<div class="perm"><span class="dot ${p[k] ? "yes" : "no"}">${p[k] ? "✓" : "!"}</span><div class="grow">${t}</div></div>`).join("")}
@@ -374,6 +376,7 @@ async function renderSettings() {
   $("#tAuto").onclick = async (e) => { cfg.autoSave = !cfg.autoSave; await native("setAutoSave", { on: cfg.autoSave }); e.target.classList.toggle("on", cfg.autoSave); };
   $("#pick").onclick = async () => { const r = await native("pickFolder"); cfg.folder = r.folder; $("#fol").textContent = r.folder || "Downloads/DTEK"; };
   $("#rec").onclick = () => renderSetup(2);
+  $("#trb").onclick = troubleshoot;
   $("#perm").onclick = async () => { await native("requestPerms"); await native("batteryExempt").catch(() => {}); renderSettings(); };
   $("#srv2").onclick = serverSheet;
   native("checkUpdate").then((u) => { const v = $("#ver"); if (v) v.textContent = "Version " + u.current + (u.available ? " (new version " + u.versionName + " ready)" : " (newest)"); }).catch(() => {});
@@ -385,6 +388,41 @@ async function signOut(silent) {
   cfg.token = ""; user = null; calls = []; clearInterval(pollTimer);
   if (!silent) toast("Signed out.");
   renderAuth("in");
+}
+
+// ---------- troubleshoot: shows what the phone has and what DTEK can see ----------
+async function troubleshoot() {
+  let d;
+  try { d = await native("diagnose"); } catch (e) { toast(e.message); return; }
+  const ago = (t) => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? "just now" : m < 90 ? m + " min ago" : m < 2880 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " days ago"; };
+  const tips = [];
+  if (!d.hasAudioPermission) tips.push("DTEK is not allowed to see audio files. Open Settings, then Allow missing permissions.");
+  if (!d.watching) tips.push("Call notes are switched off. Turn them on in Settings.");
+  if (d.hasAudioPermission && d.files.length === 0) tips.push("Your phone has no audio files at all, so its call recorder is probably not saving anything. Turn on automatic call recording in the Phone app (Settings, step 3).");
+  const newCall = d.files.filter((f) => f.newer && f.call).length;
+  const newOther = d.files.filter((f) => f.newer && !f.call).length;
+  if (d.files.length && !newCall && newOther) tips.push("Your phone saved a new recording, but its name or folder does not look like a call recording. Turn on \"Treat every new voice recording as a call\" below, then make another call.");
+  if (d.files.length && !d.files.some((f) => f.newer)) tips.push("No audio file has been saved since you started. Make a call, wait for it to end, then press Check now. If nothing appears, your call recorder is not switched on.");
+  if (d.callsSinceStart === 0 && d.hasCallLog) tips.push("DTEK sees no calls since you started. Make a test call of 20 seconds or more.");
+  if (!tips.length && d.pending) tips.push("Your notes are being made. This takes a minute or two.");
+  if (!tips.length) tips.push("Everything looks fine. If a call was recorded, press Check now.");
+  const report = `DTEK ${cfg.brand} ${cfg.model} Android ${d.sdk}\nwatching=${d.watching} allAudio=${d.allAudio} audioPerm=${d.hasAudioPermission} callLog=${d.hasCallLog}\nuploaded=${d.uploaded} pending=${d.pending} callsSinceStart=${d.callsSinceStart}\nlast check: ${d.lastRun}\n` + d.files.map((f) => `${f.path}/${f.name} ${f.size}B ${ago(f.added)} call=${f.call} new=${f.newer}`).join("\n");
+  const s = document.createElement("div");
+  s.className = "sheet";
+  s.innerHTML = `<div class="panel"><div class="grab"></div><h2>Why is nothing showing?</h2>
+    <div class="stack" style="margin-top:10px">${tips.map((t) => `<div class="notice">${esc(t)}</div>`).join("")}</div>
+    <div class="sec"><h3>What DTEK sees</h3>
+      <div class="item">Permissions<small>${d.hasAudioPermission ? "✓" : "✗"} audio files · ${d.hasCallLog ? "✓" : "✗"} call log</small></div>
+      <div class="item">Notes are ${d.watching ? "on" : "off"}<small>Last check: ${esc(d.lastRun || "not yet")}</small></div>
+      <div class="item">Calls since you started: ${d.callsSinceStart}<small>Recordings sent: ${d.uploaded} · being made: ${d.pending}</small></div></div>
+    <div class="sec"><h3>Newest audio on your phone</h3>${d.files.length ? d.files.map((f) => `<div class="item">${esc(f.name)}<small>${esc(f.path)} · ${ago(f.added)} · ${f.call ? "✓ looks like a call" : "not recognised as a call"}${f.newer ? "" : " · older than your start"}</small></div>`).join("") : `<div class="item faint">None.</div>`}</div>
+    <div class="sec"><div class="setrow"><div class="t"><b>Treat every new voice recording as a call</b><small>Use this if your recorder saves under an unusual name. It will also send other voice recordings you make.</small></div><button class="switch ${d.allAudio ? "on" : ""}" id="tAll" aria-label="Treat every new recording as a call"></button></div></div>
+    <div class="row" style="margin-top:12px"><button class="btn" id="dgSync">Check now</button><button class="btn ghost" id="dgCopy">Copy report</button></div></div>`;
+  document.body.appendChild(s);
+  s.onclick = (e) => { if (e.target === s) s.remove(); };
+  $("#tAll", s).onclick = async (e) => { const on = !e.target.classList.contains("on"); await native("setAllAudio", { on }); e.target.classList.toggle("on", on); };
+  $("#dgSync", s).onclick = async () => { try { const r = await native("syncNow"); toast(r.message); } catch (e) { toast(e.message); } s.remove(); loadCalls(); };
+  $("#dgCopy", s).onclick = () => { native("copy", { text: report }); toast("Report copied. Paste it to send it."); };
 }
 
 // ---------- app updates: a pop-up when a newer version is available ----------

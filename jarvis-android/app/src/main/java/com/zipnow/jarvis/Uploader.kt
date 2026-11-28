@@ -31,6 +31,12 @@ object Uploader {
 
     /** One pass: send new recordings, then check the calls still being processed. Returns a short sentence for the screen. */
     fun run(c: Context, force: Boolean = false): String {
+        val msg = runOnce(c, force)
+        Prefs.setLastRun(c, java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date()) + " - " + msg)
+        return msg
+    }
+
+    private fun runOnce(c: Context, force: Boolean): String {
         if (Prefs.token(c).isEmpty()) return "Sign in first."
         if (!force && !Prefs.watching(c)) return "Automatic notes are switched off."
         if (!has(c, audioPermission())) return "Allow access to audio files so DTEK can find your call recordings."
@@ -47,7 +53,8 @@ object Uploader {
         }
     }
 
-    private fun looksLikeCall(path: String, name: String): Boolean {
+    fun looksLikeCall(c: Context, path: String, name: String): Boolean {
+        if (Prefs.allAudio(c)) return true
         val s = (path + "/" + name).lowercase()
         return HINTS.any { s.contains(it) }
     }
@@ -74,7 +81,7 @@ object Uploader {
                 val path = cur.getString(5) ?: ""
                 val pending = Build.VERSION.SDK_INT >= 29 && cur.getInt(6) == 1
                 if (pending || size <= 0 || nowSec - added < 8 || done.contains(id.toString())) continue  // still being written, or already sent
-                if (!looksLikeCall(path, name)) { Prefs.setLastSeen(c, maxOf(Prefs.lastSeen(c), added)); continue }
+                if (!looksLikeCall(c, path, name)) { Prefs.setLastSeen(c, maxOf(Prefs.lastSeen(c), added)); continue }
                 out.add(Rec(id, Uri.withAppendedPath(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id.toString()), name, added, mime))
             }
         }
@@ -182,5 +189,38 @@ object Uploader {
         val n = android.app.Notification.Builder(c, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle(title).setContentText(text).setContentIntent(pi).setAutoCancel(true).build()
         nm.notify(callId.hashCode(), n)
+    }
+
+    /** Everything Troubleshoot shows: what the phone has, what DTEK can see, and what the last check did. */
+    fun diagnose(c: Context): JSONObject {
+        val out = JSONObject()
+        out.put("watching", Prefs.watching(c)).put("allAudio", Prefs.allAudio(c)).put("lastRun", Prefs.lastRun(c))
+            .put("lastSeen", Prefs.lastSeen(c)).put("uploaded", Prefs.uploaded(c).size).put("pending", Prefs.pending(c).size)
+            .put("hasAudioPermission", has(c, audioPermission())).put("hasCallLog", has(c, Manifest.permission.READ_CALL_LOG))
+            .put("brand", Build.MANUFACTURER).put("model", Build.MODEL).put("sdk", Build.VERSION.SDK_INT)
+        val files = org.json.JSONArray()
+        if (has(c, audioPermission())) {
+            val proj = ArrayList(listOf(MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.DATE_ADDED, MediaStore.Audio.Media.SIZE))
+            if (Build.VERSION.SDK_INT >= 29) proj.add(MediaStore.Audio.Media.RELATIVE_PATH) else proj.add(MediaStore.Audio.Media.DATA)
+            c.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, proj.toTypedArray(), null, null, "${MediaStore.Audio.Media.DATE_ADDED} DESC")?.use { cur ->
+                var n = 0
+                while (cur.moveToNext() && n < 8) {
+                    val name = cur.getString(0) ?: ""
+                    val path = (cur.getString(3) ?: "").substringBeforeLast('/', cur.getString(3) ?: "")
+                    files.put(JSONObject().put("name", name).put("path", path).put("added", cur.getLong(1)).put("size", cur.getLong(2))
+                        .put("call", looksLikeCall(c, cur.getString(3) ?: "", name)).put("newer", cur.getLong(1) > Prefs.lastSeen(c)))
+                    n++
+                }
+            }
+        }
+        out.put("files", files)
+        var calls = 0
+        if (has(c, Manifest.permission.READ_CALL_LOG)) {
+            try {
+                c.contentResolver.query(CallLog.Calls.CONTENT_URI, arrayOf(CallLog.Calls.DATE), "${CallLog.Calls.DATE} > ?", arrayOf((Prefs.lastSeen(c) * 1000).toString()), null)?.use { calls = it.count }
+            } catch (e: SecurityException) { /* taken back */ }
+        }
+        out.put("callsSinceStart", calls)
+        return out
     }
 }
