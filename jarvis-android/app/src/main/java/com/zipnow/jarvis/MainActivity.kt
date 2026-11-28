@@ -150,6 +150,27 @@ class MainActivity : Activity() {
                 }
                 return "{}"
             }
+            "openAutoStart" -> {
+                val tries = listOf(
+                    "com.coloros.safecenter" to "com.coloros.safecenter.startupapp.StartupAppListActivity",
+                    "com.oppo.safe" to "com.oppo.safe.permission.startup.StartupAppListActivity",
+                    "com.coloros.safecenter" to "com.coloros.safecenter.permission.startup.StartupAppListActivity",
+                    "com.miui.securitycenter" to "com.miui.permcenter.autostart.AutoStartManagementActivity",
+                    "com.vivo.permissionmanager" to "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
+                    "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity",
+                    "com.huawei.systemmanager" to "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+                    "com.samsung.android.lool" to "com.samsung.android.sm.ui.battery.BatteryActivity",
+                    "com.oneplus.security" to "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity",
+                )
+                runOnUiThread {
+                    var opened = false
+                    for ((pkg, cls) in tries) {
+                        try { startActivity(Intent().setClassName(pkg, cls)); opened = true; break } catch (e: Exception) { /* not this phone */ }
+                    }
+                    if (!opened) startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                }
+                return "{}"
+            }
             "openRecorderSettings" -> return openRecorderSettings().toString()
             "setWatching" -> {
                 val on = a.getBoolean("on")

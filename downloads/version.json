@@ -1,1 +1,1 @@
-{"versionCode": 12, "versionName": "1.0.11", "notes": "No double uploads, short calls still get notes, and the app looks for new calls every time you open it.", "mandatory": false}
+{"versionCode": 13, "versionName": "1.0.12", "notes": "Asks you to keep DTEK running (battery, auto-launch, lock) when you set up, so calls are picked up by themselves.", "mandatory": false}

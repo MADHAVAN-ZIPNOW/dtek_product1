@@ -169,9 +169,9 @@ function brandKey(b) {
 }
 
 function renderSetup(step) {
-  const total = 5;
+  const total = 6;
   const dots = `<div class="steps">${Array.from({ length: total }, (_, i) => `<i class="${i <= step ? "on" : ""}"></i>`).join("")}</div>`;
-  const head = (title, sub) => `<div style="text-align:center">${orb(120, step === 4 ? "success" : "idle", "setOrb")}</div>${dots}<h2 style="text-align:center">${title}</h2><p class="muted" style="text-align:center;line-height:1.5">${sub}</p>`;
+  const head = (title, sub) => `<div style="text-align:center">${orb(120, step === 5 ? "success" : "idle", "setOrb")}</div>${dots}<h2 style="text-align:center">${title}</h2><p class="muted" style="text-align:center;line-height:1.5">${sub}</p>`;
   let body = "";
   if (step === 0) {
     body = `${head("Welcome, " + esc((user && user.name || "").split(" ")[0]), "DTEK listens to your phone calls for you: it writes what was said, finds the ideas, decisions and tasks, makes your files and prepares a WhatsApp message.")}
@@ -196,10 +196,18 @@ function renderSetup(step) {
         <button class="btn" id="pickRec">Choose the call recordings folder</button></div>
       <div class="notice">On a ${esc(cfg.brand || "phone")} it is usually <b>${esc(hint)}</b>. Not sure? Open your file manager, go to Audio, tap a call recording and look at its folder. Choose that folder, then tap <b>Use this folder</b>.</div>
       <button class="btn primary" id="next">${cfg.recFolder ? "Continue" : "Skip for now"}</button>`;
-  } else {
+  } else if (step === 4) {
     body = `${head("Where should your files go?", "Pick a folder in Google Drive, OneDrive, Dropbox or on your phone. Use the account you want. DTEK puts every call's Excel, Word and PowerPoint there.")}
       <div class="glass pad stack"><div id="folderName" class="muted">${cfg.folder ? "Folder: <b>" + esc(cfg.folder) + "</b>" : "No folder chosen yet. Files go to Downloads/DTEK."}</div>
         <button class="btn" id="pick">Choose a folder or account</button></div>
+      <button class="btn primary" id="next">Continue</button>`;
+  } else {
+    body = `${head("Keep DTEK running", "Phones stop apps in the background to save battery. If DTEK is stopped, new calls are not picked up by themselves. Do these 3 things once.")}
+      <div class="glass pad stack">
+        <div><b>1. Battery: no restrictions</b><div class="faint">Tap the button, then choose Allow / No restrictions.</div></div><button class="btn" id="bat">Allow DTEK to run in the background</button>
+        <div><b>2. Auto-launch</b><div class="faint">Turn the switch ON for DTEK, so the phone starts it again if it was closed.</div></div><button class="btn" id="auto">Open auto-launch settings</button>
+        <div><b>3. Lock DTEK in recent apps</b><div class="faint">Open the recent-apps screen, press and hold the DTEK card (or tap its icon), and choose Lock. Then clearing apps will not close DTEK.</div></div>
+      </div>
       <button class="btn green" id="finish">Start taking my call notes</button>`;
   }
   app.innerHTML = `<section class="screen setup">${body}</section>`;
@@ -222,14 +230,17 @@ function renderSetup(step) {
       try { const r = await native("pickRecFolder"); cfg.recFolder = r.folder; $("#recName").innerHTML = r.folder ? "Folder: <b>" + esc(r.folder) + "</b>" : "No folder chosen yet."; $("#next").textContent = r.folder ? "Continue" : "Skip for now"; } catch (e) { toast(e.message); }
     };
   }
-  if (step === 4) {
-    $("#pick").onclick = async () => { const r = await native("pickFolder"); cfg.folder = r.folder; $("#folderName").innerHTML = r.folder ? "Folder: <b>" + esc(r.folder) + "</b>" : "No folder chosen."; };
+  if (step === 5) {
+    $("#bat").onclick = () => native("batteryExempt").catch((e) => toast(e.message));
+    $("#auto").onclick = () => native("openAutoStart").catch((e) => toast(e.message));
     $("#finish").onclick = async () => {
       $("#finish").disabled = true;
       try { await native("setWatching", { on: true }); cfg.watching = true; } catch (e) { toast("Could not switch on call notes: " + e.message); $("#finish").disabled = false; return; }
-      renderHome();  // go on first; the background-permission pop-up must never block the app
-      native("batteryExempt").catch(() => {});
+      renderHome();
     };
+  }
+  if (step === 4) {
+    $("#pick").onclick = async () => { const r = await native("pickFolder"); cfg.folder = r.folder; $("#folderName").innerHTML = r.folder ? "Folder: <b>" + esc(r.folder) + "</b>" : "No folder chosen."; };
   }
 }
 
@@ -425,7 +436,7 @@ async function renderSettings() {
       <div class="setrow"><div class="t"><b>Call recorder help</b><small>Steps to turn on your phone's automatic call recording.</small></div><button class="btn small" id="rec">Show</button></div>
     </div>
     <div class="glass pad" style="margin-bottom:12px"><b>Permissions</b>${[["audio", "Audio files"], ["callLog", "Call log"], ["notifications", "Notifications"], ["battery", "Run in background"]].map(([k, t]) => `<div class="perm"><span class="dot ${p[k] ? "yes" : "no"}">${p[k] ? "✓" : "!"}</span><div class="grow">${t}</div></div>`).join("")}
-      <button class="btn" id="perm" style="margin-top:8px">Allow missing permissions</button></div>
+      <button class="btn" id="perm" style="margin-top:8px">Allow missing permissions</button><button class="btn" id="keep" style="margin-top:8px">Keep DTEK running (battery, auto-launch, lock)</button></div>
     <div class="glass pad"><div class="setrow"><div class="t"><b>Server</b><small>${esc(cfg.server)}</small></div><button class="btn small" id="srv2">Change</button></div></div>
     <div class="glass pad" style="margin-bottom:12px"><div class="setrow"><div class="t"><b>App version</b><small id="ver">DTEK</small></div><button class="btn small" id="upd">Check for update</button></div></div>
     <p class="faint" style="text-align:center;margin:14px 0">DTEK 1.0 · Only call recordings are read. Nothing is sent without your account.</p>`;
@@ -437,6 +448,7 @@ async function renderSettings() {
   $("#trb").onclick = troubleshoot;
   $("#pickRec2").onclick = async () => { try { const r = await native("pickRecFolder"); cfg.recFolder = r.folder; $("#recf").textContent = r.folder || "Not chosen"; } catch (e) { toast(e.message); } };
   $("#tRec").onclick = async (e) => { cfg.recWatch = !cfg.recWatch; await native("setRecWatch", { on: cfg.recWatch }); e.target.classList.toggle("on", cfg.recWatch); };
+  if ($("#keep")) $("#keep").onclick = () => renderSetup(5);
   $("#perm").onclick = async () => { await native("requestPerms"); await native("batteryExempt").catch(() => {}); renderSettings(); };
   $("#srv2").onclick = serverSheet;
   native("checkUpdate").then((u) => { const v = $("#ver"); if (v) v.textContent = "Version " + u.current + (u.available ? " (new version " + u.versionName + " ready)" : " (newest)"); }).catch(() => {});
