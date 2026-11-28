@@ -27,6 +27,10 @@ MAX_CHUNK_SECONDS = 20 * 60
 TRIES = 5
 
 
+PROMPT_HINT = ("இது தமிழ் மற்றும் English கலந்த phone call. Tamil in Tamil script, but every English word in English letters, never in Tamil "
+               "letters: meeting, deadline, project, sprint, release, client, budget, okay, sure, actually, so, but, because, update, call, mail.")
+
+
 def model() -> str:
     return os.getenv("GROQ_MODEL", "whisper-large-v3-turbo").strip() or "whisper-large-v3-turbo"
 
@@ -67,6 +71,11 @@ async def _split(audio: str, workdir: Path, ffmpeg: str) -> list[tuple[Path, flo
 async def _send(http: httpx.AsyncClient, path: Path, key: str) -> dict[str, Any]:
     """One audio file to Groq, retrying on rate limits (429), server errors and network problems."""
     data = {"model": model(), "response_format": "verbose_json", "temperature": "0"}
+    # A short sample of how the people talk makes Whisper keep English words in English letters inside Tamil sentences, instead of
+    # dropping them or turning them into Tamil spelling. GROQ_PROMPT replaces it; GROQ_PROMPT=off turns it off.
+    hint = os.getenv("GROQ_PROMPT", PROMPT_HINT).strip()
+    if hint and hint.lower() != "off":
+        data["prompt"] = hint[:600]
     # WHISPER_LANGUAGE: not set = English (the old default); set to a code such as "ta" = that language; set but EMPTY (or "auto") = let Whisper
     # detect the language itself (best for meetings that mix Tamil and English).
     language = os.getenv("WHISPER_LANGUAGE")

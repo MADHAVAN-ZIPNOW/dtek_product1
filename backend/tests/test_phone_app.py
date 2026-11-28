@@ -291,3 +291,43 @@ def test_listing_many_calls_uses_one_storage_read():
         agent.new_call({"id": "u"}, {"contact_name": f"P{i}"})
     Counting.gets = 0
     assert len(store.list("u")) == 6 and Counting.items_calls == 1
+
+
+def test_the_powerpoint_is_colourful_and_has_the_conversation(world):
+    from pptx import Presentation
+
+    call = {"title": "Quote and budget", "summary": "Budget approved.", "contact_name": "Ravi", "owner_name": "Madhavan", "started_at": "2026-11-28T10:00:00",
+            "rows": json.loads(ROWS), "dialogue": [{"speaker": "Madhavan", "text": "Shall we do a weekly demo?"}, {"speaker": "Ravi", "text": "Yes, budget approved."}]}
+    deck = Presentation(io.BytesIO(call_files.build_pptx(call)))
+    assert len(deck.slides) >= 6  # title, summary, ideas, decisions, actions, conversation, closing
+    fills = {str(sh.fill.fore_color.rgb) for sl in deck.slides for sh in sl.shapes if sh.shape_type == 1 and sh.fill.type == 1}
+    assert {"8B5CF6", "2FBF55", "FF8A00", "2F7DFF"} <= fills  # a different colour for ideas, decisions, actions and key points
+    words = " ".join(sh.text_frame.text for sl in deck.slides for sh in sl.shapes if sh.has_text_frame)
+    assert "Quote and budget" in words and "Send the quote" in words and "Ravi: Yes, budget approved." in words
+
+
+def test_the_word_file_names_who_said_what(world):
+    from docx import Document
+
+    call = {"title": "T", "summary": "S", "contact_name": "Ravi", "owner_name": "Madhavan", "started_at": "2026-11-28T10:00:00", "rows": [],
+            "dialogue": [{"speaker": "Madhavan", "text": "Hello Ravi"}, {"speaker": "Ravi", "text": "Hello"}]}
+    text = "\n".join(p.text for p in Document(io.BytesIO(call_files.build_docx(call))).paragraphs)
+    assert "Between Madhavan and Ravi" in text and "Madhavan: Hello Ravi" in text and "Ravi: Hello" in text
+
+
+def test_the_conversation_step_keeps_english_words_english_and_names_the_speakers(world):
+    client, app, _ = world
+    seen = {}
+
+    async def spy(prompt, options, timeout=120, sem=None):
+        seen["prompt"] = prompt
+        return json.dumps([{"speaker": "me", "text": "நாளைக்கு meeting இருக்கா?"}, {"speaker": "them", "text": "ஆமா, deadline முடிஞ்சுது"}])
+
+    app.state.calls.claude.run_custom = spy
+    import asyncio
+
+    call = app.state.calls.new_call({"id": "u9", "name": "Madhavan"}, {"contact_name": "Ravi"})
+    turns = asyncio.run(app.state.calls._dialogue(call, "Madhavan", "Ravi", [{"text": "நாளைக்கு மீட்டிங் இருக்கா ஆமா டெட்லைன் முடிஞ்சுது"}]))
+    assert [t["speaker"] for t in turns] == ["Madhavan", "Ravi"]  # "me" and "them" become the real names
+    assert "meeting, deadline, okay" in seen["prompt"] and "Never turn an English word into Tamil letters" in seen["prompt"]
+    assert "மீட்டிங்" in seen["prompt"]  # the rule shows Claude what to turn back into English

@@ -37,7 +37,7 @@ SUMMARY_PROMPT = """This is the transcript of a phone call ({direction}) on {dat
 It is speech-to-text, so words may be wrong, and it may mix Tamil and English. The two voices are not separated.
 
 LANGUAGE (very important): write ONLY in Tamil script (தமிழ்) and English. NEVER write Tanglish (Tamil spelled in English letters). Use the language
-the people spoke; technical and product words said in English stay in English letters. Names stay as said.
+the people spoke. English words stay in ENGLISH letters, even in the middle of a Tamil sentence. If the text spells an English word in Tamil letters (for example மீட்டிங், டெட்லைன், ஓகே, ப்ராஜெக்ட், பட்ஜெட்), write the English word instead (meeting, deadline, okay, project, budget). Never turn an English word into Tamil letters. Names stay as said.
 
 Write JSON with exactly these keys:
 - "title": a short title for the call (max 8 words).
@@ -66,6 +66,22 @@ LANGUAGE: answer in the language {name} writes in, Tamil script (தமிழ்
 
 {name}'s call notes (newest first):
 {notes}
+"""
+DIALOGUE_PROMPT = """This is the speech-to-text of a phone call between two people. The recording is ONE mixed channel, so the text does not say who is
+speaking. Rewrite it as a dialogue.
+
+- "me" is {me}, the owner of the phone. "them" is {them}.
+- Split the text into turns and say who speaks each turn. Use the context: greetings, who asks and who answers, names that are used, who
+  promises or decides something, "you" and "I". If a moment is unclear, pick the most likely speaker.
+- Keep the words EXACTLY as spoken. Do not summarise, do not translate, do not add words. Tamil stays in Tamil script.
+- English words stay in ENGLISH letters, even in the middle of a Tamil sentence. If the text spells an English word in Tamil letters (for example மீட்டிங், டெட்லைன், ஓகே, ப்ராஜெக்ட், பட்ஜெட்), write the English word instead (meeting, deadline, okay, project, budget). Never turn an English word into Tamil letters.
+- Only fix a word that is clearly a speech-to-text mistake and where the context makes the right word certain.
+- Answer with ONE JSON array only: [{{"speaker": "me", "text": "..."}}, {{"speaker": "them", "text": "..."}}, ...]
+
+Text so far (for context, already done): {before}
+
+Text to turn into a dialogue:
+{chunk}
 """
 TONES = {"friendly": "warm and friendly", "formal": "polite and formal", "short": "very short (at most 3 lines)"}
 
@@ -174,13 +190,46 @@ class CallAgent:
             disallowed_tools=["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch", "NotebookEdit", "Task", "TodoWrite"],
         )
 
+    async def _dialogue(self, call: dict[str, Any], me: str, them: str, lines: list[dict[str, Any]]) -> list[dict[str, str]]:
+        """The call as a conversation: [{"speaker": name, "text": ...}]. Estimated by Claude from the words (the recording is one channel).
+        If anything goes wrong the plain lines are used, so a call never fails because of this step."""
+        names = {"me": me, "them": them}
+        plain = [{"speaker": "", "text": ln["text"]} for ln in lines]
+        chunks, cur, size = [], [], 0
+        for ln in lines:
+            if size + len(ln["text"]) > 9000 and cur:
+                chunks.append(cur)
+                cur, size = [], 0
+            cur.append(ln["text"])
+            size += len(ln["text"])
+        if cur:
+            chunks.append(cur)
+        out: list[dict[str, str]] = []
+        try:
+            for chunk in chunks:
+                before = " ".join(f"{t['speaker']}: {t['text']}" for t in out[-4:]) or "(the start of the call)"
+                answer = await self.claude.run_custom(
+                    DIALOGUE_PROMPT.format(me=me, them=them, before=before[:1200], chunk="\n".join(chunk)),
+                    self._options("You turn call transcripts into dialogues. Answer with one JSON array only."), timeout=240)
+                m = re.search(r"\[.*\]", answer, re.S)
+                turns = json.loads(m.group(0)) if m else []
+                for t in turns:
+                    who = names.get(str(t.get("speaker", "")).lower(), str(t.get("speaker") or ""))
+                    text = str(t.get("text") or "").strip()
+                    if text:
+                        out.append({"speaker": who or them, "text": text})
+        except Exception as exc:  # noqa: BLE001 - never fail the call over this step
+            logger.warning("Could not split the call into speakers: %s", type(exc).__name__)
+            return plain
+        return out or plain
+
     def new_call(self, user: dict, meta: dict[str, Any]) -> dict[str, Any]:
         call = {
             "id": secrets.token_hex(8), "user": user["id"], "status": "processing", "stage": "Waiting to start", "error": "",
             "contact_name": str(meta.get("contact_name") or "")[:80], "phone": str(meta.get("phone") or "")[:30],
             "direction": str(meta.get("direction") or "")[:20], "duration": int(meta.get("duration") or 0),
             "started_at": str(meta.get("started_at") or datetime.now(timezone.utc).isoformat())[:32],
-            "title": "", "summary": "", "whatsapp": "", "rows": [], "lines": [], "jarvis_id": "",
+            "title": "", "summary": "", "whatsapp": "", "rows": [], "lines": [], "dialogue": [], "owner_name": str(user.get("name") or ""), "jarvis_id": "",
         }
         self.store.save(call)
         return call
@@ -220,10 +269,14 @@ class CallAgent:
                 raise RuntimeError("No speech was heard in this recording.")
             call["lines"] = [{"offset": ln.get("offset", 0), "text": ln.get("text", "")} for ln in lines]
             who = call["contact_name"] or call["phone"] or "the other person"
-            transcript = "\n".join(ln["text"] for ln in call["lines"])[: meeting_log.MAX_TRANSCRIPT]
+            me = call.get("owner_name") or "Me"
+
+            await self._stage(call, "Working out who said what")
+            call["dialogue"] = await self._dialogue(call, me, who, call["lines"])
+            transcript = "\n".join(f"{d['speaker']}: {d['text']}" if d["speaker"] else d["text"] for d in call["dialogue"])[: meeting_log.MAX_TRANSCRIPT]
 
             await self._stage(call, "Finding the ideas, decisions and action items")
-            speaker_lines = [{"speaker": "Call", "text": ln["text"]} for ln in call["lines"]]
+            speaker_lines = [{"speaker": d["speaker"] or "Call", "text": d["text"]} for d in call["dialogue"]]
             call["rows"] = await meeting_log.analyze(
                 self.claude, self._options(meeting_log.SYSTEM), speaker_lines, call["started_at"][:10], [])
 
@@ -273,7 +326,7 @@ class CallAgent:
             sec = call_files.sections(call["rows"])
             line = (f"- {call['started_at'][:16].replace('T', ' ')} with {call['contact_name'] or call['phone'] or 'someone'}: {call['title']}. {call['summary']}"
                     + "".join(f" Action: {r.get('next_action') or r.get('topic')} ({r.get('owner') or 'no owner'})." for r in sec["actions"][:4]))
-            text = " ".join(ln["text"] for ln in call["lines"])
+            text = " ".join((f"{d['speaker']}: " if d["speaker"] else "") + d["text"] for d in call.get("dialogue") or call["lines"])
             if words and any(w in (text + " " + call["summary"]).lower() for w in words) and sum(len(x) for x in out) < 9000:
                 line += "\n  What was said: " + text[:2500]
             out.append(line)

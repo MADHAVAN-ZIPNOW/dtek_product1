@@ -39,6 +39,7 @@ Write what was discussed as rows of a discussion log.
 LANGUAGE (very important): write ONLY in Tamil script (தமிழ்) and English. NEVER write Tanglish, that is, Tamil words spelled in English letters.
 - What was said in Tamil is written in proper Tamil script. What was said in English is written in English. A mixed discussion may mix both.
 - Technical and product words that people say in English (PBI, API, sprint, Azure DevOps, deployment, release, bug...) stay in English letters inside the Tamil sentence.
+- If the transcript spells an English word in Tamil letters (for example மீட்டிங், டெட்லைன், ஓகே, பட்ஜெட்), write the English word instead (meeting, deadline, okay, budget). Never turn an English word into Tamil letters.
 - If the transcript shows Tamil spelled in English letters, understand it and write it in Tamil script.
 - People's names stay as they were said, in English letters.
 - This applies to "topic", "summary", "decision", "next_action" and "owner". Keep "type", "priority", "status" and "due_date" exactly as the English values below,

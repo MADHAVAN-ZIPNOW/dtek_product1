@@ -73,11 +73,16 @@ def build_xlsx(call: dict[str, Any]) -> bytes:
                  ("Length (s)", call.get("duration", "")), ("Summary", call.get("summary", ""))):
         info.append([k, v])
     info.column_dimensions["A"].width, info.column_dimensions["B"].width = 14, 100
-    tr = wb.create_sheet("Transcript")
-    tr.append(["Time (s)", "Text"])
-    for ln in call.get("lines") or []:
-        tr.append([round(float(ln.get("offset") or 0)), ln.get("text", "")])
-    tr.column_dimensions["B"].width = 120
+    tr = wb.create_sheet("Conversation")
+    tr.append(["Who", "Said"])
+    for t in call.get("dialogue") or [{"speaker": "", "text": ln.get("text", "")} for ln in call.get("lines") or []]:
+        tr.append([t.get("speaker", ""), t.get("text", "")])
+    for c in tr[1]:
+        c.font, c.fill = Font(bold=True, color="FFFFFF", name=FONT), PatternFill("solid", fgColor=BLUE)
+    for row in tr.iter_rows(min_row=2):
+        row[0].font, row[1].font = Font(bold=True, name=FONT), Font(name=FONT)
+        row[1].alignment = Alignment(wrap_text=True, vertical="top")
+    tr.column_dimensions["A"].width, tr.column_dimensions["B"].width = 22, 110
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -99,6 +104,8 @@ def build_docx(call: dict[str, Any]) -> bytes:
     meta.runs[0].italic = True
     doc.add_heading("Summary", 1)
     doc.add_paragraph(call.get("summary") or "")
+    me, them = call.get("owner_name") or "Me", call.get("contact_name") or call.get("phone") or "The other person"
+    doc.add_paragraph(f"Between {me} and {them}.").runs[0].italic = True
     sec = sections(call.get("rows") or [])
     for key, name in (("ideas", "Ideas"), ("decisions", "Decisions")):
         if sec[key]:
@@ -123,46 +130,144 @@ def build_docx(call: dict[str, Any]) -> bytes:
             p = doc.add_paragraph(style="List Bullet")
             p.add_run((r.get("topic") or "") + ": " if r.get("topic") else "").bold = True
             p.add_run(r.get("summary") or "")
+    dialogue = call.get("dialogue") or []
+    if dialogue and any(t.get("speaker") for t in dialogue):
+        doc.add_heading("Conversation", 1)
+        note = doc.add_paragraph("Who said what is worked out from the words, because the recording is a single channel. A few turns may be attributed to the wrong person.")
+        note.runs[0].italic = True
+        for t in dialogue:
+            p = doc.add_paragraph()
+            p.add_run(f"{t.get('speaker', '')}: ").bold = True
+            p.add_run(t.get("text", ""))
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
 
 
+# ---------- the PowerPoint: colourful, one colour per part of the call ----------
+NAVY, PAPER, INK = "0A1536", "F4F7FF", "1B2440"
+PALETTE = {"ideas": "8B5CF6", "decisions": "2FBF55", "actions": "FF8A00", "points": "2F7DFF"}
+TITLES = {"ideas": "Ideas", "decisions": "Decisions", "actions": "Action items", "points": "Important points"}
+
+
+def _rgb(hex6: str) -> PptxColor:
+    return PptxColor(int(hex6[0:2], 16), int(hex6[2:4], 16), int(hex6[4:6], 16))
+
+
 def build_pptx(call: dict[str, Any]) -> bytes:
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+
     prs = Presentation()
     prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    blank = prs.slide_layouts[6]
 
-    def slide(title: str, lines: list[str], layout: int = 1) -> None:
-        s = prs.slides.add_slide(prs.slide_layouts[layout])
-        s.shapes.title.text = title
-        for r in s.shapes.title.text_frame.paragraphs[0].runs:
-            r.font.name, r.font.size, r.font.color.rgb = FONT, PPt(34), PptxColor(0x00, 0x78, 0xD4)
-        if layout == 1 and len(s.placeholders) > 1:
-            body = s.placeholders[1].text_frame
-            body.clear()
-            for i, line in enumerate(lines[:7] or [""]):
-                p = body.paragraphs[0] if i == 0 else body.add_paragraph()
-                p.text = line[:260]
-                for r in p.runs:
-                    r.font.name, r.font.size = FONT, PPt(20)
+    def slide(bg: str):
+        sl = prs.slides.add_slide(blank)
+        sl.background.fill.solid()
+        sl.background.fill.fore_color.rgb = _rgb(bg)
+        return sl
 
-    s = prs.slides.add_slide(prs.slide_layouts[0])
-    s.shapes.title.text = _title(call)
-    s.placeholders[1].text = f"{_who(call)}  ·  {(call.get('started_at') or '')[:10]}"
-    for ph in (s.shapes.title, s.placeholders[1]):
-        for r in ph.text_frame.paragraphs[0].runs:
-            r.font.name = FONT
-    slide("Summary", [call.get("summary") or ""])
+    def box(sl, x, y, w, h, fill, shape=MSO_SHAPE.ROUNDED_RECTANGLE, line=None, radius=0.12):
+        sh = sl.shapes.add_shape(shape, Inches(x), Inches(y), Inches(w), Inches(h))
+        sh.fill.solid()
+        sh.fill.fore_color.rgb = _rgb(fill)
+        if line:
+            sh.line.color.rgb = _rgb(line)
+            sh.line.width = PPt(1.5)
+        else:
+            sh.line.fill.background()
+        sh.shadow.inherit = False
+        if shape == MSO_SHAPE.ROUNDED_RECTANGLE:
+            sh.adjustments[0] = radius
+        return sh
+
+    def text(sl, x, y, w, h, value, size=18, color=INK, bold=False, align=PP_ALIGN.LEFT, anchor=MSO_ANCHOR.TOP):
+        tb = sl.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
+        tf = tb.text_frame
+        tf.word_wrap = True
+        tf.vertical_anchor = anchor
+        tf.margin_left = tf.margin_right = Inches(0.08)
+        p = tf.paragraphs[0]
+        p.alignment = align
+        r = p.add_run()
+        r.text = value
+        r.font.name, r.font.size, r.font.bold = FONT, PPt(size), bold
+        r.font.color.rgb = _rgb(color)
+        return tb
+
+    def clip(value: str, n: int) -> str:
+        value = " ".join(str(value or "").split())
+        return value if len(value) <= n else value[: n - 1].rstrip() + "..."
+
     sec = sections(call.get("rows") or [])
-    if sec["ideas"]:
-        slide("Ideas", [(r.get("topic") or "").split(":", 1)[-1].strip() + " - " + (r.get("summary") or "") for r in sec["ideas"]])
-    if sec["decisions"]:
-        slide("Decisions", [r.get("decision") or r.get("summary") or "" for r in sec["decisions"]])
-    if sec["actions"]:
-        slide("Action items", [f"{r.get('next_action') or r.get('topic')}" + (f"  ({r['owner']})" if r.get("owner") else "") +
-                               (f"  by {r['due_date']}" if r.get("due_date") else "") for r in sec["actions"]])
-    if sec["points"]:
-        slide("Important points", [(r.get("topic") or "") + ": " + (r.get("summary") or "") for r in sec["points"]])
+    me, them = call.get("owner_name") or "Me", call.get("contact_name") or call.get("phone") or "The other person"
+    date = (call.get("started_at") or "")[:10]
+
+    # 1. title: dark, with coloured circles
+    s1 = slide(NAVY)
+    for (x, y, d, col) in ((9.6, -1.2, 5.2, "2F7DFF"), (11.2, 3.6, 3.6, "8B5CF6"), (-1.0, 5.2, 3.2, "22D3EE"), (7.8, 5.6, 1.6, "FF5AA2")):
+        box(s1, x, y, d, d, col, shape=MSO_SHAPE.OVAL)
+    box(s1, 0.8, 2.2, 0.18, 2.3, "22D3EE", radius=0.5)
+    text(s1, 1.2, 2.0, 9.5, 1.7, clip(_title(call), 70), 44, "FFFFFF", True, anchor=MSO_ANCHOR.MIDDLE)
+    text(s1, 1.2, 3.8, 9.5, 0.7, f"{me}  and  {them}", 24, "9FD0FF")
+    text(s1, 1.2, 4.5, 9.5, 0.6, date, 18, "C8D4F0")
+
+    # 2. summary: counts as coloured chips
+    s2 = slide(PAPER)
+    box(s2, 0, 0, 13.333, 1.35, "2F7DFF", shape=MSO_SHAPE.RECTANGLE)
+    text(s2, 0.6, 0.25, 12, 0.9, "Summary", 36, "FFFFFF", True, anchor=MSO_ANCHOR.MIDDLE)
+    box(s2, 0.6, 1.7, 12.1, 3.0, "FFFFFF", line="C9D8FF")
+    text(s2, 0.9, 1.85, 11.5, 2.7, clip(call.get("summary"), 700), 21, INK)
+    for i, key in enumerate(("ideas", "decisions", "actions", "points")):
+        x = 0.6 + i * 3.08
+        box(s2, x, 5.1, 2.9, 1.7, PALETTE[key])
+        text(s2, x, 5.2, 2.9, 0.95, str(len(sec[key])), 46, "FFFFFF", True, PP_ALIGN.CENTER, MSO_ANCHOR.MIDDLE)
+        text(s2, x, 6.1, 2.9, 0.6, TITLES[key], 18, "FFFFFF", False, PP_ALIGN.CENTER)
+
+    # 3. one coloured section per kind, as cards (6 per slide)
+    def cards(key: str, entries: list[tuple[str, str]]) -> None:
+        col = PALETTE[key]
+        for page in range(0, len(entries), 6):
+            sl = slide(PAPER)
+            box(sl, 0, 0, 13.333, 1.35, col, shape=MSO_SHAPE.RECTANGLE)
+            more = f"  ({page // 6 + 1})" if len(entries) > 6 else ""
+            text(sl, 0.6, 0.25, 12, 0.9, TITLES[key] + more, 36, "FFFFFF", True, anchor=MSO_ANCHOR.MIDDLE)
+            for i, (head, body) in enumerate(entries[page:page + 6]):
+                x, y = 0.6 + (i % 2) * 6.15, 1.7 + (i // 2) * 1.85
+                box(sl, x, y, 5.95, 1.65, "FFFFFF", line=col)
+                box(sl, x, y, 0.16, 1.65, col, shape=MSO_SHAPE.RECTANGLE)
+                box(sl, x + 0.3, y + 0.22, 0.6, 0.6, col, shape=MSO_SHAPE.OVAL)
+                text(sl, x + 0.3, y + 0.22, 0.6, 0.6, str(page + i + 1), 18, "FFFFFF", True, PP_ALIGN.CENTER, MSO_ANCHOR.MIDDLE)
+                text(sl, x + 1.0, y + 0.1, 4.8, 0.55, clip(head, 60), 18, INK, True)
+                text(sl, x + 1.0, y + 0.62, 4.8, 1.0, clip(body, 120), 14, "55607A")
+
+    cards("ideas", [((r.get("topic") or "").split(":", 1)[-1].strip(), r.get("summary") or "") for r in sec["ideas"]])
+    cards("decisions", [(r.get("decision") or r.get("topic") or "", r.get("summary") or "") for r in sec["decisions"]])
+    cards("actions", [(r.get("next_action") or r.get("topic") or "",
+                       " | ".join(x for x in (r.get("owner"), ("by " + r["due_date"]) if r.get("due_date") else "", r.get("priority")) if x)) for r in sec["actions"]])
+    cards("points", [(r.get("topic") or "", r.get("summary") or "") for r in sec["points"]])
+
+    # 4. the conversation as chat bubbles (who said what)
+    dialogue = [t for t in (call.get("dialogue") or []) if t.get("speaker")]
+    if dialogue:
+        for page in range(0, min(len(dialogue), 18), 6):
+            sl = slide("EEF2FF")
+            box(sl, 0, 0, 13.333, 1.35, "22D3EE", shape=MSO_SHAPE.RECTANGLE)
+            text(sl, 0.6, 0.25, 12, 0.9, "Conversation", 36, "0A1536", True, anchor=MSO_ANCHOR.MIDDLE)
+            for i, t in enumerate(dialogue[page:page + 6]):
+                mine_turn = t["speaker"] == me
+                x, y = (6.0 if mine_turn else 0.6), 1.6 + i * 0.93
+                box(sl, x, y, 6.7, 0.82, "2F7DFF" if mine_turn else "8B5CF6")
+                text(sl, x + 0.1, y, 6.5, 0.82, f"{t['speaker']}: {clip(t['text'], 110)}", 13, "FFFFFF", False, anchor=MSO_ANCHOR.MIDDLE)
+
+    # 5. closing
+    s_end = slide(NAVY)
+    box(s_end, 5.2, 1.6, 2.9, 2.9, "2F7DFF", shape=MSO_SHAPE.OVAL)
+    box(s_end, 5.75, 2.15, 1.8, 1.8, "22D3EE", shape=MSO_SHAPE.OVAL)
+    text(s_end, 1.5, 4.8, 10.3, 1.0, "Thank you", 40, "FFFFFF", True, PP_ALIGN.CENTER)
+    text(s_end, 1.5, 5.8, 10.3, 0.6, "Notes by DTEK", 18, "9FD0FF", False, PP_ALIGN.CENTER)
+
     buf = io.BytesIO()
     prs.save(buf)
     return buf.getvalue()
