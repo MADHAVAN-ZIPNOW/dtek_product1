@@ -1,1 +1,1 @@
-{"versionCode": 11, "versionName": "1.0.10", "notes": "Updates download inside the app with a progress bar, no browser.", "mandatory": false}
+{"versionCode": 12, "versionName": "1.0.11", "notes": "No double uploads, short calls still get notes, and the app looks for new calls every time you open it.", "mandatory": false}

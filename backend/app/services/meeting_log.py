@@ -98,15 +98,18 @@ def parse_rows(answer: str) -> list[dict[str, str]]:
     return rows
 
 
-async def analyze(claude: Any, options: Any, lines: list[dict[str, Any]], date: str, existing: list[tuple[str, str]]) -> list[dict[str, str]]:
+async def analyze(claude: Any, options: Any, lines: list[dict[str, Any]], date: str, existing: list[tuple[str, str]], allow_empty: bool = False) -> list[dict[str, str]]:
     text = "\n".join(f"{ln['speaker']}: {ln['text']}" for ln in lines)[:MAX_TRANSCRIPT]
     ex = "\n".join(f"{t} | {s}" for t, s in existing[:200]) or "(none)"
     answer = await claude.run_custom(
         PROMPT.format(date=date, existing=ex, keys=", ".join(KEYS), transcript=text), options, timeout=240
     )
     rows = parse_rows(answer)
+    low = (answer or "").lower()
+    if not rows and allow_empty and low.strip() and not ("limit" in low or "usage" in low or "quota" in low):
+        logger.info("Nothing to log in this call (%d chars from Claude)", len(answer))
+        return []  # a short everyday call: still gets a summary and files
     if not rows:
-        low = (answer or "").lower()
         if "limit" in low or "usage" in low or "quota" in low or not low.strip():
             raise ClaudeCodeError("Claude has reached its usage limit. The admin can switch the Claude account in the web app (Claude tab), then retry this call.")
         raise ClaudeCodeError("Claude did not find any topics to log in that meeting.")

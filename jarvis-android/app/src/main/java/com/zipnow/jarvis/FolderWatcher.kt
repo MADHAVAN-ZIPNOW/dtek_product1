@@ -77,9 +77,12 @@ object FolderWatcher {
         return sent
     }
 
-    private fun send(c: Context, d: Doc, key: String): Boolean {
+    private fun send(c: Context, d: Doc, key: String): Boolean = synchronized(Uploader.LOCK) { sendLocked(c, d, key) }
+
+    private fun sendLocked(c: Context, d: Doc, key: String): Boolean {
         val dupKey = d.name.lowercase() + "|" + d.size
         if (Prefs.sentNames(c).contains(dupKey)) { Prefs.addUploadedDoc(c, key); return false }  // the audio-library scan already sent it
+        if (Uploader.sentNearby(c, d.modified / 1000)) { Prefs.addUploadedDoc(c, key); return false }  // the same call, already sent from the audio library
         val info = Uploader.callInfo(c, d.name, d.modified / 1000)
         val fields = mapOf(
             "contact_name" to info.name, "phone" to info.phone, "direction" to info.direction, "duration" to info.duration.toString(),
@@ -94,6 +97,7 @@ object FolderWatcher {
         }
         Prefs.addUploadedDoc(c, key)
         Prefs.addSentName(c, dupKey)
+        Prefs.addSentName(c, "t|" + d.modified / 1000)
         Prefs.addPending(c, JSONObject(reply.body).getString("id"))
         Prefs.setLastRun(c, "Sent ${d.name}")
         return true

@@ -200,12 +200,17 @@ object Uploader {
         return CallInfo(parsed.phone, parsed.name, "", 0, parsed.startedSec)
     }
 
-    private fun upload(c: Context, rec: Rec): Boolean {
+    val LOCK = Any()
+
+    fun sentNearby(c: Context, sec: Long) = Prefs.sentNames(c).any { it.startsWith("t|") && Math.abs((it.substring(2).toLongOrNull() ?: 0L) - sec) <= 60 }
+
+    private fun upload(c: Context, rec: Rec): Boolean = synchronized(LOCK) { uploadLocked(c, rec) }
+
+    private fun uploadLocked(c: Context, rec: Rec): Boolean {
         val dupKey = rec.name.lowercase() + "|" + sizeOf(c, rec.uri)
         if (Prefs.sentNames(c).contains(dupKey)) return false  // the folder watcher already sent this one
         // Some phones save one call twice (first under a temporary name, then renamed): a second file saved within a minute is the same call.
-        val near = Prefs.sentNames(c).any { it.startsWith("t|") && Math.abs((it.substring(2).toLongOrNull() ?: 0L) - rec.addedSec) <= 60 }
-        if (near) { Prefs.addUploaded(c, rec.id.toString()); return false }
+        if (sentNearby(c, rec.addedSec)) { Prefs.addUploaded(c, rec.id.toString()); return false }
         val info = callInfo(c, rec.name, rec.addedSec)
         val fields = mapOf(
             "contact_name" to info.name, "phone" to info.phone, "direction" to info.direction, "duration" to info.duration.toString(),

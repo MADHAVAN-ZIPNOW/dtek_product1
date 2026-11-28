@@ -278,7 +278,7 @@ class CallAgent:
             await self._stage(call, "Finding the ideas, decisions and action items")
             speaker_lines = [{"speaker": d["speaker"] or "Call", "text": d["text"]} for d in call["dialogue"]]
             call["rows"] = await meeting_log.analyze(
-                self.claude, self._options(meeting_log.SYSTEM), speaker_lines, call["started_at"][:10], [])
+                self.claude, self._options(meeting_log.SYSTEM), speaker_lines, call["started_at"][:10], [], allow_empty=True)
 
             await self._stage(call, "Writing the summary and your WhatsApp message")
             answer = await self.claude.run_custom(

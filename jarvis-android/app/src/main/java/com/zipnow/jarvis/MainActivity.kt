@@ -60,6 +60,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        Thread { try { Uploader.scanAndSend(this); FolderWatcher.pollOnce(this) } catch (e: Exception) { /* next time */ } }.start()
         web.evaluateJavascript("window.__resume && window.__resume()", null)
     }
 
