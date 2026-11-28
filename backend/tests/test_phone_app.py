@@ -39,6 +39,11 @@ def world(tmp_path, monkeypatch):
         return [{"speaker": "", "text": "Let us do a weekly demo. Budget approved. Ravi will send the quote.", "offset": 0}]
 
     monkeypatch.setattr(speech_groq, "transcribe", fake_transcribe)
+
+    async def fake_convert(src, dst, ffmpeg):
+        open(dst, "wb").write(b"mp3")  # stands in for ffmpeg: the test recordings are not real audio
+
+    monkeypatch.setattr(call_agent, "extract_audio", fake_convert)
     monkeypatch.setattr(app_routes, "_limiter", RateLimiter(max_requests=1000, window_seconds=60))  # each test starts with a fresh rate limit
     monkeypatch.setattr(call_agent, "find_ffmpeg", lambda *a, **k: "ffmpeg")
     jarvis_seen = []
@@ -231,3 +236,24 @@ def test_recordings_with_odd_names_are_accepted_by_type_or_content(world):
     # and a file that is not audio at all is still refused, with the reason
     bad = client.post("/api/app/calls", headers=h, files={"audio": ("notes.txt", io.BytesIO(b"hello world"), "text/plain")})
     assert bad.status_code == 422 and "not an audio recording" in bad.json()["detail"]
+
+
+def test_the_recording_is_converted_to_mp3_before_groq_sees_it(world, monkeypatch):
+    """Groq refused raw phone recordings ('file must be one of ...'). Whatever the phone saved, Groq gets an .mp3."""
+    client, _, _ = world
+    seen = {}
+
+    async def fake_extract(src, dst, ffmpeg):
+        seen["src"], seen["dst"] = src, dst
+        open(dst, "wb").write(b"mp3")
+
+    async def spy_transcribe(audio_path, ffmpeg, on_progress=None):
+        seen["to_groq"] = audio_path
+        return [{"speaker": "", "text": "hello there", "offset": 0}]
+
+    monkeypatch.setattr(call_agent, "extract_audio", fake_extract)
+    monkeypatch.setattr(speech_groq, "transcribe", spy_transcribe)
+    h = sign_up(client)
+    cid = client.post("/api/app/calls", headers=h, files=audio("Call recording 12.05.amr", b"fake-amr")).json()["id"]
+    wait_done(client, h, cid)
+    assert seen["to_groq"].endswith("call.mp3") and seen["dst"] == seen["to_groq"] and not seen["src"].endswith(".mp3")

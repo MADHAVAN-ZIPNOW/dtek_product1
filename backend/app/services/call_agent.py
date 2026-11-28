@@ -25,7 +25,7 @@ from claude_agent_sdk import ClaudeAgentOptions
 from cryptography.fernet import Fernet, InvalidToken
 
 from . import call_files, meeting_log, speech_groq
-from .speech_azure import find_ffmpeg
+from .speech_azure import extract_audio, find_ffmpeg
 
 logger = logging.getLogger("pr_assistant.calls")
 ID_RE = re.compile(r"^[0-9a-f]{16}$")
@@ -180,7 +180,11 @@ class CallAgent:
             if not ffmpeg:
                 raise RuntimeError("ffmpeg is not installed on the server.")
             self._stage(call, "Turning the speech into text")
-            lines = await speech_groq.transcribe(audio_path, ffmpeg)
+            # Whatever the phone recorded (AMR, 3GP, AAC, ...) becomes a small clean MP3 first, the same as for meetings: Groq only takes
+            # a few formats and checks the file's type, so the raw recording must never go to it directly.
+            mp3 = str(Path(audio_path).with_name("call.mp3"))
+            await extract_audio(audio_path, mp3, ffmpeg)
+            lines = await speech_groq.transcribe(mp3, ffmpeg)
             if not lines:
                 raise RuntimeError("No speech was heard in this recording.")
             call["lines"] = [{"offset": ln.get("offset", 0), "text": ln.get("text", "")} for ln in lines]
