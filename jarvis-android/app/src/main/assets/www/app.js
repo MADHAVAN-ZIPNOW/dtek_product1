@@ -240,6 +240,7 @@ function renderHome() {
     <nav class="nav">${[["calls", "Calls"], ["files", "Files"], ["chat", "Chat"], ["settings", "Settings"]].map(([k, t]) => `<button data-t="${k}">${ICON[k]}<span>${t}</span></button>`).join("")}</nav></section>`;
   app.querySelectorAll(".nav button").forEach((b) => (b.onclick = () => showTab(b.dataset.t)));
   updatePill();
+  $("#watchPill").onclick = async () => { if (!cfg.watching) { try { await native("setWatching", { on: true }); cfg.watching = true; updatePill(); toast("Call notes are on."); } catch (e) { toast(e.message); } } };
   showTab(tab);
 }
 function updatePill() {

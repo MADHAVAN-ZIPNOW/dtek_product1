@@ -191,7 +191,7 @@ class MainActivity : Activity() {
             "whatsapp" -> { openWhatsApp(a.getString("link")); return "{}" }
             "pickRecFolder" -> {
                 val i = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
-                val hint = when {
+                val hint = Uploader.guessRecFolder(this) ?: when {
                     Build.MANUFACTURER.lowercase().contains("samsung") -> "primary:Call"
                     Regex("xiaomi|redmi|poco").containsMatchIn(Build.MANUFACTURER.lowercase()) -> "primary:MIUI/sound_recorder/call_rec"
                     Regex("oppo|realme|oneplus").containsMatchIn(Build.MANUFACTURER.lowercase()) -> "primary:Music/Recordings/Call Recordings"

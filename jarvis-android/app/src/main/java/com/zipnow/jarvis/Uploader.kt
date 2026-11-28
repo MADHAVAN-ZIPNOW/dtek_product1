@@ -65,6 +65,8 @@ object Uploader {
 
     fun looksLikeCall(c: Context, path: String, name: String): Boolean {
         if (Prefs.allAudio(c)) return true
+        // phones record calls in voice codecs (AWB, AMR, 3GP); music and voice memos use other formats
+        if (name.substringAfterLast('.', "").lowercase() in setOf("awb", "amr", "3gp", "3gpp")) return true
         val s = (path + "/" + name).lowercase()
         return HINTS.any { s.contains(it) }
     }
@@ -199,6 +201,24 @@ object Uploader {
         val n = android.app.Notification.Builder(c, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle(title).setContentText(text).setContentIntent(pi).setAutoCancel(true).build()
         nm.notify(callId.hashCode(), n)
+    }
+
+    /** The folder of the newest recording that looks like a call, as a picker address ("primary:Music/Recordings/Call Recordings"), or null. */
+    fun guessRecFolder(c: Context): String? {
+        if (!has(c, audioPermission())) return null
+        val proj = if (Build.VERSION.SDK_INT >= 29) arrayOf(MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.RELATIVE_PATH)
+        else arrayOf(MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.DATA)
+        c.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, proj, null, null, "${MediaStore.Audio.Media.DATE_ADDED} DESC")?.use { cur ->
+            var n = 0
+            while (cur.moveToNext() && n++ < 60) {
+                val name = cur.getString(0) ?: ""
+                val raw = cur.getString(1) ?: ""
+                if (!looksLikeCall(c, raw, name)) continue
+                val rel = if (Build.VERSION.SDK_INT >= 29) raw.trimEnd('/') else raw.substringBeforeLast('/').removePrefix("/storage/emulated/0/")
+                if (rel.isNotEmpty()) return "primary:$rel"
+            }
+        }
+        return null
     }
 
     /** Everything Troubleshoot shows: what the phone has, what DTEK can see, and what the last check did. */
