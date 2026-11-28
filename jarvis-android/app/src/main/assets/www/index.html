@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-visuals="on">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="theme-color" content="#05060A" />
+  <title>Jarvis</title>
+  <link rel="stylesheet" href="tokens.css" />
+  <link rel="stylesheet" href="orb.css" />
+  <link rel="stylesheet" href="scene.css" />
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <!-- Jarvis' own animated scenes (nebula, neon grid, stars) behind everything -->
+  <div class="scene" aria-hidden="true">
+    <div class="scene-layer on" data-scene="0"><div class="sc sc-nebula"><i class="n1"></i><i class="n2"></i><i class="n3"></i></div></div>
+    <div class="scene-layer" data-scene="1"><div class="sc sc-grid"><i class="sun"></i><div class="plane"></div></div></div>
+    <div class="scene-layer" data-scene="3"><div class="sc sc-stars"><i class="core"></i><svg id="stars" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice"></svg></div></div>
+    <div class="scene-scrim"></div>
+  </div>
+  <main id="app"></main>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>

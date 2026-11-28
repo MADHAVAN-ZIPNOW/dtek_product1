@@ -1,0 +1,397 @@
+/* Jarvis phone app. Runs inside a WebView; everything that touches the phone goes through the Native bridge (see MainActivity.kt). */
+"use strict";
+
+// ---------- bridge ----------
+const pending = {};
+let seq = 0;
+window.__cb = (id, ok, json) => {
+  const p = pending[id];
+  if (!p) return;
+  delete pending[id];
+  ok ? p.resolve(json ? JSON.parse(json) : {}) : p.reject(new Error(json));
+};
+const native = (method, args) => new Promise((resolve, reject) => {
+  const id = "c" + ++seq;
+  pending[id] = { resolve, reject };
+  if (!window.Native) { reject(new Error("Open this in the Jarvis app.")); return; }
+  window.Native.call(id, method, JSON.stringify(args || {}));
+});
+
+// ---------- small helpers ----------
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const app = $("#app");
+let cfg = null, user = null, tab = "calls", calls = [], pollTimer = null, sheetOpen = false;
+
+function toast(text) {
+  const t = $("#toast");
+  t.textContent = text;
+  t.classList.add("show");
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.classList.remove("show"), 3200);
+}
+
+function orb(size, state = "idle", id = "") {
+  const ring = (cls, n) => `<div class="orb-tilt ${cls}"><div class="orb-spin">${Array.from({ length: n }, (_, i) => `<i class="orb-p" style="--a:${(360 / n) * i}deg;--s:${0.7 + ((i * 37) % 5) * 0.15}"></i>`).join("")}</div></div>`;
+  return `<div class="orb" ${id ? `id="${id}"` : ""} data-state="${state}" style="--orb-size:${size}px"><div class="orb-shake"><span class="orb-halo"></span><span class="orb-wave w1"></span><span class="orb-wave w2"></span><div class="orb-stage">${ring("r1", 6)}${ring("r2", 5)}${ring("r3", 5)}<div class="orb-breathe"><span class="orb-core"></span></div></div></div></div>`;
+}
+const setOrb = (id, state) => { const o = document.getElementById(id); if (o) o.dataset.state = state; };
+
+const ICON = {
+  calls: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>',
+  chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg>',
+  settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  send: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>',
+};
+
+// ---------- backend calls (through the phone, so there is no browser security in the way) ----------
+async function api(method, path, body) {
+  const r = await native("http", { method, path, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  let data = {};
+  try { data = r.body ? JSON.parse(r.body) : {}; } catch (e) { data = { detail: r.body }; }
+  if (r.status === 401 && cfg && cfg.token && !path.includes("/signin")) { await signOut(true); throw new Error("Please sign in again."); }
+  if (r.status < 200 || r.status >= 300) throw new Error(typeof data.detail === "string" ? data.detail : "Something went wrong (" + r.status + ").");
+  return data;
+}
+
+// ---------- scenes: Jarvis' own animated backgrounds, cross-fading ----------
+(function scenes() {
+  const stars = $("#stars");
+  const rnd = (i, k) => { const x = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); };
+  stars.innerHTML = Array.from({ length: 70 }, (_, i) => `<circle cx="${rnd(i, 1) * 100}" cy="${rnd(i, 2) * 100}" r="${0.15 + rnd(i, 3) * 0.35}" fill="#cfe0ff" opacity="${0.4 + rnd(i, 4) * 0.6}"/>`).join("");
+  const layers = [...document.querySelectorAll(".scene-layer")];
+  let i = 0;
+  setInterval(() => { if (document.hidden) return; layers[i].classList.remove("on"); i = (i + 1) % layers.length; layers[i].classList.add("on"); }, 7000);
+})();
+
+// ---------- 3D tilt for the sign-in card ----------
+function enableTilt(stage) {
+  const move = (x, y) => {
+    const r = stage.parentElement.getBoundingClientRect();
+    const dx = (x - r.width / 2) / (r.width / 2), dy = (y - r.height / 2) / (r.height / 2);
+    stage.style.transform = `rotateY(${dx * 9}deg) rotateX(${-dy * 7}deg)`;
+  };
+  const el = stage.parentElement;
+  el.addEventListener("touchmove", (e) => { const t = e.touches[0]; move(t.clientX, t.clientY); }, { passive: true });
+  el.addEventListener("touchend", () => { stage.style.transform = ""; });
+  window.addEventListener("deviceorientation", (e) => {
+    if (e.gamma == null || !document.body.contains(stage)) return;
+    stage.style.transform = `rotateY(${Math.max(-12, Math.min(12, e.gamma / 3))}deg) rotateX(${Math.max(-10, Math.min(10, ((e.beta || 45) - 45) / -4))}deg)`;
+  });
+}
+
+// ---------- sign in / sign up ----------
+function renderAuth(mode = "in") {
+  app.innerHTML = `<section class="screen auth">
+    <div class="cube-scene"><div class="cube c1"><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="cube c2"><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="cube c3"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+    <div class="stage" id="stage">
+      <div class="orbwrap">${orb(190, "idle", "authOrb")}</div>
+      <div class="glass card">
+        <div class="brand">JARVIS</div>
+        <p class="tagline">Your phone calls, turned into notes, Excel, Word and PowerPoint files, and a WhatsApp message.</p>
+        <div class="seg"><button data-m="in" class="${mode === "in" ? "on" : ""}">Sign in</button><button data-m="up" class="${mode === "up" ? "on" : ""}">Create account</button></div>
+        <form id="authForm" class="stack" autocomplete="on">
+          ${mode === "up" ? `<label class="field">Your name<input class="input" name="name" autocomplete="name" required minlength="2" /></label>` : ""}
+          <label class="field">Email<input class="input" name="email" type="email" autocomplete="email" inputmode="email" required /></label>
+          <label class="field">Password${mode === "up" ? " (at least 8 characters)" : ""}<input class="input" name="password" type="password" autocomplete="${mode === "up" ? "new-password" : "current-password"}" required minlength="8" /></label>
+          <div class="err" id="authErr"></div>
+          <button class="btn primary" id="authBtn">${mode === "in" ? "Sign in" : "Create my account"}</button>
+        </form>
+        <p class="faint" style="text-align:center;margin-top:12px">Your calls stay private to your account. <button class="link" id="srv">Server settings</button></p>
+      </div>
+    </div></section>`;
+  enableTilt($("#stage"));
+  app.querySelectorAll(".seg button").forEach((b) => (b.onclick = () => renderAuth(b.dataset.m)));
+  $("#srv").onclick = serverSheet;
+  app.querySelectorAll(".input").forEach((i) => (i.onfocus = () => setOrb("authOrb", "listening")));
+  $("#authForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    $("#authBtn").disabled = true; $("#authErr").textContent = ""; setOrb("authOrb", "thinking");
+    try {
+      const r = await api("POST", mode === "in" ? "/api/app/signin" : "/api/app/signup", f);
+      setOrb("authOrb", "success");
+      await native("setSession", { token: r.token, user: JSON.stringify(r.user) });
+      cfg.token = r.token; user = r.user;
+      setTimeout(() => (mode === "up" || !cfg.watching ? renderSetup(0) : renderHome()), 650);
+    } catch (err) {
+      setOrb("authOrb", "error"); $("#authErr").textContent = err.message; $("#authBtn").disabled = false;
+    }
+  };
+}
+
+function serverSheet() {
+  const s = document.createElement("div");
+  s.className = "sheet";
+  s.innerHTML = `<div class="panel"><div class="grab"></div><h2>Server address</h2><p class="muted" style="margin:6px 0 12px">The address of the computer that runs Jarvis. Usually you never need to change this.</p>
+    <input class="input" id="srvUrl" value="${esc(cfg.server)}" inputmode="url" autocapitalize="off" /><div class="err" id="srvMsg" style="margin:8px 0"></div>
+    <div class="row"><button class="btn" id="srvTest">Test</button><button class="btn primary" id="srvSave">Save</button></div></div>`;
+  document.body.appendChild(s);
+  s.onclick = (e) => { if (e.target === s) s.remove(); };
+  $("#srvTest", s).onclick = async () => {
+    await native("setServer", { url: $("#srvUrl", s).value });
+    try { await api("GET", "/api/app/ping"); $("#srvMsg", s).className = "ok"; $("#srvMsg", s).textContent = "Connected."; } catch (e) { $("#srvMsg", s).className = "err"; $("#srvMsg", s).textContent = e.message; }
+  };
+  $("#srvSave", s).onclick = async () => { await native("setServer", { url: $("#srvUrl", s).value }); cfg.server = $("#srvUrl", s).value.trim().replace(/\/$/, ""); s.remove(); toast("Saved."); };
+}
+
+// ---------- setup: permissions, call recorder, where to keep files ----------
+const BRANDS = {
+  samsung: ["Open the <b>Phone</b> app", "Tap <b>⋮</b> (three dots), then <b>Settings</b>", "Tap <b>Record calls</b>", "Turn on <b>Auto record calls</b> and choose <b>All calls</b>"],
+  xiaomi: ["Open the <b>Phone</b> app", "Tap <b>⋮</b> or the menu, then <b>Settings</b>", "Tap <b>Call recording</b>", "Turn on <b>Record calls automatically</b> and choose <b>All numbers</b>"],
+  oppo: ["Open the <b>Phone</b> app", "Tap <b>⋮</b> or the settings icon", "Tap <b>Call recording</b>", "Turn on <b>Auto-record calls</b> for all numbers"],
+  vivo: ["Open the <b>Phone</b> app", "Tap <b>⋮</b> or the settings icon, then <b>Settings</b>", "Tap <b>Call recording</b>", "Turn on automatic recording for all calls"],
+  google: ["Open the <b>Phone</b> app", "Tap <b>⋮</b>, then <b>Settings</b>", "Tap <b>Call Recording</b> (if you see it)", "Turn on <b>Always record</b> for the numbers you want. If your phone has no Call Recording, use speakerphone (see below)."],
+  other: ["Open the <b>Phone</b> app", "Open its <b>Settings</b> (usually <b>⋮</b> at the top)", "Look for <b>Call recording</b> or <b>Record calls</b>", "Turn on automatic recording for all calls"],
+};
+function brandKey(b) {
+  b = (b || "").toLowerCase();
+  if (b.includes("samsung")) return "samsung";
+  if (/xiaomi|redmi|poco/.test(b)) return "xiaomi";
+  if (/oppo|realme|oneplus/.test(b)) return "oppo";
+  if (/vivo|iqoo/.test(b)) return "vivo";
+  if (/google/.test(b)) return "google";
+  return "other";
+}
+
+function renderSetup(step) {
+  const total = 4;
+  const dots = `<div class="steps">${Array.from({ length: total }, (_, i) => `<i class="${i <= step ? "on" : ""}"></i>`).join("")}</div>`;
+  const head = (title, sub) => `<div style="text-align:center">${orb(120, step === 3 ? "success" : "idle", "setOrb")}</div>${dots}<h2 style="text-align:center">${title}</h2><p class="muted" style="text-align:center;line-height:1.5">${sub}</p>`;
+  let body = "";
+  if (step === 0) {
+    body = `${head("Welcome, " + esc((user && user.name || "").split(" ")[0]), "Jarvis listens to your phone calls for you: it writes what was said, finds the ideas, decisions and tasks, makes your files and prepares a WhatsApp message.")}
+      <div class="glass pad stack"><div class="item">🔒 Your calls are private to your account.</div><div class="item">🎙️ Jarvis only reads the recordings your phone's own call recorder saves. It never listens in live.</div><div class="item">📁 You choose where your Excel, Word and PowerPoint files are kept.</div></div>
+      <div class="notice">Please tell the people you speak with that calls may be recorded. Many places require their consent.</div>
+      <button class="btn primary" id="next">Let's set it up</button>`;
+  } else if (step === 1) {
+    body = `${head("Allow what Jarvis needs", "Android will ask you for each one. You can change them later in Settings.")}
+      <div class="glass pad" id="permList"></div>
+      <button class="btn primary" id="allow">Allow permissions</button><button class="btn ghost" id="next">Continue</button>`;
+  } else if (step === 2) {
+    const k = brandKey(cfg.brand);
+    body = `${head("Turn on call recording", "Your phone records the call. Jarvis then picks the recording up by itself. Android only lets the Phone app switch this on, so it takes one minute, once.")}
+      <div class="glass pad"><b>Steps on your ${esc(cfg.brand || "phone")}</b><ol class="how">${BRANDS[k].map((s) => `<li>${s}</li>`).join("")}</ol></div>
+      <button class="btn" id="openRec">Open my phone's call settings</button>
+      <div class="notice">No call recorder on your phone? Put important calls on <b>speakerphone</b> and Jarvis can add the recording from the Calls screen. The sound is not as clear.</div>
+      <button class="btn primary" id="next">I turned it on</button><button class="btn ghost" id="skip">Skip for now</button>`;
+  } else {
+    body = `${head("Where should your files go?", "Pick a folder in Google Drive, OneDrive, Dropbox or on your phone. Use the account you want. Jarvis puts every call's Excel, Word and PowerPoint there.")}
+      <div class="glass pad stack"><div id="folderName" class="muted">${cfg.folder ? "Folder: <b>" + esc(cfg.folder) + "</b>" : "No folder chosen yet. Files go to Downloads/Jarvis."}</div>
+        <button class="btn" id="pick">Choose a folder or account</button></div>
+      <button class="btn green" id="finish">Start taking my call notes</button>`;
+  }
+  app.innerHTML = `<section class="screen setup">${body}</section>`;
+  const next = $("#next");
+  if (next) next.onclick = () => renderSetup(step + 1);
+  if (step === 1) {
+    const draw = (p) => {
+      const rows = [["audio", "Audio files", "to find your call recordings"], ["callLog", "Call log", "to know who each call was with"], ["contacts", "Contacts", "to show names"], ["notifications", "Notifications", "to tell you when notes are ready"]];
+      $("#permList").innerHTML = rows.map(([k, t, why]) => `<div class="perm"><span class="dot ${p[k] ? "yes" : "no"}">${p[k] ? "✓" : "!"}</span><div><b>${t}</b><div class="faint">${why}</div></div></div>`).join("");
+    };
+    native("perms").then(draw);
+    $("#allow").onclick = async () => { $("#allow").disabled = true; draw(await native("requestPerms")); $("#allow").disabled = false; };
+  }
+  if (step === 2) {
+    $("#openRec").onclick = () => native("openRecorderSettings");
+    $("#skip").onclick = () => renderSetup(3);
+  }
+  if (step === 3) {
+    $("#pick").onclick = async () => { const r = await native("pickFolder"); cfg.folder = r.folder; $("#folderName").innerHTML = r.folder ? "Folder: <b>" + esc(r.folder) + "</b>" : "No folder chosen."; };
+    $("#finish").onclick = async () => { await native("setWatching", { on: true }); cfg.watching = true; await native("batteryExempt").catch(() => {}); renderHome(); };
+  }
+}
+
+// ---------- home ----------
+function renderHome() {
+  app.innerHTML = `<section class="screen">
+    <div class="top"><div class="mini">${orb(44, "idle", "miniOrb")}</div><div class="grow"><b>Hi ${esc((user && user.name || "").split(" ")[0])}</b><div class="faint" id="subline"></div></div><span class="pill" id="watchPill"></span></div>
+    <div class="content" id="content"></div>
+    <nav class="nav">${[["calls", "Calls"], ["chat", "Chat"], ["settings", "Settings"]].map(([k, t]) => `<button data-t="${k}">${ICON[k]}<span>${t}</span></button>`).join("")}</nav></section>`;
+  app.querySelectorAll(".nav button").forEach((b) => (b.onclick = () => showTab(b.dataset.t)));
+  updatePill();
+  showTab(tab);
+}
+function updatePill() {
+  const p = $("#watchPill");
+  if (!p) return;
+  p.className = "pill " + (cfg.watching ? "live" : "off");
+  p.textContent = cfg.watching ? "● Listening for calls" : "Notes are off";
+}
+function showTab(t) {
+  tab = t;
+  app.querySelectorAll(".nav button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
+  clearInterval(pollTimer);
+  ({ calls: renderCalls, chat: renderChat, settings: renderSettings })[t]();
+}
+
+// ----- calls -----
+const when = (iso) => { try { return new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); } catch (e) { return iso || ""; } };
+async function renderCalls() {
+  const c = $("#content");
+  c.innerHTML = `<div class="row" style="margin:6px 0 12px"><button class="btn small" id="sync">Check now</button><button class="btn small ghost" id="manual">Add a recording</button></div><div id="callList"></div>`;
+  $("#sync").onclick = async () => { $("#sync").disabled = true; try { const r = await native("syncNow"); toast(r.message); } catch (e) { toast(e.message); } $("#sync").disabled = false; loadCalls(); };
+  $("#manual").onclick = async () => {
+    try { const r = await native("pickRecording", {}); if (r.id) { toast("Sent. Your notes will be ready in a minute."); loadCalls(); } } catch (e) { toast(e.message); }
+  };
+  await loadCalls();
+  pollTimer = setInterval(() => { if (!sheetOpen && calls.some((x) => x.status === "processing")) loadCalls(); }, 5000);
+}
+async function loadCalls() {
+  try { calls = await api("GET", "/api/app/calls"); } catch (e) { const l = $("#callList"); if (l) l.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const l = $("#callList");
+  if (!l) return;
+  const sub = $("#subline");
+  if (sub) sub.textContent = calls.length ? calls.length + " call" + (calls.length === 1 ? "" : "s") + " noted" : "Ready for your first call";
+  if (!calls.length) { l.innerHTML = `<div class="glass empty">${orb(90, "idle")}<p style="margin-top:12px"><b>No calls yet.</b></p><p>Make or take a call with call recording on. A minute after it ends, your notes, files and WhatsApp message appear here.</p></div>`; return; }
+  l.innerHTML = calls.map((c) => {
+    const who = esc(c.contact_name || c.phone || "Unknown caller");
+    const cnt = c.counts || {};
+    const body = c.status === "processing" ? `<div class="sub"><span class="spin"></span>${esc(c.stage || "Working")}</div>`
+      : c.status === "failed" ? `<div class="sub" style="color:#FF8A8E">${esc(c.error || "Could not be processed")}</div>`
+      : `<div class="sub">${esc((c.summary || "").slice(0, 110))}</div><div class="row" style="margin-top:8px;flex-wrap:wrap"><span class="chip blue">💡 ${cnt.ideas || 0}</span><span class="chip green">✔ ${cnt.decisions || 0}</span><span class="chip amber">☑ ${cnt.actions || 0}</span></div>`;
+    return `<button class="glass call" data-id="${c.id}"><div class="title">${esc(c.title || (c.status === "processing" ? "Making your notes…" : "Phone call"))}</div><div class="faint">${who} · ${when(c.started_at)}</div>${body}</button>`;
+  }).join("");
+  l.querySelectorAll(".call").forEach((b) => (b.onclick = () => openCall(b.dataset.id)));
+}
+
+async function openCall(id) {
+  let c;
+  try { c = await api("GET", "/api/app/calls/" + id); } catch (e) { toast(e.message); return; }
+  sheetOpen = true;
+  const list = (items, fmt) => items.length ? items.map(fmt).join("") : `<div class="item faint">Nothing here.</div>`;
+  const s = document.createElement("div");
+  s.className = "sheet";
+  const sec = c.sections || {};
+  s.innerHTML = `<div class="panel"><div class="grab"></div>
+    <h2>${esc(c.title || "Phone call")}</h2><p class="faint">${esc(c.contact_name || c.phone || "Unknown caller")} · ${when(c.started_at)}</p>
+    ${c.status === "failed" ? `<p class="err">${esc(c.error)}</p>` : c.status === "processing" ? `<p class="muted"><span class="spin"></span>${esc(c.stage)}</p>` : `
+    <p style="margin-top:10px;line-height:1.5">${esc(c.summary)}</p>
+    <div class="sec"><h3>Your files</h3><div class="files">
+      <button class="file x" data-k="xlsx"><b>X</b><span>Excel</span></button><button class="file w" data-k="docx"><b>W</b><span>Word</span></button><button class="file p" data-k="pptx"><b>P</b><span>PowerPoint</span></button></div>
+      <p class="faint" id="fileNote" style="margin-top:6px">Tap a file to save it${cfg.folder ? " in " + esc(cfg.folder) : " in Downloads/Jarvis"} and open it.</p></div>
+    <div class="sec"><h3>WhatsApp message</h3>
+      <textarea class="input" id="waText" rows="5">${esc(c.whatsapp || "")}</textarea>
+      <div class="tones"><button class="btn small ghost" data-tone="friendly">Friendly</button><button class="btn small ghost" data-tone="formal">Formal</button><button class="btn small ghost" data-tone="short">Short</button></div>
+      <button class="btn green" id="waSend">Open WhatsApp${c.phone ? " for " + esc(c.contact_name || c.phone) : ""}</button>
+      ${c.phone ? "" : `<p class="faint" style="margin-top:6px">No number was found for this call, so WhatsApp will ask who to send to.</p>`}</div>
+    <div class="sec"><h3>💡 Ideas</h3>${list(sec.ideas || [], (r) => `<div class="item">${esc((r.topic || "").replace(/^(Idea|யோசனை):\s*/i, ""))}<small>${esc(r.summary)}</small></div>`)}</div>
+    <div class="sec"><h3>✔ Decisions</h3>${list(sec.decisions || [], (r) => `<div class="item">${esc(r.decision || r.summary)}<small>${esc(r.topic)}</small></div>`)}</div>
+    <div class="sec"><h3>☑ Action items</h3>${list(sec.actions || [], (r) => `<div class="item">${esc(r.next_action || r.topic)}<small>${esc([r.owner, r.due_date, r.priority].filter(Boolean).join(" · "))}</small></div>`)}</div>
+    <div class="sec"><h3>Important points</h3>${list(sec.points || [], (r) => `<div class="item">${esc(r.topic)}<small>${esc(r.summary)}</small></div>`)}</div>
+    <div class="sec"><button class="btn ghost" id="del" style="color:#FF8A8E">Delete this call</button></div>`}
+    </div>`;
+  document.body.appendChild(s);
+  const close = () => { s.remove(); sheetOpen = false; };
+  s.onclick = (e) => { if (e.target === s) close(); };
+  s.__close = close;
+  if (c.status !== "done") return;
+  s.querySelectorAll(".file").forEach((b) => (b.onclick = async () => {
+    b.style.opacity = ".5";
+    try {
+      const r = await native("saveFile", { callId: id, kind: b.dataset.k, name: (c.started_at || "").slice(0, 10) + " " + (c.title || "Call") });
+      $("#fileNote", s).innerHTML = "Saved in <b>" + esc(r.where) + "</b>.";
+      await native("openFile", { uri: r.uri, mime: r.mime }).catch(() => {});
+    } catch (e) { toast(e.message); }
+    b.style.opacity = "";
+  }));
+  s.querySelectorAll("[data-tone]").forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    try { const r = await api("POST", "/api/app/calls/" + id + "/whatsapp", { tone: b.dataset.tone }); $("#waText", s).value = r.text; c.whatsappLink = r.link; } catch (e) { toast(e.message); }
+    b.disabled = false;
+  }));
+  $("#waSend", s).onclick = () => native("whatsapp", { link: (c.whatsappLink || "https://wa.me/").split("?text=")[0] + "?text=" + encodeURIComponent($("#waText", s).value) });
+  $("#del", s).onclick = async () => { if (!confirm("Delete this call and its files from your account?")) return; try { await api("DELETE", "/api/app/calls/" + id); close(); loadCalls(); } catch (e) { toast(e.message); } };
+}
+
+// ----- chat -----
+let chat = [];
+const chatKey = () => "chat:" + (user ? user.id : "x");
+function renderChat() {
+  try { chat = JSON.parse(localStorage.getItem(chatKey()) || "[]"); } catch (e) { chat = []; }
+  const c = $("#content");
+  c.style.cssText = "padding:0;display:flex;flex-direction:column";
+  c.innerHTML = `<div class="chat"><div class="msgs" id="msgs"></div><div class="suggest" id="sugg"></div>
+    <form class="composer" id="chatForm"><textarea class="input" id="chatIn" rows="1" placeholder="Ask anything, search the web, or ask about your calls"></textarea><button class="send" aria-label="Send">${ICON.send}</button></form></div>`;
+  const draw = () => {
+    const m = $("#msgs");
+    if (!m) return;
+    m.innerHTML = chat.length ? chat.map((x) => `<div class="bubble ${x.role === "user" ? "me" : "ai"}">${fmt(x.text)}</div>`).join("") : `<div class="empty">${orb(110, "idle")}<p style="margin-top:12px"><b>Ask me anything.</b></p><p>I can search the web, and I remember what was said in your calls.</p></div>`;
+    m.scrollTop = m.scrollHeight;
+    $("#sugg").innerHTML = chat.length ? "" : ["What did I agree on my last call?", "What are my open tasks?", "Search the latest tech news"].map((s) => `<button class="chip" type="button">${esc(s)}</button>`).join("");
+    $("#sugg").querySelectorAll(".chip").forEach((b) => (b.onclick = () => { $("#chatIn").value = b.textContent; $("#chatForm").requestSubmit(); }));
+  };
+  const fmt = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(https?:\/\/[^\s<)]+)/g, '<a href="$1" data-ext="$1">$1</a>');
+  draw();
+  $("#msgs").addEventListener("click", (e) => { const a = e.target.closest("a[data-ext]"); if (a) { e.preventDefault(); native("openUrl", { url: a.dataset.ext }); } });
+  $("#chatIn").addEventListener("input", (e) => { e.target.style.height = "auto"; e.target.style.height = Math.min(120, e.target.scrollHeight) + "px"; });
+  $("#chatForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const input = $("#chatIn"), text = input.value.trim();
+    if (!text) return;
+    input.value = ""; input.style.height = "auto";
+    const history = chat.slice(-8).map((x) => ({ role: x.role, text: x.text }));
+    chat.push({ role: "user", text });
+    draw();
+    const m = $("#msgs"); m.insertAdjacentHTML("beforeend", `<div class="bubble ai typing" id="typing"><i></i><i></i><i></i></div>`); m.scrollTop = m.scrollHeight;
+    setOrb("miniOrb", "thinking");
+    try {
+      const r = await api("POST", "/api/app/chat", { message: text, history });
+      chat.push({ role: "assistant", text: r.answer || "…" }); setOrb("miniOrb", "success");
+    } catch (err) { chat.push({ role: "assistant", text: "Sorry: " + err.message }); setOrb("miniOrb", "error"); }
+    setTimeout(() => setOrb("miniOrb", "idle"), 1400);
+    try { localStorage.setItem(chatKey(), JSON.stringify(chat.slice(-60))); } catch (e2) { /* storage full */ }
+    if (tab === "chat") draw();
+  };
+}
+
+// ----- settings -----
+async function renderSettings() {
+  const c = $("#content");
+  c.style.cssText = "";
+  const p = await native("perms");
+  c.innerHTML = `<div class="glass pad" style="margin-bottom:12px"><div class="setrow"><div class="t"><b>${esc(user && user.name)}</b><small>${esc(user && user.email)}</small></div><button class="btn small ghost" id="out">Sign out</button></div></div>
+    <div class="glass pad" style="margin-bottom:12px">
+      <div class="setrow"><div class="t"><b>Take notes of my calls</b><small>Jarvis picks up each call recording and makes your notes.</small></div><button class="switch ${cfg.watching ? "on" : ""}" id="tWatch" aria-label="Take notes of my calls"></button></div>
+      <div class="setrow"><div class="t"><b>Save files automatically</b><small>Excel, Word and PowerPoint go to your folder when notes are ready.</small></div><button class="switch ${cfg.autoSave ? "on" : ""}" id="tAuto" aria-label="Save files automatically"></button></div>
+      <div class="setrow"><div class="t"><b>Where my files go</b><small id="fol">${cfg.folder ? esc(cfg.folder) : "Downloads/Jarvis"}</small></div><button class="btn small" id="pick">Change</button></div>
+      <div class="setrow"><div class="t"><b>Call recorder help</b><small>Steps to turn on your phone's automatic call recording.</small></div><button class="btn small" id="rec">Show</button></div>
+    </div>
+    <div class="glass pad" style="margin-bottom:12px"><b>Permissions</b>${[["audio", "Audio files"], ["callLog", "Call log"], ["contacts", "Contacts"], ["notifications", "Notifications"], ["battery", "Run in background"]].map(([k, t]) => `<div class="perm"><span class="dot ${p[k] ? "yes" : "no"}">${p[k] ? "✓" : "!"}</span><div class="grow">${t}</div></div>`).join("")}
+      <button class="btn" id="perm" style="margin-top:8px">Allow missing permissions</button></div>
+    <div class="glass pad"><div class="setrow"><div class="t"><b>Server</b><small>${esc(cfg.server)}</small></div><button class="btn small" id="srv2">Change</button></div></div>
+    <p class="faint" style="text-align:center;margin:14px 0">Jarvis 1.0 · Only call recordings are read. Nothing is sent without your account.</p>`;
+  $("#out").onclick = () => signOut(false);
+  $("#tWatch").onclick = async (e) => { cfg.watching = !cfg.watching; await native("setWatching", { on: cfg.watching }); e.target.classList.toggle("on", cfg.watching); updatePill(); };
+  $("#tAuto").onclick = async (e) => { cfg.autoSave = !cfg.autoSave; await native("setAutoSave", { on: cfg.autoSave }); e.target.classList.toggle("on", cfg.autoSave); };
+  $("#pick").onclick = async () => { const r = await native("pickFolder"); cfg.folder = r.folder; $("#fol").textContent = r.folder || "Downloads/Jarvis"; };
+  $("#rec").onclick = () => renderSetup(2);
+  $("#perm").onclick = async () => { await native("requestPerms"); await native("batteryExempt").catch(() => {}); renderSettings(); };
+  $("#srv2").onclick = serverSheet;
+}
+
+async function signOut(silent) {
+  await native("signOut");
+  cfg.token = ""; user = null; calls = []; clearInterval(pollTimer);
+  if (!silent) toast("Signed out.");
+  renderAuth("in");
+}
+
+// ---------- start ----------
+window.__back = () => {
+  const s = document.querySelector(".sheet");
+  if (s) { (s.__close || (() => s.remove()))(); sheetOpen = false; return true; }
+  if (user && tab !== "calls") { showTab("calls"); return true; }
+  return false;
+};
+window.__resume = () => { if (user && tab === "calls") loadCalls(); };
+window.__openCall = (id) => { if (user) { showTab("calls"); openCall(id); } };
+
+(async function init() {
+  try { cfg = await native("config"); } catch (e) { app.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  try { user = cfg.user ? JSON.parse(cfg.user) : null; } catch (e) { user = null; }
+  if (!cfg.token || !user) return renderAuth("in");
+  if (!cfg.watching && !cfg.perms.audio) return renderSetup(1);
+  renderHome();
+  if (cfg.launchCallId) openCall(cfg.launchCallId);
+})();

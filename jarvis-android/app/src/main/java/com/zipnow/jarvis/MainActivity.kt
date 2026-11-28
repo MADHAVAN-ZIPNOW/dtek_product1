@@ -1,0 +1,258 @@
+package com.zipnow.jarvis
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.telecom.TelecomManager
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** The whole app is a screen of web pages (the Jarvis look, with the 3D orb) that talks to the phone through [Bridge]. */
+class MainActivity : Activity() {
+    private lateinit var web: WebView
+    private val waiting = HashMap<Int, (Intent?, Int) -> Unit>()
+    private var permCallback: (() -> Unit)? = null
+    private var launchCallId: String? = null
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        web = WebView(this)
+        setContentView(web)
+        web.settings.javaScriptEnabled = true
+        web.settings.domStorageEnabled = true
+        web.settings.allowFileAccess = true
+        web.settings.mediaPlaybackRequiresUserGesture = true
+        web.setBackgroundColor(0xFF05060A.toInt())
+        web.webViewClient = WebViewClient()
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
+                if (BuildConfig.DEBUG) android.util.Log.d("JarvisWeb", "${m.message()} (${m.sourceId()}:${m.lineNumber()})")
+                return true
+            }
+        }
+        web.addJavascriptInterface(Bridge(), "Native")
+        launchCallId = intent?.getStringExtra("callId")
+        web.loadUrl("file:///android_asset/www/index.html")
+        Jobs.schedule(this)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra("callId")?.let { id -> web.evaluateJavascript("window.__openCall && window.__openCall(${JSONObject.quote(id)})", null) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        web.evaluateJavascript("window.__resume && window.__resume()", null)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        web.evaluateJavascript("window.__back ? window.__back() : false") { r -> if (r != "true") finish() }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        waiting.remove(requestCode)?.invoke(data, resultCode)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        permCallback?.invoke()
+        permCallback = null
+    }
+
+    private fun reply(id: String, ok: Boolean, json: String) {
+        runOnUiThread { web.evaluateJavascript("window.__cb(${JSONObject.quote(id)}, $ok, ${JSONObject.quote(json)})", null) }
+    }
+
+    private fun permState(): JSONObject {
+        val o = JSONObject()
+        o.put("audio", Uploader.has(this, Uploader.audioPermission()))
+        o.put("callLog", Uploader.has(this, Manifest.permission.READ_CALL_LOG))
+        o.put("contacts", Uploader.has(this, Manifest.permission.READ_CONTACTS))
+        o.put("notifications", Build.VERSION.SDK_INT < 33 || Uploader.has(this, Manifest.permission.POST_NOTIFICATIONS))
+        val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        o.put("battery", pm.isIgnoringBatteryOptimizations(packageName))
+        return o
+    }
+
+    /** What the web pages can ask the phone to do. Every call answers through [reply]. */
+    inner class Bridge {
+        @JavascriptInterface
+        fun call(id: String, method: String, args: String) {
+            Thread {
+                try {
+                    val a = if (args.isEmpty()) JSONObject() else JSONObject(args)
+                    reply(id, true, handle(id, method, a))
+                } catch (e: Exception) {
+                    reply(id, false, e.message ?: e.javaClass.simpleName)
+                }
+            }.start()
+        }
+    }
+
+    private fun handle(id: String, method: String, a: JSONObject): String {
+        when (method) {
+            "config" -> return JSONObject()
+                .put("server", Prefs.server(this)).put("token", Prefs.token(this)).put("user", Prefs.user(this))
+                .put("brand", Build.MANUFACTURER).put("model", Build.MODEL).put("sdk", Build.VERSION.SDK_INT)
+                .put("folder", Files.folderName(this)).put("watching", Prefs.watching(this)).put("autoSave", Prefs.autoSave(this))
+                .put("perms", permState()).put("launchCallId", launchCallId ?: JSONObject.NULL).also { launchCallId = null }.toString()
+            "setServer" -> { Prefs.setServer(this, a.getString("url")); return "{}" }
+            "setSession" -> { Prefs.setSession(this, a.getString("token"), a.getString("user")); return "{}" }
+            "signOut" -> { Prefs.signOut(this); Prefs.setWatching(this, false); Jobs.schedule(this); return "{}" }
+            "http" -> {
+                val r = Api.request(this, a.getString("method"), a.getString("path"), if (a.has("body")) a.getString("body") else null)
+                return JSONObject().put("status", r.status).put("body", r.body).toString()
+            }
+            "perms" -> return permState().toString()
+            "requestPerms" -> {
+                val list = ArrayList<String>()
+                list.add(Uploader.audioPermission()); list.add(Manifest.permission.READ_CALL_LOG); list.add(Manifest.permission.READ_CONTACTS)
+                if (Build.VERSION.SDK_INT >= 33) list.add(Manifest.permission.POST_NOTIFICATIONS)
+                val todo = list.filter { !Uploader.has(this, it) }
+                if (todo.isNotEmpty()) {
+                    val latch = java.util.concurrent.CountDownLatch(1)
+                    permCallback = { latch.countDown() }
+                    runOnUiThread { requestPermissions(todo.toTypedArray(), 91) }
+                    latch.await(120, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                return permState().toString()
+            }
+            "batteryExempt" -> {
+                runOnUiThread {
+                    try {
+                        startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+                    } catch (e: Exception) {
+                        startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    }
+                }
+                return "{}"
+            }
+            "openRecorderSettings" -> return openRecorderSettings().toString()
+            "setWatching" -> {
+                val on = a.getBoolean("on")
+                if (on && Prefs.lastSeen(this) == 0L) Prefs.setLastSeen(this, System.currentTimeMillis() / 1000)  // only recordings from now on
+                Prefs.setWatching(this, on); Jobs.schedule(this); return "{}"
+            }
+            "setAutoSave" -> { Prefs.setAutoSave(this, a.getBoolean("on")); return "{}" }
+            "syncNow" -> return JSONObject().put("message", Uploader.run(this, true)).toString()
+            "pickFolder" -> {
+                val result = startForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PREFIX_URI_PERMISSION))
+                val uri = result?.data ?: return JSONObject().put("folder", Files.folderName(this)).toString()
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                Prefs.setFolder(this, uri.toString())
+                return JSONObject().put("folder", Files.folderName(this)).toString()
+            }
+            "clearFolder" -> { Prefs.setFolder(this, ""); return "{}" }
+            "pickRecording" -> {
+                val result = startForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*"))
+                val uri = result?.data ?: return JSONObject().put("id", JSONObject.NULL).toString()
+                var name = "recording.m4a"
+                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) name = it.getString(0) ?: name }
+                val callId = Uploader.uploadPicked(this, uri, name, a.optString("phone"), a.optString("contact"))
+                return JSONObject().put("id", callId ?: JSONObject.NULL).toString()
+            }
+            "saveFile" -> {
+                val kind = a.getString("kind")
+                val bytes = Api.download(this, "/api/app/calls/${a.getString("callId")}/file/$kind") ?: throw IllegalStateException("The file is not ready yet.")
+                val mime = mapOf(
+                    "xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                )[kind] ?: "application/octet-stream"
+                val saved = Files.save(this, Files.readable(a.getString("name")) + "." + kind, mime, bytes) ?: throw IllegalStateException("Could not save the file.")
+                return JSONObject().put("uri", saved.uri.toString()).put("where", saved.where).put("mime", mime).toString()
+            }
+            "openFile" -> { viewOrShare(a.getString("uri"), a.getString("mime"), false); return "{}" }
+            "shareFile" -> { viewOrShare(a.getString("uri"), a.getString("mime"), true); return "{}" }
+            "whatsapp" -> { openWhatsApp(a.getString("link")); return "{}" }
+            "openUrl" -> {
+                val u = a.getString("url")
+                if (u.startsWith("http://") || u.startsWith("https://")) runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) } catch (e: ActivityNotFoundException) { } }
+                return "{}"
+            }
+            "copy" -> {
+                runOnUiThread { (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Jarvis", a.getString("text"))) }
+                return "{}"
+            }
+        }
+        throw IllegalArgumentException("Unknown request: $method")
+    }
+
+    private class Result(val data: Uri?)
+
+    /** Starts a system screen (folder picker, file picker) and waits for what the person chose. */
+    private fun startForResult(intent: Intent): Result? {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var out: Result? = null
+        val code = 1000 + waiting.size
+        waiting[code] = { data, resultCode -> out = if (resultCode == RESULT_OK) Result(data?.data) else null; latch.countDown() }
+        runOnUiThread { startActivityForResult(intent, code) }
+        latch.await(300, java.util.concurrent.TimeUnit.SECONDS)
+        return out
+    }
+
+    private fun viewOrShare(uri: String, mime: String, share: Boolean) {
+        runOnUiThread {
+            val u = Uri.parse(uri)
+            val i = if (share) Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share")
+            else Intent(Intent.ACTION_VIEW).setDataAndType(u, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            try { startActivity(i) } catch (e: ActivityNotFoundException) { /* no app can open it: the file is still saved */ }
+        }
+    }
+
+    /** Opens WhatsApp with the person's chat and the message ready. WhatsApp cannot be sent for you: you tap Send. */
+    private fun openWhatsApp(link: String) {
+        runOnUiThread {
+            val uri = Uri.parse(link)
+            for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b", null)) {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, uri).apply { if (pkg != null) setPackage(pkg) })
+                    return@runOnUiThread
+                } catch (e: ActivityNotFoundException) { /* try the next one */ }
+            }
+        }
+    }
+
+    /** Opens the phone app's call settings (where "record calls automatically" lives) or at least the phone app itself. */
+    private fun openRecorderSettings(): JSONObject {
+        val result = JSONObject().put("opened", false)
+        runOnUiThread {
+            try {
+                startActivity(Intent(TelecomManager.ACTION_SHOW_CALL_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                result.put("opened", true)
+            } catch (e: Exception) {
+                try {
+                    val tm = getSystemService(Context.TELECOM_SERVICE) as TelecomManager
+                    val pkg = tm.defaultDialerPackage
+                    val launch = pkg?.let { packageManager.getLaunchIntentForPackage(it) }
+                    if (launch != null) { startActivity(launch); result.put("opened", true) }
+                } catch (e2: Exception) { /* the person follows the steps on screen */ }
+            }
+        }
+        Thread.sleep(300)
+        return result
+    }
+}

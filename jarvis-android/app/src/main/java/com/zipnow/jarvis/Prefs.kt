@@ -1,0 +1,43 @@
+package com.zipnow.jarvis
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/** Everything the app remembers on this phone. Nothing here leaves the phone except what you send to your own server. */
+object Prefs {
+    private fun sp(c: Context): SharedPreferences = c.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
+
+    fun server(c: Context): String = sp(c).getString("server", null) ?: BuildConfig.DEFAULT_SERVER
+    fun setServer(c: Context, url: String) = sp(c).edit().putString("server", url.trim().trimEnd('/')).apply()
+
+    fun token(c: Context): String = sp(c).getString("token", "") ?: ""
+    fun user(c: Context): String = sp(c).getString("user", "") ?: ""
+    fun setSession(c: Context, token: String, userJson: String) = sp(c).edit().putString("token", token).putString("user", userJson).apply()
+    fun signOut(c: Context) = sp(c).edit().remove("token").remove("user").remove("pending").apply()
+
+    /** The folder the person linked (any Drive, OneDrive, Dropbox or phone folder they picked) for the Excel, Word and PowerPoint files. */
+    fun folder(c: Context): String = sp(c).getString("folder", "") ?: ""
+    fun setFolder(c: Context, uri: String) = sp(c).edit().putString("folder", uri).apply()
+
+    fun autoSave(c: Context): Boolean = sp(c).getBoolean("autoSave", true)
+    fun setAutoSave(c: Context, on: Boolean) = sp(c).edit().putBoolean("autoSave", on).apply()
+
+    /** Watch for new call recordings. Off until the person finishes setup, and they can turn it off any time. */
+    fun watching(c: Context): Boolean = sp(c).getBoolean("watching", false)
+    fun setWatching(c: Context, on: Boolean) = sp(c).edit().putBoolean("watching", on).apply()
+
+    /** Only recordings that appear AFTER this moment (seconds) are sent: old recordings are never uploaded behind your back. */
+    fun lastSeen(c: Context): Long = sp(c).getLong("lastSeen", 0L)
+    fun setLastSeen(c: Context, seconds: Long) = sp(c).edit().putLong("lastSeen", seconds).apply()
+
+    private fun set(c: Context, key: String): MutableSet<String> = HashSet(sp(c).getStringSet(key, emptySet()) ?: emptySet())
+    private fun putSet(c: Context, key: String, v: Set<String>) = sp(c).edit().putStringSet(key, v).apply()
+
+    fun uploaded(c: Context): Set<String> = set(c, "uploaded")
+    fun addUploaded(c: Context, id: String) = putSet(c, "uploaded", set(c, "uploaded").also { it.add(id) })
+
+    /** Calls sent but not finished yet; the app tells you when each one is ready. */
+    fun pending(c: Context): Set<String> = set(c, "pending")
+    fun addPending(c: Context, callId: String) = putSet(c, "pending", set(c, "pending").also { it.add(callId) })
+    fun removePending(c: Context, callId: String) = putSet(c, "pending", set(c, "pending").also { it.remove(callId) })
+}

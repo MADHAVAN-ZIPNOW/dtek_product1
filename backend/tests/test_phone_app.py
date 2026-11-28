@@ -1,0 +1,199 @@
+"""The Jarvis phone app backend: accounts, a call from recording to files, the WhatsApp message, and privacy between people."""
+import io
+import json
+import time
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+
+from app.routes import app_routes
+from app.services import call_agent, call_files, speech_groq
+from app.services.app_users import UserStore
+from app.services.call_agent import CallAgent, CallStore
+from app.services.storage import FileStorage
+
+ROWS = json.dumps([
+    {"topic": "Idea: weekly demo", "summary": "Show progress every Friday.", "type": "Information", "priority": "Medium", "decision": "", "next_action": "", "owner": "", "due_date": "", "status": "", "link": "", "update_of": ""},
+    {"topic": "Budget", "summary": "Budget approved.", "type": "Decision", "priority": "High", "decision": "Approved 50k", "next_action": "", "owner": "", "due_date": "", "status": "", "link": "", "update_of": ""},
+    {"topic": "Send quote", "summary": "Quote needed.", "type": "Action Item", "priority": "High", "decision": "", "next_action": "Send the quote", "owner": "Ravi", "due_date": "10-Dec-2026", "status": "Not Started", "link": "", "update_of": ""},
+])
+
+
+class FakeClaude:
+    async def run_custom(self, prompt, options, timeout=120, sem=None):
+        if "rows of a discussion log" in prompt:
+            return ROWS
+        if "Write JSON with exactly these keys" in prompt:
+            return json.dumps({"title": "Quote and budget", "summary": "Budget approved. Ravi sends the quote.",
+                               "whatsapp": "Thanks for the call. Budget approved; please send the quote by 10 Dec."})
+        return "Hi, thanks! Budget approved, quote by 10 Dec."
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    async def fake_transcribe(audio, ffmpeg, on_progress=None):
+        return [{"speaker": "", "text": "Let us do a weekly demo. Budget approved. Ravi will send the quote.", "offset": 0}]
+
+    monkeypatch.setattr(speech_groq, "transcribe", fake_transcribe)
+    monkeypatch.setattr(call_agent, "find_ffmpeg", lambda *a, **k: "ffmpeg")
+    jarvis_seen = []
+
+    def jarvis(request: httpx.Request) -> httpx.Response:
+        jarvis_seen.append((str(request.url), request.headers.get("x-owner-key"), json.loads(request.content)))
+        return httpx.Response(201, json={"id": "mem-1"})
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(jarvis))
+    app = FastAPI()
+    app.state.users = UserStore(FileStorage(tmp_path), "secret")
+    app.state.calls = CallAgent(FakeClaude(), "haiku", CallStore(FileStorage(tmp_path), "secret"), http, "http://jarvis.test", "owner-key-1234567890", "91")
+    app.include_router(app_routes.router)
+
+    class Settings:
+        meeting_upload_max_mb = 5
+
+    app.dependency_overrides[app_routes.get_settings] = lambda: Settings()
+    with TestClient(app) as client:  # kept open so the background work of a call can finish between requests
+        yield client, app, jarvis_seen
+
+
+def sign_up(client, email="a@x.com", name="Asha"):
+    r = client.post("/api/app/signup", json={"name": name, "email": email, "password": "longenough1"})
+    assert r.status_code == 200, r.text
+    return {"Authorization": "Bearer " + r.json()["token"]}
+
+
+def wait_done(client, headers, call_id):
+    for _ in range(200):
+        c = client.get(f"/api/app/calls/{call_id}", headers=headers).json()
+        if c["status"] != "processing":
+            return c
+        time.sleep(0.05)
+    raise AssertionError("call did not finish")
+
+
+def audio(name="call.m4a", data=b"fake-audio"):
+    return {"audio": (name, io.BytesIO(data), "audio/mp4")}
+
+
+def test_sign_up_sign_in_and_wrong_password(world):
+    client, _, _ = world
+    sign_up(client)
+    assert client.post("/api/app/signup", json={"name": "Asha", "email": "A@x.com", "password": "longenough1"}).status_code == 409
+    ok = client.post("/api/app/signin", json={"email": "A@X.com", "password": "longenough1"})
+    assert ok.status_code == 200 and ok.json()["user"]["name"] == "Asha" and "hash" not in ok.text
+    assert client.post("/api/app/signin", json={"email": "a@x.com", "password": "wrong-password"}).status_code == 401
+    assert client.post("/api/app/signup", json={"name": "Bala", "email": "b@x.com", "password": "short"}).status_code == 422
+
+
+def test_calls_need_a_valid_token(world):
+    client, _, _ = world
+    assert client.get("/api/app/calls").status_code == 401
+    assert client.get("/api/app/calls", headers={"Authorization": "Bearer nonsense"}).status_code == 401
+
+
+def test_tokens_expire_and_cannot_be_forged(tmp_path):
+    store = UserStore(FileStorage(tmp_path), "secret")
+    user = store.sign_up("Asha", "a@x.com", "longenough1")
+    token = store.issue(user["id"])
+    assert store.verify(token)["id"] == user["id"]
+    assert store.verify(token[:-2] + "00") is None
+    assert UserStore(FileStorage(tmp_path), "other-secret").verify(token) is None
+    uid, _, sig = token.split(".")
+    assert store.verify(f"{uid}.1.{sig}") is None
+
+
+def test_a_call_becomes_notes_files_a_whatsapp_message_and_a_jarvis_memory(world):
+    client, _, jarvis = world
+    h = sign_up(client)
+    r = client.post("/api/app/calls", headers=h, files=audio(),
+                    data={"contact_name": "Ravi", "phone": "98765 43210", "direction": "incoming", "duration": "120", "started_at": "2026-11-28T10:00:00"})
+    assert r.status_code == 202
+    call = wait_done(client, h, r.json()["id"])
+    assert call["status"] == "done", call
+    assert call["title"] == "Quote and budget" and len(call["sections"]["ideas"]) == 1 and len(call["sections"]["actions"]) == 1
+    assert call["whatsappLink"].startswith("https://wa.me/919876543210?text=") and set(call["files"]) == {"xlsx", "docx", "pptx"}
+    xlsx = client.get(f"/api/app/calls/{call['id']}/file/xlsx", headers=h)
+    ws = load_workbook(io.BytesIO(xlsx.content))["Discussion Log"]
+    assert [c.value for c in ws[1]][:3] == ["Date", "Topic", "Discussion"] and ws.max_row == 4
+    assert client.get(f"/api/app/calls/{call['id']}/file/docx", headers=h).content[:2] == b"PK"
+    assert client.get(f"/api/app/calls/{call['id']}/file/pptx", headers=h).content[:2] == b"PK"
+    url, key, body = jarvis[0]  # Jarvis got a tagged memory, with the owner key added by the server (never by the phone)
+    assert url == "http://jarvis.test/api/jarvis/memory" and key == "owner-key-1234567890"
+    assert body["tags"][0] == "call" and body["people"] == ["Ravi"] and body["tasks"][0]["task"] == "Send the quote" and body["extract"] is False
+
+
+def test_people_never_see_each_others_calls(world):
+    client, _, _ = world
+    a, b = sign_up(client, "a@x.com", "Asha"), sign_up(client, "b@x.com", "Bala")
+    cid = client.post("/api/app/calls", headers=a, files=audio("c.m4a", b"x")).json()["id"]
+    wait_done(client, a, cid)
+    assert client.get("/api/app/calls", headers=b).json() == []
+    for path in (f"/api/app/calls/{cid}", f"/api/app/calls/{cid}/file/xlsx", f"/api/app/calls/{cid}/whatsapp"):
+        assert client.get(path, headers=b).status_code == 404
+    assert client.delete(f"/api/app/calls/{cid}", headers=b).status_code == 404
+    assert len(client.get("/api/app/calls", headers=a).json()) == 1
+
+
+def test_whatsapp_tone_and_delete(world):
+    client, _, _ = world
+    h = sign_up(client)
+    cid = client.post("/api/app/calls", headers=h, files=audio("c.m4a", b"x"), data={"phone": "+44 7700 900123"}).json()["id"]
+    wait_done(client, h, cid)
+    r = client.post(f"/api/app/calls/{cid}/whatsapp", headers=h, json={"tone": "formal"})
+    assert r.status_code == 200 and r.json()["text"].startswith("Hi, thanks") and "wa.me/447700900123" in r.json()["link"]
+    assert client.post(f"/api/app/calls/{cid}/whatsapp", headers=h, json={"tone": "rude"}).status_code == 422
+    assert client.delete(f"/api/app/calls/{cid}", headers=h).status_code == 204
+    assert client.get(f"/api/app/calls/{cid}", headers=h).status_code == 404
+
+
+def test_bad_uploads_are_refused(world):
+    client, _, _ = world
+    h = sign_up(client)
+    assert client.post("/api/app/calls", headers=h, files=audio("evil.exe", b"x")).status_code == 422
+    assert client.post("/api/app/calls", headers=h, files=audio("c.m4a", b"")).status_code == 422
+    assert client.post("/api/app/calls", headers=h, files=audio("c.m4a", b"x" * (6 * 1024 * 1024))).status_code == 413
+
+
+def test_a_failed_transcription_is_shown_with_the_reason(world, monkeypatch):
+    client, _, _ = world
+
+    async def silent(audio_path, ffmpeg, on_progress=None):
+        return []
+
+    monkeypatch.setattr(speech_groq, "transcribe", silent)
+    h = sign_up(client)
+    cid = client.post("/api/app/calls", headers=h, files=audio("c.m4a", b"x")).json()["id"]
+    c = wait_done(client, h, cid)
+    assert c["status"] == "failed" and "No speech" in c["error"]
+
+
+def test_phone_numbers_become_whatsapp_numbers():
+    assert call_files.phone_digits("98765 43210") == "919876543210"
+    assert call_files.phone_digits("09876543210") == "919876543210"
+    assert call_files.phone_digits("+1 (415) 555-0100") == "14155550100"
+    assert call_files.phone_digits("0044 7700 900123") == "447700900123"
+    assert call_files.whatsapp_link("", "hi there").startswith("https://wa.me/?text=hi%20there")
+
+
+def test_chat_uses_only_my_calls_and_can_search_the_web(world):
+    client, app, _ = world
+    a, b = sign_up(client, "a@x.com", "Asha"), sign_up(client, "b@x.com", "Bala")
+    cid = client.post("/api/app/calls", headers=a, files=audio("c.m4a", b"x"), data={"contact_name": "Ravi"}).json()["id"]
+    wait_done(client, a, cid)
+    seen = {}
+
+    async def spy(prompt, options, timeout=120, sem=None):
+        seen.update(prompt=prompt, system=options.system_prompt, tools=options.allowed_tools)
+        return "Ravi will send the quote."
+
+    app.state.calls.claude.run_custom = spy
+    r = client.post("/api/app/chat", headers=a, json={"message": "What did Ravi agree about the quote?", "history": [{"role": "user", "text": "hi"}]})
+    assert r.status_code == 200 and r.json()["answer"] == "Ravi will send the quote."
+    assert "Ravi" in seen["system"] and "Quote and budget" in seen["system"] and "Ravi will send the quote" in seen["system"]  # notes + what was said
+    assert seen["tools"] == ["WebSearch", "WebFetch"] and "untrusted" in seen["system"]
+    client.post("/api/app/chat", headers=b, json={"message": "What did Ravi agree?"})
+    assert "Quote and budget" not in seen["system"] and "(no calls yet)" in seen["system"]  # Bala never sees Asha's calls
+    assert client.post("/api/app/chat", json={"message": "hi"}).status_code == 401

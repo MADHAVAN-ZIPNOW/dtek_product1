@@ -1,0 +1,207 @@
+"""The API the Jarvis phone app talks to (everything under /api/app).
+
+Sign up / sign in give the phone a signed token; no owner key is ever typed or sent by the phone. Each person only ever sees their own
+calls. Uploading a recording starts the work in the background; the phone checks the call's status and then downloads the files.
+"""
+from __future__ import annotations
+
+import asyncio
+import shutil
+import tempfile
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+from ..config import Settings, get_settings
+from ..services.app_users import AccountError
+from ..services.call_agent import FILE_KINDS, TONES
+from ..services.rate_limit import RateLimiter
+
+router = APIRouter(prefix="/api/app", tags=["phone-app"])
+_limiter = RateLimiter(max_requests=12, window_seconds=60)  # sign-in / sign-up attempts per address
+_limiter_chat = RateLimiter(max_requests=20, window_seconds=60)  # chat messages per person
+AUDIO_TYPES = (".m4a", ".mp3", ".aac", ".wav", ".amr", ".ogg", ".opus", ".3gp", ".mp4", ".flac", ".webm")
+
+
+class SignUp(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    email: str = Field(max_length=120)
+    password: str = Field(min_length=8, max_length=200)
+
+
+class SignIn(BaseModel):
+    email: str = Field(max_length=120)
+    password: str = Field(max_length=200)
+
+
+class ChatTurn(BaseModel):
+    role: str = Field(max_length=12)
+    text: str = Field(max_length=4000)
+
+
+class Chat(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+    history: list[ChatTurn] = Field(default_factory=list, max_length=20)
+
+
+class Tone(BaseModel):
+    tone: str = "friendly"
+
+
+def current_user(request: Request) -> dict:
+    token = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    user = request.app.state.users.verify(token) if token else None
+    if user is None:
+        raise HTTPException(status_code=401, detail="Please sign in again.")
+    return user
+
+
+User = Annotated[dict, Depends(current_user)]
+
+
+def _guard(request: Request) -> None:
+    if not _limiter.check(request.client.host if request.client else "unknown"):
+        raise HTTPException(status_code=429, detail="Too many attempts. Wait a minute and try again.")
+
+
+def _account(request: Request, action) -> dict:
+    _guard(request)
+    try:
+        user = action()
+    except AccountError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+    return {"token": request.app.state.users.issue(user["id"]), "user": user}
+
+
+@router.get("/ping")
+async def ping() -> dict:
+    """The phone calls this first, to check it can reach the server."""
+    return {"ok": True, "app": "jarvis"}
+
+
+@router.post("/signup")
+async def sign_up(body: SignUp, request: Request) -> dict:
+    return _account(request, lambda: request.app.state.users.sign_up(body.name, body.email, body.password))
+
+
+@router.post("/signin")
+async def sign_in(body: SignIn, request: Request) -> dict:
+    return _account(request, lambda: request.app.state.users.sign_in(body.email, body.password))
+
+
+@router.get("/me")
+async def me(user: User) -> dict:
+    return user
+
+
+@router.post("/calls", status_code=202)
+async def upload_call(
+    request: Request,
+    user: User,
+    settings: Annotated[Settings, Depends(get_settings)],
+    audio: UploadFile = File(...),
+    contact_name: str = Form(""),
+    phone: str = Form(""),
+    direction: str = Form(""),
+    duration: int = Form(0),
+    started_at: str = Form(""),
+) -> dict:
+    """The phone sends one recorded call. Returns at once; the text, notes, files and WhatsApp message are made in the background."""
+    ext = Path(audio.filename or "").suffix.lower()
+    if ext not in AUDIO_TYPES:
+        raise HTTPException(status_code=422, detail="That is not an audio recording.")
+    agent = request.app.state.calls
+    workdir = Path(tempfile.mkdtemp(prefix="call-"))
+    path, size, cap = workdir / f"call{ext}", 0, settings.meeting_upload_max_mb * 1024 * 1024
+    try:
+        with path.open("wb") as out:
+            while chunk := await audio.read(1024 * 1024):
+                size += len(chunk)
+                if size > cap:
+                    raise HTTPException(status_code=413, detail="That recording is too large.")
+                out.write(chunk)
+        if size == 0:
+            raise HTTPException(status_code=422, detail="The recording is empty.")
+    except BaseException:
+        shutil.rmtree(workdir, ignore_errors=True)
+        raise
+    call = agent.new_call(user, {"contact_name": contact_name, "phone": phone, "direction": direction, "duration": duration, "started_at": started_at})
+    asyncio.create_task(agent.process(call, str(path)))
+    return {"id": call["id"], "status": call["status"]}
+
+
+@router.get("/calls")
+async def list_calls(request: Request, user: User) -> list[dict]:
+    return request.app.state.calls.store.list(user["id"])
+
+
+def _get(request: Request, user: dict, call_id: str) -> dict:
+    call = request.app.state.calls.store.get(user["id"], call_id)
+    if call is None:
+        raise HTTPException(status_code=404, detail="Call not found.")
+    return call
+
+
+@router.post("/chat")
+async def chat(body: Chat, request: Request, user: User) -> dict:
+    """Talk to Jarvis: ask anything, search the web, or ask about your own past calls. Only this person's calls are ever used."""
+    if not _limiter_chat.check(user["id"]):
+        raise HTTPException(status_code=429, detail="Slow down a little and try again in a minute.")
+    try:
+        answer = await request.app.state.calls.chat(user, body.message, [t.model_dump() for t in body.history])
+    except Exception as exc:  # noqa: BLE001 - a clear message for the phone, details stay in the server log
+        raise HTTPException(status_code=502, detail="Jarvis could not answer just now. Please try again.") from exc
+    return {"answer": answer}
+
+
+@router.get("/calls/{call_id}")
+async def get_call(call_id: str, request: Request, user: User) -> dict:
+    call = _get(request, user, call_id)
+    agent = request.app.state.calls
+    return {**{k: v for k, v in call.items() if k != "user"}, "sections": call_sections(call), "whatsappLink": agent.whatsapp(call)["link"],
+            "files": [k for k in FILE_KINDS if call["status"] == "done"]}
+
+
+def call_sections(call: dict) -> dict:
+    from ..services.call_files import sections
+
+    return sections(call.get("rows") or [])
+
+
+@router.get("/calls/{call_id}/file/{kind}")
+async def download(call_id: str, kind: str, request: Request, user: User) -> Response:
+    if kind not in FILE_KINDS:
+        raise HTTPException(status_code=404, detail="Unknown file.")
+    _get(request, user, call_id)
+    data = request.app.state.calls.store.get_file(user["id"], call_id, kind)
+    if data is None:
+        raise HTTPException(status_code=404, detail="The file is not ready yet.")
+    return Response(content=data, media_type=FILE_KINDS[kind], headers={"Content-Disposition": f'attachment; filename="call-{call_id[:6]}.{kind}"'})
+
+
+@router.get("/calls/{call_id}/whatsapp")
+async def whatsapp(call_id: str, request: Request, user: User) -> dict:
+    return request.app.state.calls.whatsapp(_get(request, user, call_id))
+
+
+@router.post("/calls/{call_id}/whatsapp")
+async def reword_whatsapp(call_id: str, body: Tone, request: Request, user: User) -> dict:
+    """The same message in another tone (friendly, formal or short)."""
+    if body.tone not in TONES:
+        raise HTTPException(status_code=422, detail="Choose friendly, formal or short.")
+    call = _get(request, user, call_id)
+    if call["status"] != "done":
+        raise HTTPException(status_code=409, detail="The call is still being processed.")
+    agent = request.app.state.calls
+    await agent.reword(call, body.tone)
+    return agent.whatsapp(call)
+
+
+@router.delete("/calls/{call_id}", status_code=204)
+async def delete_call(call_id: str, request: Request, user: User) -> Response:
+    if not request.app.state.calls.store.delete(user["id"], call_id):
+        raise HTTPException(status_code=404, detail="Call not found.")
+    return Response(status_code=204)

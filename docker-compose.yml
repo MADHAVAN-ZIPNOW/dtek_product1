@@ -1,0 +1,42 @@
+# Meetings Agent + Jarvis with a fresh Postgres of their own:  docker compose up -d --build   ->  http://localhost:8002
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: jarvis
+      POSTGRES_PASSWORD: ${JARVIS_DB_PASSWORD}
+      POSTGRES_DB: jarvis
+    volumes:
+      - jarvis-db:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5439:5432"        # for tools on your PC only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jarvis -d jarvis"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    image: meetings-agent
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      FRONTEND_URL: http://localhost:8002
+      SESSION_DIR: /home/app/data/sessions
+      MEETING_DIR: /home/app/data/meetings
+      DATABASE_URL: postgresql://jarvis:${JARVIS_DB_PASSWORD}@db:5432/jarvis
+    volumes:
+      - meetings-agent-data:/home/app/data
+    ports:
+      - "8002:8000"
+
+volumes:
+  jarvis-db:
+  meetings-agent-data:
+    external: true
+    name: meetings-agent-data

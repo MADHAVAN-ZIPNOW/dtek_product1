@@ -1,0 +1,239 @@
+# Meetings Agent: project guide for Claude (read this first)
+
+This file is loaded automatically at the start of every Claude Code session in this folder. It explains what the project is, how it
+works, what was decided, and what state it is in, so a new session can continue without asking the owner to repeat anything.
+
+## 1. What this project is
+
+**Meetings Agent** is the *Meetings* feature of **Team Pulse** copied into its own standalone project (created 2026-11-28).
+Team Pulse lives at `D:\M A D H A V A N\DTEK\Projects\Automation\Team-Pulse` and **still has the same feature**: the owner chose to
+**keep both**. They are now two separate projects. **Never edit Team-Pulse from here** unless the owner asks, and do not assume a
+change here is wanted there.
+
+The code was taken from Team-Pulse commit `fe65139` (the last commit before the Claude Monitor dashboard work), so it is the Meetings code that was
+already running in production. Everything else was removed: PR Assistant chat, Problem Radar, Google Trends, Claude Monitor,
+the sidebar and the Claude account switching. Nothing in this project should depend on those.
+
+## 2. What it does (end to end)
+
+1. The signed-in person opens **Meetings**. They either:
+   - pick a finished meeting from their **Teams calendar** (Microsoft Graph), or
+   - upload a **recording** (video/audio) or **transcript** (.vtt, or plain "Name: text"), or
+   - start a live meeting and type/speak lines (browser microphone), or
+   - switch on **automatic mode**: the server checks their Teams calendar every few minutes and processes meetings they organized that
+     ended after they turned it on.
+2. For a recording: **ffmpeg** extracts the audio, and **Groq** (`whisper-large-v3-turbo`) turns it into text with times. Only the
+   audio goes to Groq, never the video. A local Whisper model (`faster-whisper`) and Azure AI Speech exist as alternatives.
+3. **Claude** (Claude Agent SDK, using `CLAUDE_CODE_OAUTH_TOKEN`) reads the lines. When someone says "Claude, create a PBI and add
+   subtasks...", it creates the work items in **Azure DevOps** as the signed-in person. Every action can be **undone**. It can also
+   translate lines (Tamil/English) and answer questions about a meeting.
+4. Claude fills the person's own **Excel "Discussion Log"** (OneDrive/SharePoint) through Microsoft Graph: new topics become rows,
+   existing topics are updated, and an existing cell value is never blanked.
+5. Meetings are saved **encrypted** (Fernet, key derived from `SESSION_SECRET`), one folder per person, and deleted after
+   `MEETING_RETENTION_DAYS` (default 90). If `SESSION_SECRET` changes, old meetings can no longer be read.
+
+## 3. Layout
+
+```
+Meetings-Agent/
+  CLAUDE.md                  this file
+  README.md                  short human readme
+  .env                       real settings and secrets (git-ignored; never print or commit)
+  .env.example               documented template
+  Dockerfile  render.yaml    one container: React UI + FastAPI + Claude Code CLI + Azure CLI + ffmpeg
+  backend/
+    requirements.txt  pyproject.toml
+    app/
+      main.py                app wiring: sessions, auth, Claude service, meetings, auto-processor, static UI
+      config.py              every setting, read from the environment (.env)
+      auth/                  microsoft_auth.py (MSAL, Entra app), dependencies.py (session, CSRF origin check, per-user ADO client)
+      azure_devops/          client.py (REST), models.py
+      claude/claude_code_service.py   runs Claude via the Agent SDK (run_custom / ask)
+      routes/                auth_routes, az_routes (az CLI sign-in), azure_routes (orgs + projects only), meeting_routes
+      services/
+        meeting_agent.py     the agent: lines in, work items out, undo, translate, ask
+        meeting_import.py    uploads and Teams imports (transcript or recording)
+        meeting_auto.py      automatic processing of finished meetings
+        meeting_log.py       fills the Excel Discussion Log
+        meeting_store.py     encrypted on-disk storage
+        graph_teams.py       Microsoft Graph: calendar, transcripts, recordings
+        speech_groq.py  speech_local.py  speech_azure.py   speech-to-text (and ffmpeg helpers)
+        transcript_parse.py  session_store.py  rate_limit.py  azure_cli.py  az_policy.py
+    tests/                   55 tests for meetings, speech, import, auto
+  frontend/
+    .env                     BACKEND_URL and FRONTEND_PORT for the dev server
+    src/pages/               MeetingsPage.tsx (the whole feature), LoginPage.tsx, MainPage.tsx (header + MeetingsPage)
+    src/components/          Header, AzAccount, common
+    src/hooks/ src/lib/      useAuth, useAsync, useLiveMic, api.ts (only the calls Meetings needs)
+```
+
+API routes (all under `/api/meetings`, signed-in users only): `status`, `auto` (GET/POST), `excel` (GET/POST), `teams/calendar`,
+`teams/import`, `import`, list/create, `{id}` get/delete, `{id}/project`, `translate`, `ask`, `end`, `fill-excel`, `lines`,
+`actions/{id}/undo`, `stream`, `video`, `export`. Plus `/api/azure/organizations` and `/api/azure/projects`, `/api/az/*`, `/auth/*`,
+`/api/health`.
+
+## 4. Access: who is signed in and how (important)
+
+Everything runs **as the signed-in person**; nothing is shared between people.
+
+| Needed for | Comes from |
+|---|---|
+| Azure DevOps (projects, work items) | the person's Microsoft sign-in token, or their own `az login` |
+| Teams calendar, transcript, recording | Microsoft Graph via **Sign in with Microsoft** (Entra app registration "Team Pulse") |
+| Excel file | Graph `Files.ReadWrite`, requested separately so a missing approval can never break video |
+| Summaries and work-item planning | Claude, `CLAUDE_CODE_OAUTH_TOKEN` |
+| Speech-to-text | Groq, `GROQ_API_KEY` |
+
+- **The Azure CLI cannot reach Teams or Excel.** Its Graph token has no Calendars, OnlineMeetings or Files scopes (checked). So Teams video
+  and Excel require the Microsoft (MSAL) sign-in. `AUTH_MODE=az_login` signs in with `az login` instead: Azure DevOps and uploaded
+  files work, Teams and Excel do not.
+- Graph scopes used: `Calendars.Read`, `OnlineMeetings.Read`, `OnlineMeetingTranscript.Read.All`, `OnlineMeetingRecording.Read.All`
+  (these need **admin consent**), and `Files.ReadWrite` for Excel. They are asked for later, silently, never at sign-in.
+- **Do not change the auth code or the sign-in flow** unless the owner asks. The owner wants the original "Sign in with Microsoft"
+  kept (this was the rule in Team-Pulse and carries over). Never commit `AUTH_MODE=azure_cli` or device-code settings.
+- The Entra app **"Team Pulse"** (client id in `.env`) is **shared with Team-Pulse**. Its allowed sign-in addresses (redirect URIs) were:
+  `http://localhost:8001/auth/callback` and `https://team-pulse-po1t.onrender.com/auth/callback`.
+  **`http://localhost:8002/auth/callback` still has to be added** for this project (see section 6). Be careful: `az ad app update
+  --web-redirect-uris` **replaces the whole list**, so always include every existing address.
+
+## 5. Ports, running, Docker
+
+- This project: backend **8002**, frontend dev server **5181**. Team-Pulse: backend 8001, frontend 5180. They can run together.
+- Docker image `meetings-agent`, container `meetings-agent`, host port **8002** (container 8000), data volume `meetings-agent-data`.
+  In Docker the UI and API share one address, **http://localhost:8002** (set `FRONTEND_URL=http://localhost:8002` for the container).
+  ```powershell
+  docker build -t meetings-agent .
+  docker run -d --name meetings-agent --env-file .env -e FRONTEND_URL=http://localhost:8002 `
+    -e SESSION_DIR=/home/app/data/sessions -e MEETING_DIR=/home/app/data/meetings `
+    -v meetings-agent-data:/home/app/data -p 8002:8000 meetings-agent
+  docker stop meetings-agent ; docker start meetings-agent
+  ```
+  Docker's `--env-file` rejects spaces around `=` (for example `KEY =value`); keep `.env` lines as `KEY=value`.
+  Docker Desktop must be running (start it first if `docker info` cannot connect).
+- Without Docker (dev): backend `cd backend; .venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8002`;
+  frontend `cd frontend; npm run dev` and open http://localhost:5181. The venv and `node_modules` already exist.
+- Tests: `cd backend; .venv\Scripts\python -m pytest -q` (55 pass). Frontend check: `cd frontend; npx tsc -b; npx vite build`.
+
+## 6. Current state and open items (as of 2026-11-28)
+
+- Built, type-checks, 55 tests pass, container starts and `/api/health` returns ok. **Nothing has been tested end to end with a real
+  sign-in, a real Teams video, Groq, Excel or Azure DevOps work items.** Treat those paths as unverified until you try them.
+- **Open item 1: add `http://localhost:8002/auth/callback` to the Entra app**, otherwise Microsoft sign-in fails on this project. An earlier
+  attempt to do it with `az ad app update` was blocked by the permission check, so the owner has to add it in the Azure portal (App
+  registrations > Team Pulse > Authentication > Web > Redirect URIs) or run the command themselves.
+- **Tamil speech (2026-11-28):** Groq is set to `whisper-large-v3` with `WHISPER_LANGUAGE` empty, which means Whisper detects the language
+  (the original code forced English). In `speech_groq.py`: unset = English, a code = that language, set-but-empty = auto-detect. The Excel text (topic, summary, decision, next action, owner) is written by Claude in **Tamil script and English only, never Tanglish**
+  (`meeting_log.py` prompt, LANGUAGE rules); type, priority, status and due date stay English because the sheet uses them as fixed choices. Not tested with real Tamil audio.
+- Open item 2: this folder is **not a git repository** and **has no deployment**. `render.yaml` is ready (service name `meetings-agent`)
+  but nothing was pushed or created on Render. Ask before creating a repo, pushing, or deploying.
+- `config.py` still contains settings for features that were removed (radar, trends, Claude accounts). They are unused and harmless.
+- Team-Pulse's Render deploys use the owner's Render API key, which lives in **Team-Pulse's** `.env`, not here, on purpose.
+
+## 7. Settings (`.env`)
+
+Required for Meetings: `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_REDIRECT_URI`, `FRONTEND_URL`, `BACKEND_PORT`,
+`SESSION_SECRET` (keep it stable, meetings are encrypted with it), `MEETING_AGENT_ENABLED=true`, `CLAUDE_CODE_OAUTH_TOKEN`,
+`GROQ_API_KEY`, `WHISPER_MODEL=off` (use Groq). Optional: `ALLOWED_USERS`, `AUTH_MODE`, `AZ_CLI_PATH`, `MEETING_AGENT_MODEL` (default sonnet),
+`MEETING_UPLOAD_MAX_MB` (600), `MEETING_DIR`, `MEETING_RETENTION_DAYS` (90), `AZURE_SPEECH_KEY`/`AZURE_SPEECH_REGION`, `SPEECH_LOCALES`
+(`en-IN,ta-IN`). `.env.example` documents them. The values were copied from Team-Pulse's `.env` (same Entra app, same keys).
+
+## 8. Rules the owner has set (keep following them)
+
+- **Secrets:** never print, log or commit tokens, keys or `.env` contents. Check names only. `.env` is git-ignored; keep it that way.
+- **Auth:** keep the original Microsoft sign-in; do not rewrite auth.
+- **Privacy:** meetings are sensitive. Keep them encrypted, per person, with retention. Do not log transcript text. Only audio goes to Groq.
+- **Outward-facing actions need the owner's clear go-ahead:** pushing code, deploying, changing the Entra app, sending email, creating
+  or deleting cloud resources. The harness may also block some of these (for example `az ad app update`); do not work around a
+  denial, explain it and let the owner decide.
+- **UI style:** Microsoft Fluent look (white, light gray, Segoe UI, blue `#0078d4`), compact, and pages fit the screen without
+  scrolling where the existing page already does. Match what `MeetingsPage.tsx` does today.
+- **Writes to Azure DevOps** are only done because a person asked ("Claude, create..."), as that person, and are undoable.
+
+## 9. Working notes for Claude on this machine
+
+- Windows 11. Shell tools: Bash (Git Bash) and PowerShell. The Bash working directory resets between calls; use absolute paths.
+  Project paths contain spaces (`D:\M A D H A V A N\...`): quote them.
+- Long installs or builds: run in the background and wait for the completion notice rather than sleeping.
+- When editing large files with scripts, write the script to a file first; very long inline heredocs have failed before.
+- Python is 3.14 on this machine; the backend venv is `backend\.venv`.
+- Prefer small, exact changes. This feature was copied unchanged on purpose; if you refactor it, say so.
+
+## 10. `jarvis/` folder (copied, do not edit)
+
+`jarvis/` is an **exact copy** of the owner's other GitHub project **https://github.com/MADHAVAN-ZIPNOW/Jarvis** (branch `main`, commit `8bb228b`),
+pasted here on 2026-11-28. **Never change the Jarvis code, here or in that repo;** only copy it. It is NOT part of the Meetings feature and nothing in
+Meetings-Agent calls it.
+
+What it is: a tiny scheduler. A GitHub Actions workflow (`.github/workflows/tick.yml`, every ~15 minutes) runs `run_tick.py`, which wakes the **Jarvis Memory**
+service (Render service `jarvis-memory`, code in the separate repo `MADHAVAN-ZIPNOW/ELVARN`, branch `jarvis-memory`), calls `POST /api/jarvis/memory/tick`, and
+sends the check-in / review / team-update e-mails through Gmail SMTP. Its secrets (`JM_URL`, `JM_OWNER_KEY`, `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`) live in
+that repo's GitHub Actions secrets and are NOT copied here. The workflow only runs from a repository root, so inside this folder it is inert.
+
+## 11. `jarvis_memory/` folder (the full Jarvis app, copied, do not edit)
+
+`jarvis_memory/` is an **exact copy** of the full **Jarvis Memory** app from the owner's repo **https://github.com/MADHAVAN-ZIPNOW/ELVARN**, branch
+`jarvis-memory` (commit `c62da30`), pasted here on 2026-11-28: 89 files, all of them from that branch's `jarvis_memory/` folder (nothing of ELVARN's own
+`backend/` or `frontend-react/` exists on that branch). The owner wants **only Jarvis, not ELVARN**. **Never change this code;** copy only. The words "ELVARN" that
+remain in its README, comments and test names are original and left as they are.
+
+What it is (from its README): a personal memory assistant in the cloud. FastAPI backend (`app/`) with a React dashboard (`web/`), Neon Postgres (`migrations/`),
+Groq for AI organising and speech, hourly/creative e-mails, e-mail replies, team updates, daily review, Teams-meeting notes, and a scheduler (`scheduler/`, the same
+files as the `jarvis/` folder in section 10). It deploys on Render as the service `jarvis-memory` (free plan). It has its own `Dockerfile`, `requirements.txt`,
+`.env.example` and `tests/`. It is **not part of the Meetings feature** and is **not wired to it**: Meetings-Agent's own code lives in `backend/` and `frontend/`.
+Nothing has been installed, run or tested from `jarvis_memory/` here.
+
+**Home of the Jarvis code (2026-11-28):** the owner wants Jarvis code to live in the **Jarvis repo, not ELVARN**. The full app was added there as `jarvis_memory/` (Jarvis commit `3d91093`,
+copied unchanged from ELVARN `jarvis-memory` @ `c62da30`; the four original files in that repo were not changed). The ELVARN repo was only read, never modified. The Render service
+`jarvis-memory` still deploys from the ELVARN repo (branch `jarvis-memory`); it has not been re-pointed to the Jarvis repo.
+
+## 12. Jarvis and Meetings in one window (2026-11-28)
+
+The owner wants **both apps working in one UI, all features**. Done without touching `jarvis_memory/` (still a pure copy):
+- **UI:** `frontend/src/pages/MainPage.tsx` has two tabs, Meetings and Jarvis. `JarvisPage.tsx` shows the Jarvis dashboard in an iframe at `/jarvis-ui/` and warns if the
+  Jarvis service is down or has no database. Both tabs stay mounted.
+- **API:** `backend/app/routes/jarvis_proxy.py` forwards `/api/jarvis/*` (all methods) to the Jarvis backend (`JARVIS_URL`, default `http://127.0.0.1:8010`). It does NOT
+  forward the Meetings cookie/origin, passes `X-Owner-Key` and Jarvis' answers through unchanged, and returns 503 with a clear message when Jarvis is down.
+  Test: `backend/tests/test_jarvis_proxy.py` (58 tests pass in total).
+- **Static:** `main.py` mounts the built Jarvis dashboard at `/jarvis-ui` (`JARVIS_UI_DIR`, default `jarvis-ui/` in the project). It is built from Jarvis' own `web/` with
+  `vite build --base=/jarvis-ui/` (a CLI flag, no source change). **Git Bash gotcha:** set `MSYS_NO_PATHCONV=1` or the `/jarvis-ui/` base is rewritten to `C:/Program Files/Git/...`.
+- **Docker:** a `jarvis-web` build stage, a second virtualenv `/opt/jarvis-venv` for Jarvis' packages (never mixed with the Meetings ones), and `start.sh` which starts Jarvis on
+  127.0.0.1:8010 and the Meetings app on `$PORT`. The two apps use different package names (`app`) so they must stay separate processes.
+- **Auth:** Jarvis keeps its own owner key (`JM_OWNER_KEY`, sent as `X-Owner-Key`, typed once in the Jarvis tab) and fails closed without it. The proxy and `/jarvis-ui/` are reachable
+  without the Microsoft sign-in, but Jarvis data still needs the owner key.
+- **E-mail safety:** `JM_SELF_TICK=0` (Dockerfile default and `.env`): this copy must **not** run Jarvis' own scheduled e-mails, or it would double-send next to the live Jarvis service.
+- **Needs from the owner:** `DATABASE_URL` (Neon) and `JM_OWNER_KEY`. The live Jarvis on Render has both; they were **not** copied here. Using the live database from this copy means both
+  see the same data; ask the owner before copying production secrets.
+- **Verified:** locally with a throwaway key and no database: `/api/jarvis/health` identical direct and through the Meetings app, 401 without key, dashboard and assets 200.
+  Not verified: Jarvis with a real database, and the combined Docker image (see the section below if it was rebuilt).
+
+### 12b. Fresh database for Jarvis (2026-11-28): this is a NEW product
+
+The owner decided Jarvis here is a **new, separate product**: it does **not** share the live Jarvis memory data. The live Neon database was tried first but Neon refused it
+("account or project has exceeded the quota"), and the owner chose a fresh database anyway. The live Neon address was **removed from `.env`** (do not put it back).
+- **Run everything:** `docker compose up -d --build` (see `docker-compose.yml`): `db` (Postgres 16, volume `jarvis-db`, host port **5439**, localhost only) and `app`
+  (Meetings Agent + Jarvis, host port **8002**). `DATABASE_URL` for the app container is set by compose (`@db:5432`); the `.env` value (`@localhost:5439`) is for tools on the PC.
+  The Docker volume `meetings-agent-data` (meetings, sessions) is `external`: it already exists.
+- **Secrets in `.env`:** `JM_OWNER_KEY` (new, 48 chars, typed once in the Jarvis tab; never print it), `JARVIS_DB_PASSWORD`, `DATABASE_URL`, `JM_SELF_TICK=0`.
+- Jarvis applies its own migrations (0001 to 0009) to the fresh database when it starts. Verified: `/api/jarvis/health` = ok, database true, 401 without the key, 200 with it.
+- The owner will give further Jarvis settings **one by one** (mail, push, and so on); do not guess them.
+
+## 13. Claude control for admins and Claude behind Jarvis (2026-11-28)
+
+The owner gave Jarvis **Groq and Gemini** keys for its AI, and wants **Claude** as the AI too, with an **admin control like the Claude Monitor** (which person's token, auto-switch). Done
+**without editing `jarvis_memory/`**:
+- **How:** Jarvis (unchanged) sends OpenAI-style requests to `JM_LLM_BASE_URL`. `start.sh` points that at this app's own `POST /internal/llm/v1/chat/completions`
+  (`backend/app/routes/jarvis_llm.py`). Only callers that send the Groq key (the Jarvis process) are accepted. The endpoint answers with **Claude** (Claude Agent SDK, no tools, model from
+  `JARVIS_CLAUDE_MODEL`, default haiku), or forwards to **Groq** / **Gemini** with their own keys. If Claude fails it returns a normal error so Jarvis' own Gemini backup still works.
+- **Admin tab "Claude"** (only for `ADMIN_EMAILS`; `GET /api/claude/me`): the Claude Monitor ported from Team-Pulse (`ClaudeDashboardPage.tsx`, `routes/claude_routes.py`,
+  `services/claude_usage.py`, `claude_switcher.py`, `graph_mailer.py`, hooks in `claude/claude_code_service.py`, `config.py` copied from Team-Pulse). Admins choose whose account the app uses
+  ("Use for everyone"), auto-switch at 90% (with e-mail), the model per feature (features here: **Meetings**, **Jarvis**), and **Who answers Jarvis** (Claude, Groq or Gemini, `PUT /api/claude/jarvis-provider`).
+  Usage counts every Claude call from Meetings and Jarvis. Settings are in memory and reset on restart (`JARVIS_AI_PROVIDER`, `DEFAULT_CLAUDE_ACCOUNT` set the start values).
+- **Env:** `SHARED_CLAUDE_TOKENS`, `ADMIN_EMAILS`, `CLAUDE_NOTIFY_TO`, `RADAR_MAIL_FROM` were copied from Team-Pulse's `.env`. `GEMINI_API_KEY` is **not** here: Gemini shows "(not set up)" until it is added.
+- **Verified:** 62 tests pass; in Docker a real Jarvis memory was saved and its AI step ran through the endpoint on Claude (then deleted). **Not verified:** the Claude tab in a signed-in browser (Microsoft sign-in on port 8002 still needs
+  `http://localhost:8002/auth/callback` added to the Entra app), the 90% switch and its e-mails here, and Jarvis' chat features on Claude.
+- **Open questions from the owner's message (unresolved, ask before building):** Jarvis "has two UIs, desktop and mobile" and can be spoken to without the app open: the code that exists here
+  is only ONE web dashboard (phone-width column, `max-width: 880px`) plus a push module for an Android app (`com.zipnow.jarvis`, Flutter) whose code is **not** in the ELVARN repo. The owner said the
+  mobile-style web UI "is not good" and asked to "install it in this system". What "it" is (a desktop app? the Android app?) was not yet clarified.
+
+**Update 2026-11-28:** `http://localhost:8002/auth/callback` **was added** to the Entra app "Team Pulse" (done with `az ad app update`, existing addresses kept). Allowed sign-in addresses now:
+`http://localhost:8001/auth/callback`, `https://team-pulse-po1t.onrender.com/auth/callback`, `http://localhost:8002/auth/callback`. Open item 1 in section 6 is resolved.

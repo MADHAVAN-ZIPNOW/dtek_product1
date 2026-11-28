@@ -1,0 +1,186 @@
+package com.zipnow.jarvis
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.CallLog
+import android.provider.MediaStore
+import org.json.JSONObject
+
+/**
+ * The automatic part. It looks for new call recordings (the ones the phone's own call recorder saved), sends each to the server, and
+ * when the notes are ready it tells the person and saves the Excel, Word and PowerPoint files to their linked folder.
+ *
+ * Only recordings that appear AFTER the person switched this on are sent, and only audio files that look like call recordings.
+ */
+object Uploader {
+    private const val CHANNEL = "notes"
+    private val HINTS = listOf("call", "callrec", "call_rec", "callrecord", "phonerecord", "phone_record")
+
+    class Rec(val id: Long, val uri: Uri, val name: String, val addedSec: Long, val mime: String)
+    class CallInfo(val phone: String, val name: String, val direction: String, val duration: Int)
+
+    fun has(c: Context, p: String) = c.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+    fun audioPermission() = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+
+    /** One pass: send new recordings, then check the calls still being processed. Returns a short sentence for the screen. */
+    fun run(c: Context, force: Boolean = false): String {
+        if (Prefs.token(c).isEmpty()) return "Sign in first."
+        if (!force && !Prefs.watching(c)) return "Automatic notes are switched off."
+        if (!has(c, audioPermission())) return "Allow access to audio files so Jarvis can find your call recordings."
+        var sent = 0
+        for (rec in newRecordings(c)) {
+            if (upload(c, rec)) sent++
+            Prefs.setLastSeen(c, maxOf(Prefs.lastSeen(c), rec.addedSec))
+        }
+        val ready = checkPending(c)
+        return when {
+            sent > 0 -> "Sent $sent call recording${if (sent == 1) "" else "s"}."
+            ready > 0 -> "$ready call note${if (ready == 1) " is" else "s are"} ready."
+            else -> "No new call recordings."
+        }
+    }
+
+    private fun looksLikeCall(path: String, name: String): Boolean {
+        val s = (path + "/" + name).lowercase()
+        return HINTS.any { s.contains(it) }
+    }
+
+    private fun newRecordings(c: Context): List<Rec> {
+        val out = ArrayList<Rec>()
+        val proj = ArrayList(listOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.DATE_ADDED,
+            MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.MIME_TYPE))
+        if (Build.VERSION.SDK_INT >= 29) { proj.add(MediaStore.Audio.Media.RELATIVE_PATH); proj.add(MediaStore.Audio.Media.IS_PENDING) }
+        else proj.add(MediaStore.Audio.Media.DATA)
+        val nowSec = System.currentTimeMillis() / 1000
+        c.contentResolver.query(
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, proj.toTypedArray(),
+            "${MediaStore.Audio.Media.DATE_ADDED} > ?", arrayOf(Prefs.lastSeen(c).toString()),
+            "${MediaStore.Audio.Media.DATE_ADDED} ASC",
+        )?.use { cur ->
+            val done = Prefs.uploaded(c)
+            while (cur.moveToNext()) {
+                val id = cur.getLong(0)
+                val name = cur.getString(1) ?: "recording"
+                val added = cur.getLong(2)
+                val size = cur.getLong(3)
+                val mime = cur.getString(4) ?: "audio/mp4"
+                val path = cur.getString(5) ?: ""
+                val pending = Build.VERSION.SDK_INT >= 29 && cur.getInt(6) == 1
+                if (pending || size <= 0 || nowSec - added < 8 || done.contains(id.toString())) continue  // still being written, or already sent
+                if (!looksLikeCall(path, name)) { Prefs.setLastSeen(c, maxOf(Prefs.lastSeen(c), added)); continue }
+                out.add(Rec(id, Uri.withAppendedPath(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id.toString()), name, added, mime))
+            }
+        }
+        return out
+    }
+
+    /** Who the call was with, from the phone's call log (when allowed), else from digits in the recording's name. */
+    fun callInfo(c: Context, fileName: String, addedSec: Long): CallInfo {
+        var best: CallInfo? = null
+        if (has(c, Manifest.permission.READ_CALL_LOG)) {
+            try {
+                c.contentResolver.query(
+                    CallLog.Calls.CONTENT_URI,
+                    arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.TYPE, CallLog.Calls.DATE, CallLog.Calls.DURATION),
+                    "${CallLog.Calls.DATE} > ?", arrayOf(((addedSec - 6 * 3600) * 1000).toString()), "${CallLog.Calls.DATE} DESC",
+                )?.use { cur ->
+                    var bestGap = Long.MAX_VALUE
+                    while (cur.moveToNext()) {
+                        val endSec = cur.getLong(3) / 1000 + cur.getLong(4)
+                        val gap = Math.abs(endSec - addedSec)
+                        if (gap < bestGap && gap < 240) {
+                            bestGap = gap
+                            val dir = when (cur.getInt(2)) { CallLog.Calls.INCOMING_TYPE -> "incoming"; CallLog.Calls.OUTGOING_TYPE -> "outgoing"; else -> "call" }
+                            best = CallInfo(cur.getString(0) ?: "", cur.getString(1) ?: "", dir, cur.getInt(4))
+                        }
+                    }
+                }
+            } catch (e: SecurityException) { /* permission taken back */ }
+        }
+        if (best != null) return best!!
+        val digits = Regex("\\+?\\d[\\d\\s-]{6,}\\d").find(fileName)?.value?.replace(Regex("[\\s-]"), "") ?: ""
+        return CallInfo(digits, "", "", 0)
+    }
+
+    private fun upload(c: Context, rec: Rec): Boolean {
+        val info = callInfo(c, rec.name, rec.addedSec)
+        val fields = mapOf(
+            "contact_name" to info.name, "phone" to info.phone, "direction" to info.direction, "duration" to info.duration.toString(),
+            "started_at" to java.time.Instant.ofEpochSecond(rec.addedSec - info.duration).toString(),
+        )
+        val ext = rec.name.substringAfterLast('.', "m4a")
+        val reply = c.contentResolver.openInputStream(rec.uri)?.use { Api.upload(c, "/api/app/calls", fields, it, "call.$ext", rec.mime) } ?: return false
+        if (reply.status != 202) return false
+        Prefs.addUploaded(c, rec.id.toString())
+        Prefs.addPending(c, JSONObject(reply.body).getString("id"))
+        return true
+    }
+
+    /** Sends a recording the person picked by hand (for phones whose recorder saves somewhere unusual). Returns the call id. */
+    fun uploadPicked(c: Context, uri: Uri, name: String, phone: String, contact: String): String? {
+        val mime = c.contentResolver.getType(uri) ?: "audio/mp4"
+        val ext = name.substringAfterLast('.', "m4a")
+        val fields = mapOf("contact_name" to contact, "phone" to phone, "direction" to "", "duration" to "0", "started_at" to java.time.Instant.now().toString())
+        val reply = c.contentResolver.openInputStream(uri)?.use { Api.upload(c, "/api/app/calls", fields, it, "call.$ext", mime) } ?: return null
+        if (reply.status != 202) return null
+        val id = JSONObject(reply.body).getString("id")
+        Prefs.addPending(c, id)
+        return id
+    }
+
+    /** Checks the calls still being processed. Tells the person about each finished one and saves its files. Returns how many finished. */
+    fun checkPending(c: Context): Int {
+        var finished = 0
+        for (id in Prefs.pending(c)) {
+            val r = Api.request(c, "GET", "/api/app/calls/$id")
+            if (r.status == 404 || r.status == 401) { Prefs.removePending(c, id); continue }
+            if (r.status != 200) continue
+            val call = JSONObject(r.body)
+            when (call.optString("status")) {
+                "done" -> {
+                    Prefs.removePending(c, id)
+                    finished++
+                    if (Prefs.autoSave(c)) saveFiles(c, id, call.optString("title"), call.optString("started_at"))
+                    notify(c, id, "Call notes are ready", call.optString("title").ifEmpty { "Tap to see the notes and your WhatsApp message" })
+                }
+                "failed" -> {
+                    Prefs.removePending(c, id)
+                    finished++
+                    notify(c, id, "A call could not be processed", call.optString("error").ifEmpty { "Please try again." })
+                }
+            }
+        }
+        return finished
+    }
+
+    fun saveFiles(c: Context, callId: String, title: String, startedAt: String) {
+        val day = startedAt.take(10)
+        val base = Files.readable("$day ${title.ifEmpty { "Call" }}")
+        for ((kind, mime) in listOf(
+            "xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        )) {
+            val bytes = Api.download(c, "/api/app/calls/$callId/file/$kind") ?: continue
+            Files.save(c, "$base.$kind", mime, bytes)
+        }
+    }
+
+    private fun notify(c: Context, callId: String, title: String, text: String) {
+        if (Build.VERSION.SDK_INT >= 33 && !has(c, Manifest.permission.POST_NOTIFICATIONS)) return
+        val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Call notes", NotificationManager.IMPORTANCE_DEFAULT))
+        val open = Intent(c, MainActivity::class.java).putExtra("callId", callId).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val pi = PendingIntent.getActivity(c, callId.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val n = android.app.Notification.Builder(c, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle(title).setContentText(text).setContentIntent(pi).setAutoCancel(true).build()
+        nm.notify(callId.hashCode(), n)
+    }
+}

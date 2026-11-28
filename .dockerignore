@@ -1,0 +1,14 @@
+.git
+.env
+**/.venv
+**/node_modules
+**/dist
+**/__pycache__
+**/.pytest_cache
+backend/tests
+*.log
+jarvis/
+jarvis_memory/tests
+jarvis_memory/scheduler
+jarvis-ui/
+data/
