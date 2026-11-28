@@ -200,7 +200,12 @@ function renderSetup(step) {
   }
   if (step === 3) {
     $("#pick").onclick = async () => { const r = await native("pickFolder"); cfg.folder = r.folder; $("#folderName").innerHTML = r.folder ? "Folder: <b>" + esc(r.folder) + "</b>" : "No folder chosen."; };
-    $("#finish").onclick = async () => { await native("setWatching", { on: true }); cfg.watching = true; await native("batteryExempt").catch(() => {}); renderHome(); };
+    $("#finish").onclick = async () => {
+      $("#finish").disabled = true;
+      try { await native("setWatching", { on: true }); cfg.watching = true; } catch (e) { toast("Could not switch on call notes: " + e.message); $("#finish").disabled = false; return; }
+      renderHome();  // go on first; the background-permission pop-up must never block the app
+      native("batteryExempt").catch(() => {});
+    };
   }
 }
 
@@ -362,6 +367,7 @@ async function renderSettings() {
     <div class="glass pad" style="margin-bottom:12px"><b>Permissions</b>${[["audio", "Audio files"], ["callLog", "Call log"], ["contacts", "Contacts"], ["notifications", "Notifications"], ["battery", "Run in background"]].map(([k, t]) => `<div class="perm"><span class="dot ${p[k] ? "yes" : "no"}">${p[k] ? "✓" : "!"}</span><div class="grow">${t}</div></div>`).join("")}
       <button class="btn" id="perm" style="margin-top:8px">Allow missing permissions</button></div>
     <div class="glass pad"><div class="setrow"><div class="t"><b>Server</b><small>${esc(cfg.server)}</small></div><button class="btn small" id="srv2">Change</button></div></div>
+    <div class="glass pad" style="margin-bottom:12px"><div class="setrow"><div class="t"><b>App version</b><small id="ver">DTEK</small></div><button class="btn small" id="upd">Check for update</button></div></div>
     <p class="faint" style="text-align:center;margin:14px 0">DTEK 1.0 · Only call recordings are read. Nothing is sent without your account.</p>`;
   $("#out").onclick = () => signOut(false);
   $("#tWatch").onclick = async (e) => { cfg.watching = !cfg.watching; await native("setWatching", { on: cfg.watching }); e.target.classList.toggle("on", cfg.watching); updatePill(); };
@@ -370,6 +376,8 @@ async function renderSettings() {
   $("#rec").onclick = () => renderSetup(2);
   $("#perm").onclick = async () => { await native("requestPerms"); await native("batteryExempt").catch(() => {}); renderSettings(); };
   $("#srv2").onclick = serverSheet;
+  native("checkUpdate").then((u) => { const v = $("#ver"); if (v) v.textContent = "Version " + u.current + (u.available ? " (new version " + u.versionName + " ready)" : " (newest)"); }).catch(() => {});
+  $("#upd").onclick = () => checkUpdate(true);
 }
 
 async function signOut(silent) {
@@ -379,6 +387,42 @@ async function signOut(silent) {
   renderAuth("in");
 }
 
+// ---------- app updates: a pop-up when a newer version is available ----------
+let updateShown = false, lastUpdateCheck = 0;
+window.__updateProgress = (pct) => { const b = document.getElementById("updBar"); if (b) b.style.width = pct + "%"; const t = document.getElementById("updPct"); if (t) t.textContent = pct + "%"; };
+async function checkUpdate(manual) {
+  if (updateShown || (!manual && Date.now() - lastUpdateCheck < 30 * 60 * 1000)) return;
+  lastUpdateCheck = Date.now();
+  let u;
+  try { u = await native("checkUpdate"); } catch (e) { if (manual) toast(e.message); return; }
+  if (!u.available) { if (manual) toast("You have the newest version (" + u.current + ")."); return; }
+  updateShown = true;
+  const s = document.createElement("div");
+  s.className = "sheet";
+  s.innerHTML = `<div class="panel"><div class="grab"></div><div style="text-align:center">${orb(110, "success")}</div>
+    <h2 style="text-align:center;margin-top:8px">A new version is ready</h2><p class="muted" style="text-align:center;margin:6px 0">DTEK ${esc(u.versionName)}</p>
+    ${u.notes ? `<p style="text-align:center;line-height:1.5">${esc(u.notes)}</p>` : ""}
+    <div id="updProg" style="display:none;margin:14px 0"><div style="height:8px;border-radius:4px;background:rgba(255,255,255,.12);overflow:hidden"><div id="updBar" style="height:100%;width:0;background:linear-gradient(90deg,var(--blue),var(--cyan))"></div></div><p class="faint" style="text-align:center;margin-top:6px">Downloading <span id="updPct">0%</span></p></div>
+    <p class="err" id="updErr" style="text-align:center"></p>
+    <button class="btn primary" id="updGo" style="margin-top:12px">Update now</button>
+    ${u.mandatory ? "" : `<button class="btn ghost" id="updLater" style="margin-top:6px">Later</button>`}</div>`;
+  document.body.appendChild(s);
+  const close = () => { s.remove(); updateShown = false; };
+  if (!u.mandatory) { s.onclick = (e) => { if (e.target === s) close(); }; $("#updLater", s).onclick = close; }
+  $("#updGo", s).onclick = async () => {
+    $("#updGo", s).disabled = true; $("#updErr", s).textContent = ""; $("#updProg", s).style.display = "block";
+    try {
+      const r = await native("installUpdate", { url: u.url });
+      if (r.result === "needs_permission") { $("#updErr", s).textContent = "Turn on \"Allow from this source\" for DTEK, come back, and press Update now again."; $("#updProg", s).style.display = "none"; }
+      else $("#updErr", s).textContent = "Android will ask you to confirm. Tap Update.";
+    } catch (e) { $("#updErr", s).textContent = e.message; $("#updProg", s).style.display = "none"; }
+    $("#updGo", s).disabled = false;
+  };
+}
+
+// anything that fails without a handler is shown instead of leaving a screen frozen
+window.addEventListener("unhandledrejection", (e) => { toast((e.reason && e.reason.message) || "Something went wrong."); });
+
 // ---------- start ----------
 window.__back = () => {
   const s = document.querySelector(".sheet");
@@ -386,7 +430,7 @@ window.__back = () => {
   if (user && tab !== "calls") { showTab("calls"); return true; }
   return false;
 };
-window.__resume = () => { if (user && tab === "calls") loadCalls(); };
+window.__resume = () => { if (user && tab === "calls") loadCalls(); checkUpdate(false); };
 window.__openCall = (id) => { if (user) { showTab("calls"); openCall(id); } };
 
 (async function init() {
@@ -396,4 +440,5 @@ window.__openCall = (id) => { if (user) { showTab("calls"); openCall(id); } };
   if (!cfg.watching && !cfg.perms.audio) return renderSetup(1);
   renderHome();
   if (cfg.launchCallId) openCall(cfg.launchCallId);
+  setTimeout(() => checkUpdate(false), 2500);
 })();

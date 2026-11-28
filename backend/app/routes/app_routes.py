@@ -6,13 +6,15 @@ calls. Uploading a recording starts the work in the background; the phone checks
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import shutil
 import tempfile
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
 
 from ..config import Settings, get_settings
@@ -21,6 +23,8 @@ from ..services.call_agent import FILE_KINDS, TONES
 from ..services.rate_limit import RateLimiter
 
 router = APIRouter(prefix="/api/app", tags=["phone-app"])
+public = APIRouter(tags=["phone-app-download"])  # the download link and the install page: open to anyone, no sign-in
+DOWNLOADS = Path(os.getenv("DOWNLOADS_DIR") or Path(__file__).resolve().parents[3] / "downloads")
 _limiter = RateLimiter(max_requests=12, window_seconds=60)  # sign-in / sign-up attempts per address
 _limiter_chat = RateLimiter(max_requests=20, window_seconds=60)  # chat messages per person
 AUDIO_TYPES = (".m4a", ".mp3", ".aac", ".wav", ".amr", ".ogg", ".opus", ".3gp", ".mp4", ".flac", ".webm")
@@ -205,3 +209,58 @@ async def delete_call(call_id: str, request: Request, user: User) -> Response:
     if not request.app.state.calls.store.delete(user["id"], call_id):
         raise HTTPException(status_code=404, detail="Call not found.")
     return Response(status_code=204)
+
+
+# ---------- app updates: the phone asks "is there a newer version?" and downloads it from here ----------
+def _version() -> dict:
+    try:
+        v = json.loads((DOWNLOADS / "version.json").read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        v = {}
+    return {"versionCode": int(v.get("versionCode", 0)), "versionName": str(v.get("versionName", "")), "notes": str(v.get("notes", "")),
+            "mandatory": bool(v.get("mandatory", False))}
+
+
+@router.get("/version")
+async def latest_version(request: Request) -> dict:
+    """The newest app version available. The app compares versionCode with its own and offers the update."""
+    v = _version()
+    v["url"] = str(request.base_url).rstrip("/") + "/download/DTEK.apk"
+    v["available"] = (DOWNLOADS / "DTEK.apk").is_file() and v["versionCode"] > 0
+    return v
+
+
+@public.get("/download/DTEK.apk")
+async def download_apk() -> FileResponse:
+    f = DOWNLOADS / "DTEK.apk"
+    if not f.is_file():
+        raise HTTPException(status_code=404, detail="The app is not published yet.")
+    return FileResponse(f, media_type="application/vnd.android.package-archive", filename="DTEK.apk")
+
+
+@public.get("/download/dtek-logo.png", include_in_schema=False)
+async def download_logo() -> FileResponse:
+    f = DOWNLOADS / "dtek-logo.png"
+    if not f.is_file():
+        raise HTTPException(status_code=404, detail="Not found.")
+    return FileResponse(f, media_type="image/png")
+
+
+GET_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Get the DTEK app</title><style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(900px 600px at 50% 20%,#0a1536,#05060A 70%);color:#EAF0FF;font-family:"Segoe UI",system-ui,Roboto,sans-serif}
+.card{width:min(92vw,440px);padding:28px 22px;border-radius:22px;background:rgba(255,255,255,.06);border:1px solid rgba(140,170,255,.25);text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+img{width:170px;filter:drop-shadow(0 0 14px rgba(47,125,255,.55))}p{color:#A9B6D8;line-height:1.5}
+a.btn{display:block;margin:20px 0 6px;padding:15px;border-radius:14px;color:#fff;font-weight:700;text-decoration:none;background:linear-gradient(135deg,#2F7DFF,#8B5CF6);box-shadow:0 0 24px rgba(47,125,255,.4)}
+ol{text-align:left;color:#A9B6D8;line-height:1.7;padding-left:20px}small{color:#8591B6}</style></head><body><div class="card">
+<img src="/download/dtek-logo.png" alt="DTEK"><h2 style="margin:10px 0 0">DTEK call notes</h2>
+<p>Your phone calls become notes, Excel, Word and PowerPoint files, and a WhatsApp message.</p>
+<a class="btn" href="/download/DTEK.apk">Download for Android{version}</a>
+<ol><li>Open the downloaded file.</li><li>If Android asks, allow installing from this source.</li><li>Open DTEK and create your account.</li></ol>
+<small>After this, updates appear inside the app by themselves.</small></div></body></html>"""
+
+
+@public.get("/get", response_class=HTMLResponse, include_in_schema=False)
+async def get_page() -> HTMLResponse:
+    v = _version()
+    return HTMLResponse(GET_PAGE.replace("{version}", f" (version {v['versionName']})" if v["versionName"] else ""))

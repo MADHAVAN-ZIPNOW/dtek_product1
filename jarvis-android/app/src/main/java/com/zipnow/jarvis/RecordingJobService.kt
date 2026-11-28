@@ -43,15 +43,19 @@ object Jobs {
             return
         }
         val comp = ComponentName(c, RecordingJobService::class.java)
-        js.schedule(
-            JobInfo.Builder(ON_NEW_AUDIO, comp)
-                .addTriggerContentUri(JobInfo.TriggerContentUri(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS))
-                .setTriggerContentUpdateDelay(10_000).setTriggerContentMaxDelay(60_000).setPersisted(true).build(),
-        )
-        js.schedule(
-            JobInfo.Builder(PERIODIC, comp).setPeriodic(15 * 60 * 1000L)
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).build(),
-        )
+        try {
+            js.schedule(
+                JobInfo.Builder(ON_NEW_AUDIO, comp)
+                    .addTriggerContentUri(JobInfo.TriggerContentUri(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS))
+                    .setTriggerContentUpdateDelay(10_000).setTriggerContentMaxDelay(60_000).build(),  // not persisted: Android forbids it for file triggers; BootReceiver and app start set it up again
+            )
+        } catch (e: Exception) { android.util.Log.w("DTEK", "Could not watch for new recordings: ${e.message}") }
+        try {
+            js.schedule(
+                JobInfo.Builder(PERIODIC, comp).setPeriodic(15 * 60 * 1000L)
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).build(),
+            )
+        } catch (e: Exception) { android.util.Log.w("DTEK", "Could not schedule the retry job: ${e.message}") }
     }
 }
 

@@ -188,6 +188,13 @@ class MainActivity : Activity() {
             "openFile" -> { viewOrShare(a.getString("uri"), a.getString("mime"), false); return "{}" }
             "shareFile" -> { viewOrShare(a.getString("uri"), a.getString("mime"), true); return "{}" }
             "whatsapp" -> { openWhatsApp(a.getString("link")); return "{}" }
+            "checkUpdate" -> return Updater.check(this).toString()
+            "installUpdate" -> {
+                val r = Updater.install(this, a.getString("url")) { pct ->
+                    runOnUiThread { web.evaluateJavascript("window.__updateProgress && window.__updateProgress($pct)", null) }
+                }
+                return JSONObject().put("result", r).toString()
+            }
             "openUrl" -> {
                 val u = a.getString("url")
                 if (u.startsWith("http://") || u.startsWith("https://")) runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) } catch (e: ActivityNotFoundException) { } }

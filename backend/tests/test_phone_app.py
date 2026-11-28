@@ -50,6 +50,7 @@ def world(tmp_path, monkeypatch):
     app.state.users = UserStore(FileStorage(tmp_path), "secret")
     app.state.calls = CallAgent(FakeClaude(), "haiku", CallStore(FileStorage(tmp_path), "secret"), http, "http://jarvis.test", "owner-key-1234567890", "91")
     app.include_router(app_routes.router)
+    app.include_router(app_routes.public)
 
     class Settings:
         meeting_upload_max_mb = 5
@@ -197,3 +198,20 @@ def test_chat_uses_only_my_calls_and_can_search_the_web(world):
     client.post("/api/app/chat", headers=b, json={"message": "What did Ravi agree?"})
     assert "Quote and budget" not in seen["system"] and "(no calls yet)" in seen["system"]  # Bala never sees Asha's calls
     assert client.post("/api/app/chat", json={"message": "hi"}).status_code == 401
+
+
+def test_app_update_check_download_and_install_page(world, tmp_path, monkeypatch):
+    client, _, _ = world
+    (tmp_path / "version.json").write_text('{"versionCode": 7, "versionName": "1.2.0", "notes": "Faster", "mandatory": false}')
+    (tmp_path / "DTEK.apk").write_bytes(b"PK-fake-apk")
+    (tmp_path / "dtek-logo.png").write_bytes(b"png")
+    monkeypatch.setattr(app_routes, "DOWNLOADS", tmp_path)
+    v = client.get("/api/app/version").json()  # open to the phone before anyone signs in
+    assert v["available"] is True and v["versionCode"] == 7 and v["versionName"] == "1.2.0" and v["url"].endswith("/download/DTEK.apk")
+    assert client.get("/download/DTEK.apk").content == b"PK-fake-apk"
+    assert client.get("/download/DTEK.apk").headers["content-type"] == "application/vnd.android.package-archive"
+    page = client.get("/get")
+    assert page.status_code == 200 and "Download for Android" in page.text and "1.2.0" in page.text
+    (tmp_path / "DTEK.apk").unlink()
+    assert client.get("/api/app/version").json()["available"] is False  # nothing published: the app offers no update
+    assert client.get("/download/DTEK.apk").status_code == 404

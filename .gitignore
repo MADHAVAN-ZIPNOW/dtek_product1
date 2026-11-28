@@ -14,3 +14,5 @@ jarvis-ui/
 !.env.example
 *.apk
 dist/
+!downloads/
+!downloads/*.apk

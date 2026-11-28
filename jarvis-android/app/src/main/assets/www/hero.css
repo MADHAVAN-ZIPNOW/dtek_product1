@@ -27,7 +27,7 @@
 .hero-cube .f4 { transform: rotateY(-90deg) translateZ(var(--h)); }
 .hero-cube .f5 { transform: rotateX(90deg) translateZ(var(--h)); }
 .hero-cube .f6 { transform: rotateX(-90deg) translateZ(var(--h)); }
-.hero-cube .f img { position: relative; width: 74%; filter: brightness(0) invert(1) drop-shadow(0 0 8px var(--c)); }
+.hero-cube .f img { position: relative; backface-visibility: hidden; width: 74%; filter: brightness(0) invert(1) drop-shadow(0 0 8px var(--c)); }
 
 .hero-core { position: absolute; inset: 40%; transform-style: preserve-3d; animation: h-spin calc(var(--spin) * .6) linear infinite reverse; }
 .hero-core i { position: absolute; inset: 0; background: color-mix(in srgb, var(--c2) 80%, transparent); box-shadow: 0 0 22px 4px var(--c); }

@@ -186,6 +186,7 @@ def create_app() -> FastAPI:
     app.include_router(azure_routes.router, dependencies=[Depends(get_current_session)])
     app.include_router(az_routes.router)
     app.include_router(meeting_routes.router)
+    app.include_router(app_routes.public)  # /get (install page) and /download/DTEK.apk
     app.include_router(app_routes.router)  # the phone app: sign up / sign in, calls, files, WhatsApp message
     app.include_router(claude_routes.router)
     app.include_router(jarvis_llm.router)  # the AI behind Jarvis (Claude, Groq or Gemini, chosen by an admin)
