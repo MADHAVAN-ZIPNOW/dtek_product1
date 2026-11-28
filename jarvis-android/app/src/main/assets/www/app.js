@@ -1,4 +1,4 @@
-/* Jarvis phone app. Runs inside a WebView; everything that touches the phone goes through the Native bridge (see MainActivity.kt). */
+/* DTEK phone app. Runs inside a WebView; everything that touches the phone goes through the Native bridge (see MainActivity.kt). */
 "use strict";
 
 // ---------- bridge ----------
@@ -13,7 +13,7 @@ window.__cb = (id, ok, json) => {
 const native = (method, args) => new Promise((resolve, reject) => {
   const id = "c" + ++seq;
   pending[id] = { resolve, reject };
-  if (!window.Native) { reject(new Error("Open this in the Jarvis app.")); return; }
+  if (!window.Native) { reject(new Error("Open this in the DTEK app.")); return; }
   window.Native.call(id, method, JSON.stringify(args || {}));
 });
 
@@ -32,8 +32,10 @@ function toast(text) {
 }
 
 function orb(size, state = "idle", id = "") {
-  const ring = (cls, n) => `<div class="orb-tilt ${cls}"><div class="orb-spin">${Array.from({ length: n }, (_, i) => `<i class="orb-p" style="--a:${(360 / n) * i}deg;--s:${0.7 + ((i * 37) % 5) * 0.15}"></i>`).join("")}</div></div>`;
-  return `<div class="orb" ${id ? `id="${id}"` : ""} data-state="${state}" style="--orb-size:${size}px"><div class="orb-shake"><span class="orb-halo"></span><span class="orb-wave w1"></span><span class="orb-wave w2"></span><div class="orb-stage">${ring("r1", 6)}${ring("r2", 5)}${ring("r3", 5)}<div class="orb-breathe"><span class="orb-core"></span></div></div></div></div>`;
+  const face = (n) => `<div class="f f${n}">${n <= 2 ? '<img src="dtek-logo.png" alt="" />' : ""}</div>`;
+  return `<div class="hero ${size < 70 ? "mini" : ""}" ${id ? `id="${id}"` : ""} data-state="${state}" style="--s:${size}px" role="img" aria-label="DTEK"><span class="hero-halo"></span><div class="hero-shake"><div class="hero-stage">` +
+    `<div class="hero-cube">${[1, 2, 3, 4, 5, 6].map(face).join("")}</div><div class="hero-core"><i></i><i></i><i></i><i></i><i></i><i></i></div>` +
+    `<div class="hero-sparks"><i></i><i></i><i></i><i></i><i></i><i></i></div></div></div></div>`;
 }
 const setOrb = (id, state) => { const o = document.getElementById(id); if (o) o.dataset.state = state; };
 
@@ -54,7 +56,7 @@ async function api(method, path, body) {
   return data;
 }
 
-// ---------- scenes: Jarvis' own animated backgrounds, cross-fading ----------
+// ---------- scenes: DTEK' own animated backgrounds, cross-fading ----------
 (function scenes() {
   const stars = $("#stars");
   const rnd = (i, k) => { const x = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); };
@@ -87,7 +89,7 @@ function renderAuth(mode = "in") {
     <div class="stage" id="stage">
       <div class="orbwrap">${orb(190, "idle", "authOrb")}</div>
       <div class="glass card">
-        <div class="brand">JARVIS</div>
+        <img class="logo" src="dtek-logo.png" alt="DTEK" />
         <p class="tagline">Your phone calls, turned into notes, Excel, Word and PowerPoint files, and a WhatsApp message.</p>
         <div class="seg"><button data-m="in" class="${mode === "in" ? "on" : ""}">Sign in</button><button data-m="up" class="${mode === "up" ? "on" : ""}">Create account</button></div>
         <form id="authForm" class="stack" autocomplete="on">
@@ -123,7 +125,7 @@ function renderAuth(mode = "in") {
 function serverSheet() {
   const s = document.createElement("div");
   s.className = "sheet";
-  s.innerHTML = `<div class="panel"><div class="grab"></div><h2>Server address</h2><p class="muted" style="margin:6px 0 12px">The address of the computer that runs Jarvis. Usually you never need to change this.</p>
+  s.innerHTML = `<div class="panel"><div class="grab"></div><h2>Server address</h2><p class="muted" style="margin:6px 0 12px">The address of the computer that runs DTEK. Usually you never need to change this.</p>
     <input class="input" id="srvUrl" value="${esc(cfg.server)}" inputmode="url" autocapitalize="off" /><div class="err" id="srvMsg" style="margin:8px 0"></div>
     <div class="row"><button class="btn" id="srvTest">Test</button><button class="btn primary" id="srvSave">Save</button></div></div>`;
   document.body.appendChild(s);
@@ -160,24 +162,24 @@ function renderSetup(step) {
   const head = (title, sub) => `<div style="text-align:center">${orb(120, step === 3 ? "success" : "idle", "setOrb")}</div>${dots}<h2 style="text-align:center">${title}</h2><p class="muted" style="text-align:center;line-height:1.5">${sub}</p>`;
   let body = "";
   if (step === 0) {
-    body = `${head("Welcome, " + esc((user && user.name || "").split(" ")[0]), "Jarvis listens to your phone calls for you: it writes what was said, finds the ideas, decisions and tasks, makes your files and prepares a WhatsApp message.")}
-      <div class="glass pad stack"><div class="item">🔒 Your calls are private to your account.</div><div class="item">🎙️ Jarvis only reads the recordings your phone's own call recorder saves. It never listens in live.</div><div class="item">📁 You choose where your Excel, Word and PowerPoint files are kept.</div></div>
+    body = `${head("Welcome, " + esc((user && user.name || "").split(" ")[0]), "DTEK listens to your phone calls for you: it writes what was said, finds the ideas, decisions and tasks, makes your files and prepares a WhatsApp message.")}
+      <div class="glass pad stack"><div class="item">🔒 Your calls are private to your account.</div><div class="item">🎙️ DTEK only reads the recordings your phone's own call recorder saves. It never listens in live.</div><div class="item">📁 You choose where your Excel, Word and PowerPoint files are kept.</div></div>
       <div class="notice">Please tell the people you speak with that calls may be recorded. Many places require their consent.</div>
       <button class="btn primary" id="next">Let's set it up</button>`;
   } else if (step === 1) {
-    body = `${head("Allow what Jarvis needs", "Android will ask you for each one. You can change them later in Settings.")}
+    body = `${head("Allow what DTEK needs", "Android will ask you for each one. You can change them later in Settings.")}
       <div class="glass pad" id="permList"></div>
       <button class="btn primary" id="allow">Allow permissions</button><button class="btn ghost" id="next">Continue</button>`;
   } else if (step === 2) {
     const k = brandKey(cfg.brand);
-    body = `${head("Turn on call recording", "Your phone records the call. Jarvis then picks the recording up by itself. Android only lets the Phone app switch this on, so it takes one minute, once.")}
+    body = `${head("Turn on call recording", "Your phone records the call. DTEK then picks the recording up by itself. Android only lets the Phone app switch this on, so it takes one minute, once.")}
       <div class="glass pad"><b>Steps on your ${esc(cfg.brand || "phone")}</b><ol class="how">${BRANDS[k].map((s) => `<li>${s}</li>`).join("")}</ol></div>
       <button class="btn" id="openRec">Open my phone's call settings</button>
-      <div class="notice">No call recorder on your phone? Put important calls on <b>speakerphone</b> and Jarvis can add the recording from the Calls screen. The sound is not as clear.</div>
+      <div class="notice">No call recorder on your phone? Put important calls on <b>speakerphone</b> and DTEK can add the recording from the Calls screen. The sound is not as clear.</div>
       <button class="btn primary" id="next">I turned it on</button><button class="btn ghost" id="skip">Skip for now</button>`;
   } else {
-    body = `${head("Where should your files go?", "Pick a folder in Google Drive, OneDrive, Dropbox or on your phone. Use the account you want. Jarvis puts every call's Excel, Word and PowerPoint there.")}
-      <div class="glass pad stack"><div id="folderName" class="muted">${cfg.folder ? "Folder: <b>" + esc(cfg.folder) + "</b>" : "No folder chosen yet. Files go to Downloads/Jarvis."}</div>
+    body = `${head("Where should your files go?", "Pick a folder in Google Drive, OneDrive, Dropbox or on your phone. Use the account you want. DTEK puts every call's Excel, Word and PowerPoint there.")}
+      <div class="glass pad stack"><div id="folderName" class="muted">${cfg.folder ? "Folder: <b>" + esc(cfg.folder) + "</b>" : "No folder chosen yet. Files go to Downloads/DTEK."}</div>
         <button class="btn" id="pick">Choose a folder or account</button></div>
       <button class="btn green" id="finish">Start taking my call notes</button>`;
   }
@@ -269,7 +271,7 @@ async function openCall(id) {
     <p style="margin-top:10px;line-height:1.5">${esc(c.summary)}</p>
     <div class="sec"><h3>Your files</h3><div class="files">
       <button class="file x" data-k="xlsx"><b>X</b><span>Excel</span></button><button class="file w" data-k="docx"><b>W</b><span>Word</span></button><button class="file p" data-k="pptx"><b>P</b><span>PowerPoint</span></button></div>
-      <p class="faint" id="fileNote" style="margin-top:6px">Tap a file to save it${cfg.folder ? " in " + esc(cfg.folder) : " in Downloads/Jarvis"} and open it.</p></div>
+      <p class="faint" id="fileNote" style="margin-top:6px">Tap a file to save it${cfg.folder ? " in " + esc(cfg.folder) : " in Downloads/DTEK"} and open it.</p></div>
     <div class="sec"><h3>WhatsApp message</h3>
       <textarea class="input" id="waText" rows="5">${esc(c.whatsapp || "")}</textarea>
       <div class="tones"><button class="btn small ghost" data-tone="friendly">Friendly</button><button class="btn small ghost" data-tone="formal">Formal</button><button class="btn small ghost" data-tone="short">Short</button></div>
@@ -352,19 +354,19 @@ async function renderSettings() {
   const p = await native("perms");
   c.innerHTML = `<div class="glass pad" style="margin-bottom:12px"><div class="setrow"><div class="t"><b>${esc(user && user.name)}</b><small>${esc(user && user.email)}</small></div><button class="btn small ghost" id="out">Sign out</button></div></div>
     <div class="glass pad" style="margin-bottom:12px">
-      <div class="setrow"><div class="t"><b>Take notes of my calls</b><small>Jarvis picks up each call recording and makes your notes.</small></div><button class="switch ${cfg.watching ? "on" : ""}" id="tWatch" aria-label="Take notes of my calls"></button></div>
+      <div class="setrow"><div class="t"><b>Take notes of my calls</b><small>DTEK picks up each call recording and makes your notes.</small></div><button class="switch ${cfg.watching ? "on" : ""}" id="tWatch" aria-label="Take notes of my calls"></button></div>
       <div class="setrow"><div class="t"><b>Save files automatically</b><small>Excel, Word and PowerPoint go to your folder when notes are ready.</small></div><button class="switch ${cfg.autoSave ? "on" : ""}" id="tAuto" aria-label="Save files automatically"></button></div>
-      <div class="setrow"><div class="t"><b>Where my files go</b><small id="fol">${cfg.folder ? esc(cfg.folder) : "Downloads/Jarvis"}</small></div><button class="btn small" id="pick">Change</button></div>
+      <div class="setrow"><div class="t"><b>Where my files go</b><small id="fol">${cfg.folder ? esc(cfg.folder) : "Downloads/DTEK"}</small></div><button class="btn small" id="pick">Change</button></div>
       <div class="setrow"><div class="t"><b>Call recorder help</b><small>Steps to turn on your phone's automatic call recording.</small></div><button class="btn small" id="rec">Show</button></div>
     </div>
     <div class="glass pad" style="margin-bottom:12px"><b>Permissions</b>${[["audio", "Audio files"], ["callLog", "Call log"], ["contacts", "Contacts"], ["notifications", "Notifications"], ["battery", "Run in background"]].map(([k, t]) => `<div class="perm"><span class="dot ${p[k] ? "yes" : "no"}">${p[k] ? "✓" : "!"}</span><div class="grow">${t}</div></div>`).join("")}
       <button class="btn" id="perm" style="margin-top:8px">Allow missing permissions</button></div>
     <div class="glass pad"><div class="setrow"><div class="t"><b>Server</b><small>${esc(cfg.server)}</small></div><button class="btn small" id="srv2">Change</button></div></div>
-    <p class="faint" style="text-align:center;margin:14px 0">Jarvis 1.0 · Only call recordings are read. Nothing is sent without your account.</p>`;
+    <p class="faint" style="text-align:center;margin:14px 0">DTEK 1.0 · Only call recordings are read. Nothing is sent without your account.</p>`;
   $("#out").onclick = () => signOut(false);
   $("#tWatch").onclick = async (e) => { cfg.watching = !cfg.watching; await native("setWatching", { on: cfg.watching }); e.target.classList.toggle("on", cfg.watching); updatePill(); };
   $("#tAuto").onclick = async (e) => { cfg.autoSave = !cfg.autoSave; await native("setAutoSave", { on: cfg.autoSave }); e.target.classList.toggle("on", cfg.autoSave); };
-  $("#pick").onclick = async () => { const r = await native("pickFolder"); cfg.folder = r.folder; $("#fol").textContent = r.folder || "Downloads/Jarvis"; };
+  $("#pick").onclick = async () => { const r = await native("pickFolder"); cfg.folder = r.folder; $("#fol").textContent = r.folder || "Downloads/DTEK"; };
   $("#rec").onclick = () => renderSetup(2);
   $("#perm").onclick = async () => { await native("requestPerms"); await native("batteryExempt").catch(() => {}); renderSettings(); };
   $("#srv2").onclick = serverSheet;

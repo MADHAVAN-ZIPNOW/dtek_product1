@@ -16,7 +16,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.zipnow.jarvis"
+        applicationId = "com.dtek.app"
         minSdk = 26
         targetSdk = 35
         versionCode = 1

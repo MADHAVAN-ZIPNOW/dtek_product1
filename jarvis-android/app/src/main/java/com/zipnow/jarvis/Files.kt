@@ -11,7 +11,7 @@ import android.provider.MediaStore
 /**
  * Saves the Excel, Word and PowerPoint files where the person wants them.
  * If they linked a folder (the system folder picker lists Google Drive, OneDrive, Dropbox and the phone itself, whichever accounts
- * they have), the files go there in a "Jarvis" folder. Otherwise they go to the phone's Downloads/Jarvis.
+ * they have), the files go there in a "DTEK" folder. Otherwise they go to the phone's Downloads/DTEK.
  */
 object Files {
     class Saved(val uri: Uri, val where: String)
@@ -42,11 +42,11 @@ object Files {
     private fun saveToTree(c: Context, tree: Uri, name: String, mime: String, bytes: ByteArray): Saved {
         val r = c.contentResolver
         val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-        val dir = findChild(c, tree, DocumentsContract.getTreeDocumentId(tree), "Jarvis")
-            ?: DocumentsContract.createDocument(r, root, DocumentsContract.Document.MIME_TYPE_DIR, "Jarvis")!!
+        val dir = findChild(c, tree, DocumentsContract.getTreeDocumentId(tree), "DTEK")
+            ?: DocumentsContract.createDocument(r, root, DocumentsContract.Document.MIME_TYPE_DIR, "DTEK")!!
         val uri = DocumentsContract.createDocument(r, dir, mime, name)!!
         r.openOutputStream(uri)!!.use { it.write(bytes) }
-        return Saved(uri, folderName(c) + "/Jarvis")
+        return Saved(uri, folderName(c) + "/DTEK")
     }
 
     private fun findChild(c: Context, tree: Uri, parentId: String, name: String): Uri? {
@@ -69,16 +69,16 @@ object Files {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
                 put(MediaStore.Downloads.MIME_TYPE, mime)
-                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Jarvis")
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/DTEK")
             }
             val uri = r.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
             r.openOutputStream(uri)!!.use { it.write(bytes) }
-            return Saved(uri, "Downloads/Jarvis")
+            return Saved(uri, "Downloads/DTEK")
         }
-        val dir = java.io.File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Jarvis").apply { mkdirs() }
+        val dir = java.io.File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "DTEK").apply { mkdirs() }
         val f = java.io.File(dir, name)
         f.writeBytes(bytes)
-        return Saved(Uri.fromFile(f), "Downloads/Jarvis")
+        return Saved(Uri.fromFile(f), "Downloads/DTEK")
     }
 
     fun readable(name: String) = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().take(80)

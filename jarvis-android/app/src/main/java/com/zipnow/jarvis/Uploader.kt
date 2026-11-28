@@ -33,7 +33,7 @@ object Uploader {
     fun run(c: Context, force: Boolean = false): String {
         if (Prefs.token(c).isEmpty()) return "Sign in first."
         if (!force && !Prefs.watching(c)) return "Automatic notes are switched off."
-        if (!has(c, audioPermission())) return "Allow access to audio files so Jarvis can find your call recordings."
+        if (!has(c, audioPermission())) return "Allow access to audio files so DTEK can find your call recordings."
         var sent = 0
         for (rec in newRecordings(c)) {
             if (upload(c, rec)) sent++

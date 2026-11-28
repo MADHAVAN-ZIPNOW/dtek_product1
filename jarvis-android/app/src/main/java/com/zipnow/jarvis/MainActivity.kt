@@ -194,7 +194,7 @@ class MainActivity : Activity() {
                 return "{}"
             }
             "copy" -> {
-                runOnUiThread { (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Jarvis", a.getString("text"))) }
+                runOnUiThread { (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("DTEK", a.getString("text"))) }
                 return "{}"
             }
         }

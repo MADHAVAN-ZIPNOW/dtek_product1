@@ -79,7 +79,7 @@ def _account(request: Request, action) -> dict:
 @router.get("/ping")
 async def ping() -> dict:
     """The phone calls this first, to check it can reach the server."""
-    return {"ok": True, "app": "jarvis"}
+    return {"ok": True, "app": "dtek"}
 
 
 @router.post("/signup")
@@ -147,13 +147,13 @@ def _get(request: Request, user: dict, call_id: str) -> dict:
 
 @router.post("/chat")
 async def chat(body: Chat, request: Request, user: User) -> dict:
-    """Talk to Jarvis: ask anything, search the web, or ask about your own past calls. Only this person's calls are ever used."""
+    """Talk to DTEK Assistant: ask anything, search the web, or ask about your own past calls. Only this person's calls are ever used."""
     if not _limiter_chat.check(user["id"]):
         raise HTTPException(status_code=429, detail="Slow down a little and try again in a minute.")
     try:
         answer = await request.app.state.calls.chat(user, body.message, [t.model_dump() for t in body.history])
     except Exception as exc:  # noqa: BLE001 - a clear message for the phone, details stay in the server log
-        raise HTTPException(status_code=502, detail="Jarvis could not answer just now. Please try again.") from exc
+        raise HTTPException(status_code=502, detail="DTEK Assistant could not answer just now. Please try again.") from exc
     return {"answer": answer}
 
 
