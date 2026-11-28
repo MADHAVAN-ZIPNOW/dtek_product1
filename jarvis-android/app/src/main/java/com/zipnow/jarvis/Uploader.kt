@@ -24,7 +24,8 @@ object Uploader {
     private val HINTS = listOf("call", "callrec", "call_rec", "callrecord", "phonerecord", "phone_record")
 
     class Rec(val id: Long, val uri: Uri, val name: String, val addedSec: Long, val mime: String)
-    class CallInfo(val phone: String, val name: String, val direction: String, val duration: Int)
+    class CallInfo(val phone: String, val name: String, val direction: String, val duration: Int, val startedSec: Long = 0L)
+    class Parsed(val name: String, val phone: String, val startedSec: Long)
 
     fun has(c: Context, p: String) = c.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
     fun audioPermission() = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
@@ -101,6 +102,32 @@ object Uploader {
         return out
     }
 
+    /**
+     * Phones put the contact's name and the time in the recording's file name: "Dhamu Anna -2611281807.awb" (name, then YYMMDDHHMM), or
+     * "Call recording Dhamu Anna_261128_180700.m4a". A file named only with a number gives the phone number.
+     */
+    fun parseFileName(file: String): Parsed {
+        var base = file.substringBeforeLast('.').trim()
+        base = base.replace(Regex("(?i)^(call recording|call with|call record|recording of|recording)\\s*[-_:]?\\s*"), "")
+        var started = 0L
+        var name = base
+        val a = Regex("^(.*?)[\\s_-]*(\\d{2})(\\d{2})(\\d{2})(\\d{2})(\\d{2})$").find(base)          // ...YYMMDDHHMM
+        val b = Regex("^(.*?)[\\s_-]+(\\d{2})(\\d{2})(\\d{2})[_-](\\d{2})(\\d{2})(\\d{2})?$").find(base)  // ..._YYMMDD_HHMM(SS)
+        val m = a ?: b
+        if (m != null) {
+            name = m.groupValues[1]
+            try {
+                val g = m.groupValues
+                started = java.time.LocalDateTime.of(2000 + g[2].toInt(), g[3].toInt(), g[4].toInt(), g[5].toInt(), g[6].toInt())
+                    .atZone(java.time.ZoneId.systemDefault()).toEpochSecond()
+            } catch (e: Exception) { started = 0L }
+        }
+        name = name.replace('_', ' ').trim().trim('-', ' ', ':')
+        val digits = name.replace(Regex("[\\s()-]"), "")
+        if (digits.length >= 7 && digits.removePrefix("+").all { it.isDigit() }) return Parsed("", digits, started)
+        return Parsed(if (name.any { it.isLetter() }) name else "", "", started)
+    }
+
     /** Who the call was with, from the phone's call log (when allowed), else from digits in the recording's name. */
     fun callInfo(c: Context, fileName: String, addedSec: Long): CallInfo {
         var best: CallInfo? = null
@@ -124,9 +151,10 @@ object Uploader {
                 }
             } catch (e: SecurityException) { /* permission taken back */ }
         }
-        if (best != null) return best!!
-        val digits = Regex("\\+?\\d[\\d\\s-]{6,}\\d").find(fileName)?.value?.replace(Regex("[\\s-]"), "") ?: ""
-        return CallInfo(digits, "", "", 0)
+        val parsed = parseFileName(fileName)
+        val b = best
+        if (b != null) return CallInfo(b.phone.ifEmpty { parsed.phone }, b.name.ifEmpty { parsed.name }, b.direction, b.duration, parsed.startedSec)
+        return CallInfo(parsed.phone, parsed.name, "", 0, parsed.startedSec)
     }
 
     private fun upload(c: Context, rec: Rec): Boolean {
@@ -135,7 +163,7 @@ object Uploader {
         val info = callInfo(c, rec.name, rec.addedSec)
         val fields = mapOf(
             "contact_name" to info.name, "phone" to info.phone, "direction" to info.direction, "duration" to info.duration.toString(),
-            "started_at" to java.time.Instant.ofEpochSecond(rec.addedSec - info.duration).toString(),
+            "started_at" to java.time.Instant.ofEpochSecond(if (info.startedSec > 0) info.startedSec else rec.addedSec - info.duration).toString(),
         )
         val ext = rec.name.substringAfterLast('.', "m4a")
         val reply = c.contentResolver.openInputStream(rec.uri)?.use { Api.upload(c, "/api/app/calls", fields, it, "call.$ext", rec.mime) } ?: return false
@@ -152,7 +180,11 @@ object Uploader {
     fun uploadPicked(c: Context, uri: Uri, name: String, phone: String, contact: String): String? {
         val mime = c.contentResolver.getType(uri) ?: "audio/mp4"
         val ext = name.substringAfterLast('.', "m4a")
-        val fields = mapOf("contact_name" to contact, "phone" to phone, "direction" to "", "duration" to "0", "started_at" to java.time.Instant.now().toString())
+        val parsed = parseFileName(name)
+        val fields = mapOf(
+            "contact_name" to contact.ifEmpty { parsed.name }, "phone" to phone.ifEmpty { parsed.phone }, "direction" to "", "duration" to "0",
+            "started_at" to (if (parsed.startedSec > 0) java.time.Instant.ofEpochSecond(parsed.startedSec) else java.time.Instant.now()).toString(),
+        )
         val reply = c.contentResolver.openInputStream(uri)?.use { Api.upload(c, "/api/app/calls", fields, it, "call.$ext", mime) } ?: return null
         if (reply.status != 202) return null
         val id = JSONObject(reply.body).getString("id")

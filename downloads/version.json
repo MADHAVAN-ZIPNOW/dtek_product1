@@ -1,1 +1,1 @@
-{"versionCode": 7, "versionName": "1.0.6", "notes": "No more uploading old recordings or sending the same one twice, friendly messages when the server is busy, and a Clear failed button.", "mandatory": false}
+{"versionCode": 8, "versionName": "1.0.7", "notes": "Reads the contact name and call time from the recording file name, so calls are no longer Unknown caller.", "mandatory": false}

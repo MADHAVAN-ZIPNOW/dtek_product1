@@ -83,7 +83,7 @@ object FolderWatcher {
         val info = Uploader.callInfo(c, d.name, d.modified / 1000)
         val fields = mapOf(
             "contact_name" to info.name, "phone" to info.phone, "direction" to info.direction, "duration" to info.duration.toString(),
-            "started_at" to java.time.Instant.ofEpochSecond(d.modified / 1000 - info.duration).toString(),
+            "started_at" to java.time.Instant.ofEpochSecond(if (info.startedSec > 0) info.startedSec else d.modified / 1000 - info.duration).toString(),
         )
         val ext = d.name.substringAfterLast('.', "").lowercase().takeIf { it in EXT } ?: "m4a"
         val reply = c.contentResolver.openInputStream(d.uri)?.use { Api.upload(c, "/api/app/calls", fields, it, "call.$ext", d.mime.ifEmpty { "audio/mp4" }) } ?: return false
