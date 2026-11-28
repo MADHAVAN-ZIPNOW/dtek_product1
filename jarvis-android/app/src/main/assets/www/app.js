@@ -47,6 +47,7 @@ const ICON = {
   calls: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>',
   chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg>',
   settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  files: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg>',
   send: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>',
 };
 
@@ -167,9 +168,9 @@ function brandKey(b) {
 }
 
 function renderSetup(step) {
-  const total = 4;
+  const total = 5;
   const dots = `<div class="steps">${Array.from({ length: total }, (_, i) => `<i class="${i <= step ? "on" : ""}"></i>`).join("")}</div>`;
-  const head = (title, sub) => `<div style="text-align:center">${orb(120, step === 3 ? "success" : "idle", "setOrb")}</div>${dots}<h2 style="text-align:center">${title}</h2><p class="muted" style="text-align:center;line-height:1.5">${sub}</p>`;
+  const head = (title, sub) => `<div style="text-align:center">${orb(120, step === 4 ? "success" : "idle", "setOrb")}</div>${dots}<h2 style="text-align:center">${title}</h2><p class="muted" style="text-align:center;line-height:1.5">${sub}</p>`;
   let body = "";
   if (step === 0) {
     body = `${head("Welcome, " + esc((user && user.name || "").split(" ")[0]), "DTEK listens to your phone calls for you: it writes what was said, finds the ideas, decisions and tasks, makes your files and prepares a WhatsApp message.")}
@@ -187,6 +188,13 @@ function renderSetup(step) {
       <button class="btn" id="openRec">Open my phone's call settings</button>
       <div class="notice">No call recorder on your phone? Put important calls on <b>speakerphone</b> and DTEK can add the recording from the Calls screen. The sound is not as clear.</div>
       <button class="btn primary" id="next">I turned it on</button><button class="btn ghost" id="skip">Skip for now</button>`;
+  } else if (step === 3) {
+    const hint = { samsung: "Call", xiaomi: "MIUI / sound_recorder / call_rec", oppo: "Music / Recordings / Call Recordings", vivo: "Record / Call", google: "Recordings", other: "Recordings" }[brandKey(cfg.brand)];
+    body = `${head("Where does your phone save call recordings?", "Every phone keeps them in its own folder. Pick that folder and DTEK looks at it every few seconds, so each new call is sent for notes as soon as it ends.")}
+      <div class="glass pad stack"><div id="recName" class="muted">${cfg.recFolder ? "Folder: <b>" + esc(cfg.recFolder) + "</b>" : "No folder chosen yet."}</div>
+        <button class="btn" id="pickRec">Choose the call recordings folder</button></div>
+      <div class="notice">On a ${esc(cfg.brand || "phone")} it is usually <b>${esc(hint)}</b>. Not sure? Open your file manager, go to Audio, tap a call recording and look at its folder. Choose that folder, then tap <b>Use this folder</b>.</div>
+      <button class="btn primary" id="next">${cfg.recFolder ? "Continue" : "Skip for now"}</button>`;
   } else {
     body = `${head("Where should your files go?", "Pick a folder in Google Drive, OneDrive, Dropbox or on your phone. Use the account you want. DTEK puts every call's Excel, Word and PowerPoint there.")}
       <div class="glass pad stack"><div id="folderName" class="muted">${cfg.folder ? "Folder: <b>" + esc(cfg.folder) + "</b>" : "No folder chosen yet. Files go to Downloads/DTEK."}</div>
@@ -198,7 +206,7 @@ function renderSetup(step) {
   if (next) next.onclick = () => renderSetup(step + 1);
   if (step === 1) {
     const draw = (p) => {
-      const rows = [["audio", "Audio files", "to find your call recordings"], ["callLog", "Call log", "to know who each call was with"], ["contacts", "Contacts", "to show names"], ["notifications", "Notifications", "to tell you when notes are ready"]];
+      const rows = [["audio", "Audio files", "to find your call recordings"], ["callLog", "Call log", "to know who each call was with"], ["notifications", "Notifications", "to tell you when notes are ready"]];
       $("#permList").innerHTML = rows.map(([k, t, why]) => `<div class="perm"><span class="dot ${p[k] ? "yes" : "no"}">${p[k] ? "✓" : "!"}</span><div><b>${t}</b><div class="faint">${why}</div></div></div>`).join("");
     };
     native("perms").then(draw);
@@ -209,6 +217,11 @@ function renderSetup(step) {
     $("#skip").onclick = () => renderSetup(3);
   }
   if (step === 3) {
+    $("#pickRec").onclick = async () => {
+      try { const r = await native("pickRecFolder"); cfg.recFolder = r.folder; $("#recName").innerHTML = r.folder ? "Folder: <b>" + esc(r.folder) + "</b>" : "No folder chosen yet."; $("#next").textContent = r.folder ? "Continue" : "Skip for now"; } catch (e) { toast(e.message); }
+    };
+  }
+  if (step === 4) {
     $("#pick").onclick = async () => { const r = await native("pickFolder"); cfg.folder = r.folder; $("#folderName").innerHTML = r.folder ? "Folder: <b>" + esc(r.folder) + "</b>" : "No folder chosen."; };
     $("#finish").onclick = async () => {
       $("#finish").disabled = true;
@@ -224,7 +237,7 @@ function renderHome() {
   app.innerHTML = `<section class="screen">
     <div class="top"><div class="mini">${orb(44, "idle", "miniOrb")}</div><div class="grow"><b>Hi ${esc((user && user.name || "").split(" ")[0])}</b><div class="faint" id="subline"></div></div><span class="pill" id="watchPill"></span></div>
     <div class="content" id="content"></div>
-    <nav class="nav">${[["calls", "Calls"], ["chat", "Chat"], ["settings", "Settings"]].map(([k, t]) => `<button data-t="${k}">${ICON[k]}<span>${t}</span></button>`).join("")}</nav></section>`;
+    <nav class="nav">${[["calls", "Calls"], ["files", "Files"], ["chat", "Chat"], ["settings", "Settings"]].map(([k, t]) => `<button data-t="${k}">${ICON[k]}<span>${t}</span></button>`).join("")}</nav></section>`;
   app.querySelectorAll(".nav button").forEach((b) => (b.onclick = () => showTab(b.dataset.t)));
   updatePill();
   showTab(tab);
@@ -239,7 +252,7 @@ function showTab(t) {
   tab = t;
   app.querySelectorAll(".nav button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
   clearInterval(pollTimer);
-  ({ calls: renderCalls, chat: renderChat, settings: renderSettings })[t]();
+  ({ calls: renderCalls, files: renderFiles, chat: renderChat, settings: renderSettings })[t]();
 }
 
 // ----- calls -----
@@ -260,7 +273,7 @@ async function loadCalls() {
   if (!l) return;
   const sub = $("#subline");
   if (sub) sub.textContent = calls.length ? calls.length + " call" + (calls.length === 1 ? "" : "s") + " noted" : "Ready for your first call";
-  if (!calls.length) { l.innerHTML = `<div class="glass empty">${orb(90, "idle")}<p style="margin-top:12px"><b>No calls yet.</b></p><p>Make or take a call with call recording on. A minute after it ends, your notes, files and WhatsApp message appear here.</p><button class="btn small" id="trouble" style="margin-top:12px">Not showing? Troubleshoot</button></div>`;
+  if (!calls.length) { l.innerHTML = `<div class="glass empty">${orb(90, "idle")}<p style="margin-top:12px"><b>No calls yet.</b></p><p>Make or take a call with call recording on. DTEK picks the recording up as soon as it is saved, and your notes, files and WhatsApp message appear here a minute or two later.</p><button class="btn small" id="trouble" style="margin-top:12px">Not showing? Troubleshoot</button></div>`;
     const tb = $("#trouble"); if (tb) tb.onclick = troubleshoot; return; }
   l.innerHTML = calls.map((c) => {
     const who = esc(c.contact_name || c.phone || "Unknown caller");
@@ -322,6 +335,30 @@ async function openCall(id) {
   $("#del", s).onclick = async () => { if (!confirm("Delete this call and its files from your account?")) return; try { await api("DELETE", "/api/app/calls/" + id); close(); loadCalls(); } catch (e) { toast(e.message); } };
 }
 
+// ----- files -----
+async function fileAction(callId, kind, name, share) {
+  const r = await native("saveFile", { callId, kind, name });
+  await native(share ? "shareFile" : "openFile", { uri: r.uri, mime: r.mime });
+  return r;
+}
+async function renderFiles() {
+  const c = $("#content");
+  c.style.cssText = "";
+  c.innerHTML = `<div class="glass pad" style="margin:6px 0 12px"><div class="setrow"><div class="t"><b>Your files are kept in</b><small>${cfg.folder ? esc(cfg.folder) + " / DTEK" : "Downloads / DTEK on this phone"}</small></div><button class="btn small" id="openFolder">Open folder</button></div></div><div id="fileList"></div>`;
+  $("#openFolder").onclick = () => native("openFolder").catch((e) => toast(e.message));
+  let list;
+  try { list = (await api("GET", "/api/app/calls")).filter((x) => x.status === "done"); } catch (e) { $("#fileList").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (!list.length) { $("#fileList").innerHTML = `<div class="glass empty"><p><b>No files yet.</b></p><p>After a call is noted, its Excel, Word and PowerPoint files are listed here.</p></div>`; return; }
+  const KINDS = [["xlsx", "Excel", "x"], ["docx", "Word", "w"], ["pptx", "PowerPoint", "p"]];
+  $("#fileList").innerHTML = list.map((x) => `<div class="glass call" style="cursor:default"><div class="title">${esc(x.title || "Phone call")}</div><div class="faint">${esc(x.contact_name || x.phone || "Unknown caller")} · ${when(x.started_at)}</div>
+    <div class="files" style="margin-top:10px">${KINDS.map(([k, t, cl]) => `<div class="file ${cl}"><b>${k === "xlsx" ? "X" : k === "docx" ? "W" : "P"}</b><span>${t}</span><div class="row" style="justify-content:center;margin-top:8px"><button class="btn small ghost" data-a="open" data-id="${x.id}" data-k="${k}" data-n="${esc((x.started_at || "").slice(0, 10) + " " + (x.title || "Call"))}">Open</button><button class="btn small ghost" data-a="share" data-id="${x.id}" data-k="${k}" data-n="${esc((x.started_at || "").slice(0, 10) + " " + (x.title || "Call"))}">Share</button></div></div>`).join("")}</div></div>`).join("");
+  $("#fileList").querySelectorAll("button[data-a]").forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    try { const r = await fileAction(b.dataset.id, b.dataset.k, b.dataset.n, b.dataset.a === "share"); if (b.dataset.a === "open") toast("Saved in " + r.where); } catch (e) { toast(e.message); }
+    b.disabled = false;
+  }));
+}
+
 // ----- chat -----
 let chat = [];
 const chatKey = () => "chat:" + (user ? user.id : "x");
@@ -373,10 +410,12 @@ async function renderSettings() {
       <div class="setrow"><div class="t"><b>Take notes of my calls</b><small>DTEK picks up each call recording and makes your notes.</small></div><button class="switch ${cfg.watching ? "on" : ""}" id="tWatch" aria-label="Take notes of my calls"></button></div>
       <div class="setrow"><div class="t"><b>Save files automatically</b><small>Excel, Word and PowerPoint go to your folder when notes are ready.</small></div><button class="switch ${cfg.autoSave ? "on" : ""}" id="tAuto" aria-label="Save files automatically"></button></div>
       <div class="setrow"><div class="t"><b>Where my files go</b><small id="fol">${cfg.folder ? esc(cfg.folder) : "Downloads/DTEK"}</small></div><button class="btn small" id="pick">Change</button></div>
+      <div class="setrow"><div class="t"><b>Call recordings folder</b><small id="recf">${cfg.recFolder ? esc(cfg.recFolder) : "Not chosen (DTEK also looks for call recordings on its own)"}</small></div><button class="btn small" id="pickRec2">Change</button></div>
+      <div class="setrow"><div class="t"><b>Pick up recordings instantly</b><small>Reacts the moment a recording is saved and checks every 3 seconds. Shows a small notification and uses a little more battery.</small></div><button class="switch ${cfg.recWatch ? "on" : ""}" id="tRec" aria-label="Watch the recordings folder closely"></button></div>
       <div class="setrow"><div class="t"><b>Troubleshoot</b><small>See why a call is not showing up.</small></div><button class="btn small" id="trb">Open</button></div>
       <div class="setrow"><div class="t"><b>Call recorder help</b><small>Steps to turn on your phone's automatic call recording.</small></div><button class="btn small" id="rec">Show</button></div>
     </div>
-    <div class="glass pad" style="margin-bottom:12px"><b>Permissions</b>${[["audio", "Audio files"], ["callLog", "Call log"], ["contacts", "Contacts"], ["notifications", "Notifications"], ["battery", "Run in background"]].map(([k, t]) => `<div class="perm"><span class="dot ${p[k] ? "yes" : "no"}">${p[k] ? "✓" : "!"}</span><div class="grow">${t}</div></div>`).join("")}
+    <div class="glass pad" style="margin-bottom:12px"><b>Permissions</b>${[["audio", "Audio files"], ["callLog", "Call log"], ["notifications", "Notifications"], ["battery", "Run in background"]].map(([k, t]) => `<div class="perm"><span class="dot ${p[k] ? "yes" : "no"}">${p[k] ? "✓" : "!"}</span><div class="grow">${t}</div></div>`).join("")}
       <button class="btn" id="perm" style="margin-top:8px">Allow missing permissions</button></div>
     <div class="glass pad"><div class="setrow"><div class="t"><b>Server</b><small>${esc(cfg.server)}</small></div><button class="btn small" id="srv2">Change</button></div></div>
     <div class="glass pad" style="margin-bottom:12px"><div class="setrow"><div class="t"><b>App version</b><small id="ver">DTEK</small></div><button class="btn small" id="upd">Check for update</button></div></div>
@@ -387,6 +426,8 @@ async function renderSettings() {
   $("#pick").onclick = async () => { const r = await native("pickFolder"); cfg.folder = r.folder; $("#fol").textContent = r.folder || "Downloads/DTEK"; };
   $("#rec").onclick = () => renderSetup(2);
   $("#trb").onclick = troubleshoot;
+  $("#pickRec2").onclick = async () => { try { const r = await native("pickRecFolder"); cfg.recFolder = r.folder; $("#recf").textContent = r.folder || "Not chosen"; } catch (e) { toast(e.message); } };
+  $("#tRec").onclick = async (e) => { cfg.recWatch = !cfg.recWatch; await native("setRecWatch", { on: cfg.recWatch }); e.target.classList.toggle("on", cfg.recWatch); };
   $("#perm").onclick = async () => { await native("requestPerms"); await native("batteryExempt").catch(() => {}); renderSettings(); };
   $("#srv2").onclick = serverSheet;
   native("checkUpdate").then((u) => { const v = $("#ver"); if (v) v.textContent = "Version " + u.current + (u.available ? " (new version " + u.versionName + " ready)" : " (newest)"); }).catch(() => {});
@@ -453,22 +494,19 @@ async function checkUpdate(manual) {
   s.innerHTML = `<div class="panel"><div class="grab"></div><div style="text-align:center">${orb(110, "success")}</div>
     <h2 style="text-align:center;margin-top:8px">A new version is ready</h2><p class="muted" style="text-align:center;margin:6px 0">DTEK ${esc(u.versionName)}</p>
     ${u.notes ? `<p style="text-align:center;line-height:1.5">${esc(u.notes)}</p>` : ""}
-    <div id="updProg" style="display:none;margin:14px 0"><div style="height:8px;border-radius:4px;background:rgba(255,255,255,.12);overflow:hidden"><div id="updBar" style="height:100%;width:0;background:linear-gradient(90deg,var(--blue),var(--cyan))"></div></div><p class="faint" style="text-align:center;margin-top:6px">Downloading <span id="updPct">0%</span></p></div>
+    
     <p class="err" id="updErr" style="text-align:center"></p>
-    <button class="btn primary" id="updGo" style="margin-top:12px">Update now</button>
+    <button class="btn primary" id="updGo" style="margin-top:12px">Download update</button>
     ${u.mandatory ? "" : `<button class="btn ghost" id="updLater" style="margin-top:6px">Later</button>`}</div>`;
   document.body.appendChild(s);
   const close = () => { s.remove(); updateShown = false; };
   const later = () => { try { localStorage.setItem("updSnooze", String(Date.now() + 6 * 3600 * 1000)); } catch (e) { /* storage blocked */ } close(); };  // Later = ask again in 6 hours
   if (!u.mandatory) { s.onclick = (e) => { if (e.target === s) later(); }; $("#updLater", s).onclick = later; }
   $("#updGo", s).onclick = async () => {
-    $("#updGo", s).disabled = true; $("#updErr", s).textContent = ""; $("#updProg", s).style.display = "block";
-    try {
-      const r = await native("installUpdate", { url: u.url });
-      if (r.result === "needs_permission") { $("#updErr", s).textContent = "Turn on \"Allow from this source\" for DTEK, come back, and press Update now again."; $("#updProg", s).style.display = "none"; }
-      else $("#updErr", s).textContent = "Android will ask you to confirm. Tap Update.";
-    } catch (e) { $("#updErr", s).textContent = e.message; $("#updProg", s).style.display = "none"; }
-    $("#updGo", s).disabled = false;
+    try { await native("installUpdate", { url: u.url }); } catch (e) { $("#updErr", s).textContent = e.message; return; }
+    try { localStorage.setItem("updSnooze", String(Date.now() + 3600 * 1000)); } catch (e) { /* storage blocked */ }
+    $("#updErr", s).textContent = "The download started in your browser. When it finishes, open the file and tap Install. If Google Play Protect warns you, tap More details, then Install anyway.";
+    $("#updGo", s).textContent = "Download again";
   };
 }
 

@@ -19,6 +19,7 @@ class RecordingJobService : JobService() {
         Thread {
             try {
                 Uploader.run(applicationContext)
+                FolderWatcher.pollOnce(applicationContext)
             } catch (e: Exception) {
                 // never crash the phone's job runner; the next run will try again
             } finally {
@@ -60,5 +61,8 @@ object Jobs {
 }
 
 class BootReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = Jobs.schedule(context)
+    override fun onReceive(context: Context, intent: Intent) {
+        Jobs.schedule(context)
+        RecorderService.sync(context)
+    }
 }

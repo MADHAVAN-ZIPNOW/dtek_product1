@@ -40,17 +40,27 @@ object Uploader {
         if (Prefs.token(c).isEmpty()) return "Sign in first."
         if (!force && !Prefs.watching(c)) return "Automatic notes are switched off."
         if (!has(c, audioPermission())) return "Allow access to audio files so DTEK can find your call recordings."
-        var sent = 0
-        for (rec in newRecordings(c)) {
-            if (upload(c, rec)) sent++
-            Prefs.setLastSeen(c, maxOf(Prefs.lastSeen(c), rec.addedSec))
-        }
+        val sent = scanAndSend(c)
         val ready = checkPending(c)
         return when {
             sent > 0 -> "Sent $sent call recording${if (sent == 1) "" else "s"}."
             ready > 0 -> "$ready call note${if (ready == 1) " is" else "s are"} ready."
             else -> "No new call recordings."
         }
+    }
+
+    /** Looks for new call recordings in the phone's audio library and sends them. Fast and cheap: the service runs it every few seconds. */
+    fun scanAndSend(c: Context): Int {
+        if (Prefs.token(c).isEmpty() || !has(c, audioPermission())) return 0
+        var sent = 0
+        for (rec in newRecordings(c)) {
+            if (upload(c, rec)) {
+                sent++
+                Prefs.setLastRun(c, "Sent " + rec.name)
+            }
+            Prefs.setLastSeen(c, maxOf(Prefs.lastSeen(c), rec.addedSec))
+        }
+        return sent
     }
 
     fun looksLikeCall(c: Context, path: String, name: String): Boolean {
@@ -80,7 +90,7 @@ object Uploader {
                 val mime = cur.getString(4) ?: "audio/mp4"
                 val path = cur.getString(5) ?: ""
                 val pending = Build.VERSION.SDK_INT >= 29 && cur.getInt(6) == 1
-                if (pending || size <= 0 || nowSec - added < 8 || done.contains(id.toString())) continue  // still being written, or already sent
+                if (pending || size <= 0 || nowSec - added < 3 || done.contains(id.toString())) continue  // still being written, or already sent
                 if (!looksLikeCall(c, path, name)) { Prefs.setLastSeen(c, maxOf(Prefs.lastSeen(c), added)); continue }
                 out.add(Rec(id, Uri.withAppendedPath(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id.toString()), name, added, mime))
             }

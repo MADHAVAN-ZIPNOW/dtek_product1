@@ -1,1 +1,1 @@
-{"versionCode": 3, "versionName": "1.0.2", "notes": "New Troubleshoot screen: shows why a call recording is not picked up, and can treat every new voice recording as a call.", "mandatory": false}
+{"versionCode": 5, "versionName": "1.0.4", "notes": "Instant pickup of new call recordings, choose your recordings folder, a Files tab, a password eye, and safer updates.", "mandatory": false}

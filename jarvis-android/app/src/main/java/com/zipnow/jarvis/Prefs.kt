@@ -38,6 +38,19 @@ object Prefs {
     fun allAudio(c: Context): Boolean = sp(c).getBoolean("allAudio", false)
     fun setAllAudio(c: Context, on: Boolean) = sp(c).edit().putBoolean("allAudio", on).apply()
 
+    /** The folder where THIS phone's call recorder saves recordings, chosen by the person (it differs by phone). */
+    fun recFolder(c: Context): String = sp(c).getString("recFolder", "") ?: ""
+    fun setRecFolder(c: Context, uri: String) = sp(c).edit().putString("recFolder", uri).putLong("recBaseline", System.currentTimeMillis() / 1000).apply()
+    /** Only files modified after this moment (seconds) are sent: recordings that were already there are never uploaded. */
+    fun recBaseline(c: Context): Long = sp(c).getLong("recBaseline", 0L)
+
+    /** Look at that folder every few seconds (a small always-on notification, and a little more battery). */
+    fun recWatch(c: Context): Boolean = sp(c).getBoolean("recWatch", true)
+    fun setRecWatch(c: Context, on: Boolean) = sp(c).edit().putBoolean("recWatch", on).apply()
+
+    fun uploadedDocs(c: Context): Set<String> = set(c, "uploadedDocs")
+    fun addUploadedDoc(c: Context, key: String) = putSet(c, "uploadedDocs", set(c, "uploadedDocs").also { it.add(key) })
+
     private fun set(c: Context, key: String): MutableSet<String> = HashSet(sp(c).getStringSet(key, emptySet()) ?: emptySet())
     private fun putSet(c: Context, key: String, v: Set<String>) = sp(c).edit().putStringSet(key, v).apply()
 

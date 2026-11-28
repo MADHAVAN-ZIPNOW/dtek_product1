@@ -50,6 +50,7 @@ class MainActivity : Activity() {
         launchCallId = intent?.getStringExtra("callId")
         web.loadUrl("file:///android_asset/www/index.html")
         Jobs.schedule(this)
+        RecorderService.sync(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -115,7 +116,7 @@ class MainActivity : Activity() {
             "config" -> return JSONObject()
                 .put("server", Prefs.server(this)).put("token", Prefs.token(this)).put("user", Prefs.user(this))
                 .put("brand", Build.MANUFACTURER).put("model", Build.MODEL).put("sdk", Build.VERSION.SDK_INT)
-                .put("folder", Files.folderName(this)).put("watching", Prefs.watching(this)).put("autoSave", Prefs.autoSave(this))
+                .put("folder", Files.folderName(this)).put("recFolder", FolderWatcher.folderName(this)).put("recWatch", Prefs.recWatch(this)).put("watching", Prefs.watching(this)).put("autoSave", Prefs.autoSave(this))
                 .put("perms", permState()).put("launchCallId", launchCallId ?: JSONObject.NULL).also { launchCallId = null }.toString()
             "setServer" -> { Prefs.setServer(this, a.getString("url")); return "{}" }
             "setSession" -> { Prefs.setSession(this, a.getString("token"), a.getString("user")); return "{}" }
@@ -127,7 +128,7 @@ class MainActivity : Activity() {
             "perms" -> return permState().toString()
             "requestPerms" -> {
                 val list = ArrayList<String>()
-                list.add(Uploader.audioPermission()); list.add(Manifest.permission.READ_CALL_LOG); list.add(Manifest.permission.READ_CONTACTS)
+                list.add(Uploader.audioPermission()); list.add(Manifest.permission.READ_CALL_LOG)
                 if (Build.VERSION.SDK_INT >= 33) list.add(Manifest.permission.POST_NOTIFICATIONS)
                 val todo = list.filter { !Uploader.has(this, it) }
                 if (todo.isNotEmpty()) {
@@ -188,15 +189,42 @@ class MainActivity : Activity() {
             "openFile" -> { viewOrShare(a.getString("uri"), a.getString("mime"), false); return "{}" }
             "shareFile" -> { viewOrShare(a.getString("uri"), a.getString("mime"), true); return "{}" }
             "whatsapp" -> { openWhatsApp(a.getString("link")); return "{}" }
+            "pickRecFolder" -> {
+                val i = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+                val hint = when {
+                    Build.MANUFACTURER.lowercase().contains("samsung") -> "primary:Call"
+                    Regex("xiaomi|redmi|poco").containsMatchIn(Build.MANUFACTURER.lowercase()) -> "primary:MIUI/sound_recorder/call_rec"
+                    Regex("oppo|realme|oneplus").containsMatchIn(Build.MANUFACTURER.lowercase()) -> "primary:Music/Recordings/Call Recordings"
+                    Regex("vivo|iqoo").containsMatchIn(Build.MANUFACTURER.lowercase()) -> "primary:Record/Call"
+                    else -> "primary:Recordings"
+                }
+                try { i.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", hint)) } catch (e: Exception) { }
+                val result = startForResult(i)
+                val uri = result?.data ?: return JSONObject().put("folder", FolderWatcher.folderName(this)).toString()
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                Prefs.setRecFolder(this, uri.toString())
+                RecorderService.sync(this)
+                return JSONObject().put("folder", FolderWatcher.folderName(this)).toString()
+            }
+            "clearRecFolder" -> { Prefs.setRecFolder(this, ""); RecorderService.sync(this); return "{}" }
+            "setRecWatch" -> { Prefs.setRecWatch(this, a.getBoolean("on")); RecorderService.sync(this); return "{}" }
+            "openFolder" -> {
+                val tree = Prefs.folder(this)
+                runOnUiThread {
+                    try {
+                        if (tree.isEmpty()) throw IllegalStateException()
+                        val t = Uri.parse(tree)
+                        startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(android.provider.DocumentsContract.buildDocumentUriUsingTree(t, android.provider.DocumentsContract.getTreeDocumentId(t)), "vnd.android.document/directory").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (e: Exception) {
+                        try { startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e2: Exception) { }
+                    }
+                }
+                return "{}"
+            }
             "diagnose" -> return Uploader.diagnose(this).toString()
             "setAllAudio" -> { Prefs.setAllAudio(this, a.getBoolean("on")); return "{}" }
             "checkUpdate" -> return Updater.check(this).toString()
-            "installUpdate" -> {
-                val r = Updater.install(this, a.getString("url")) { pct ->
-                    runOnUiThread { web.evaluateJavascript("window.__updateProgress && window.__updateProgress($pct)", null) }
-                }
-                return JSONObject().put("result", r).toString()
-            }
+            "installUpdate" -> { Updater.openDownload(this, a.getString("url")); return JSONObject().put("result", "started").toString() }
             "openUrl" -> {
                 val u = a.getString("url")
                 if (u.startsWith("http://") || u.startsWith("https://")) runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) } catch (e: ActivityNotFoundException) { } }
