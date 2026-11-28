@@ -67,6 +67,17 @@ LANGUAGE: answer in the language {name} writes in, Tamil script (தமிழ்
 {name}'s call notes (newest first):
 {notes}
 """
+def language_hint(text: str) -> str:
+    """Tell Claude which language to WRITE in, from the letters actually in the transcript (it otherwise drifts into plain English)."""
+    tamil = sum(1 for ch in text if "஀" <= ch <= "௿")
+    latin = sum(1 for ch in text if ch.isascii() and ch.isalpha())
+    if tamil >= 20 and tamil >= 0.08 * (tamil + latin):
+        return ("OUTPUT LANGUAGE (mandatory): the people spoke Tamil, mixed with English. Write EVERYTHING you produce (title, summary, every topic, decision, "
+                "next action, the WhatsApp message) the way they spoke: Tamil words in Tamil script (தமிழ்), English words in English letters, mixed inside the "
+                "same sentence. Do NOT write it all in English. Do NOT write Tamil in English letters (no Tanglish). Names stay as said.")
+    return "OUTPUT LANGUAGE: the call was in English, so write in English."
+
+
 DIALOGUE_PROMPT = """This is the speech-to-text of a phone call between two people. The recording is ONE mixed channel, so the text does not say who is
 speaking. Rewrite it as a dialogue.
 
@@ -278,11 +289,11 @@ class CallAgent:
             await self._stage(call, "Finding the ideas, decisions and action items")
             speaker_lines = [{"speaker": d["speaker"] or "Call", "text": d["text"]} for d in call["dialogue"]]
             call["rows"] = await meeting_log.analyze(
-                self.claude, self._options(meeting_log.SYSTEM), speaker_lines, call["started_at"][:10], [], allow_empty=True)
+                self.claude, self._options(meeting_log.SYSTEM), speaker_lines, call["started_at"][:10], [], allow_empty=True, hint=language_hint(transcript))
 
             await self._stage(call, "Writing the summary and your WhatsApp message")
             answer = await self.claude.run_custom(
-                SUMMARY_PROMPT.format(direction=call["direction"] or "phone", date=call["started_at"][:16].replace("T", " "), who=who, transcript=transcript),
+                language_hint(transcript) + "\n\n" + SUMMARY_PROMPT.format(direction=call["direction"] or "phone", date=call["started_at"][:16].replace("T", " "), who=who, transcript=transcript),
                 self._options("You write short, accurate call notes. Answer with one JSON object only."), timeout=180)
             data = _json_object(answer)
             call["title"] = str(data.get("title") or "Phone call")[:120]
