@@ -27,6 +27,11 @@ MAX_CHUNK_SECONDS = 20 * 60
 TRIES = 5
 
 
+def glossary() -> str:
+    """Product, project and company names the team says (CALL_GLOSSARY, comma separated), so they are written correctly."""
+    return os.getenv("CALL_GLOSSARY", "WeCare4U, DTEK, Jarvis, ELVARN, Azure DevOps, PBI, Team-Pulse, Zipnow").strip()
+
+
 PROMPT_HINT = ("இது தமிழ் மற்றும் English கலந்த phone call. Tamil in Tamil script, but every English word in English letters, never in Tamil "
                "letters: meeting, deadline, project, sprint, release, client, budget, okay, sure, actually, so, but, because, update, call, mail.")
 
@@ -73,7 +78,7 @@ async def _send(http: httpx.AsyncClient, path: Path, key: str) -> dict[str, Any]
     data = {"model": model(), "response_format": "verbose_json", "temperature": "0"}
     # A short sample of how the people talk makes Whisper keep English words in English letters inside Tamil sentences, instead of
     # dropping them or turning them into Tamil spelling. GROQ_PROMPT replaces it; GROQ_PROMPT=off turns it off.
-    hint = os.getenv("GROQ_PROMPT", PROMPT_HINT).strip()
+    hint = os.getenv("GROQ_PROMPT", "Names: " + glossary() + ". " + PROMPT_HINT).strip()
     if hint and hint.lower() != "off":
         data["prompt"] = hint[:600]
     # WHISPER_LANGUAGE: not set = English (the old default); set to a code such as "ta" = that language; set but EMPTY (or "auto") = let Whisper

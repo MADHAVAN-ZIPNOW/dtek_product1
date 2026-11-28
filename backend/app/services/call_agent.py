@@ -84,6 +84,7 @@ speaking. Rewrite it as a dialogue.
 - "me" is {me}, the owner of the phone. "them" is {them}.
 - Split the text into turns and say who speaks each turn. Use the context: greetings, who asks and who answers, names that are used, who
   promises or decides something, "you" and "I". If a moment is unclear, pick the most likely speaker.
+- NAMES THE TEAM USES: {terms}. When the text has something that sounds like one of them, write the real name (for example "week for", "we care for you", "வீ கேர் ஃபார் யூ" -> WeCare4U).
 - Keep the words EXACTLY as spoken. Do not summarise, do not translate, do not add words. Tamil stays in Tamil script.
 - English words stay in ENGLISH letters, even in the middle of a Tamil sentence. If the text spells an English word in Tamil letters (for example மீட்டிங், டெட்லைன், ஓகே, ப்ராஜெக்ட், பட்ஜெட்), write the English word instead (meeting, deadline, okay, project, budget). Never turn an English word into Tamil letters.
 - Only fix a word that is clearly a speech-to-text mistake and where the context makes the right word certain.
@@ -220,7 +221,7 @@ class CallAgent:
             for chunk in chunks:
                 before = " ".join(f"{t['speaker']}: {t['text']}" for t in out[-4:]) or "(the start of the call)"
                 answer = await self.claude.run_custom(
-                    DIALOGUE_PROMPT.format(me=me, them=them, before=before[:1200], chunk="\n".join(chunk)),
+                    DIALOGUE_PROMPT.format(terms=speech_groq.glossary(), me=me, them=them, before=before[:1200], chunk="\n".join(chunk)),
                     self._options("You turn call transcripts into dialogues. Answer with one JSON array only."), timeout=240)
                 m = re.search(r"\[.*\]", answer, re.S)
                 turns = json.loads(m.group(0)) if m else []
