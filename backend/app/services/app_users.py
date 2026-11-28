@@ -33,19 +33,25 @@ class UserStore:
     def __init__(self, storage, secret: str) -> None:
         self._storage, self._secret = storage, secret.encode()
         self._lock = threading.Lock()
+        self._cache: tuple[float, dict] | None = None  # (when, users) so a request does not wait for the database every time
 
     # -- storage ---------------------------------------------------------------------------------------------------
     KEY = "users.json"
 
-    def _load(self) -> dict[str, dict]:
+    def _load(self, fresh: bool = False) -> dict[str, dict]:
+        if not fresh and self._cache and time.time() - self._cache[0] < 15:
+            return self._cache[1]
         try:
             data = json.loads((self._storage.get(self.KEY) or b"{}").decode("utf8"))
-            return data if isinstance(data, dict) else {}
+            data = data if isinstance(data, dict) else {}
         except ValueError:
-            return {}
+            data = {}
+        self._cache = (time.time(), data)
+        return data
 
     def _save(self, users: dict[str, dict]) -> None:
         self._storage.put(self.KEY, json.dumps(users, ensure_ascii=False).encode("utf8"))
+        self._cache = (time.time(), users)
 
     # -- accounts --------------------------------------------------------------------------------------------------
     def sign_up(self, name: str, email: str, password: str) -> dict:
@@ -57,7 +63,7 @@ class UserStore:
         if len(password) < 8:
             raise AccountError("Choose a password of at least 8 characters.")
         with self._lock:
-            users = self._load()
+            users = dict(self._load(fresh=True))  # the real list, never a few-seconds-old copy, so a duplicate sign-up is always caught
             if any(u["email"] == email for u in users.values()):
                 raise AccountError("There is already an account with this email. Sign in instead.", 409)
             salt = secrets.token_bytes(16)

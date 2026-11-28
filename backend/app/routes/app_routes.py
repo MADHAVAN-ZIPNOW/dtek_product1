@@ -63,9 +63,9 @@ class Tone(BaseModel):
     tone: str = "friendly"
 
 
-def current_user(request: Request) -> dict:
+async def current_user(request: Request) -> dict:
     token = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
-    user = request.app.state.users.verify(token) if token else None
+    user = await asyncio.to_thread(request.app.state.users.verify, token) if token else None
     if user is None:
         raise HTTPException(status_code=401, detail="Please sign in again.")
     return user
@@ -79,10 +79,10 @@ def _guard(request: Request) -> None:
         raise HTTPException(status_code=429, detail="Too many attempts. Wait a minute and try again.")
 
 
-def _account(request: Request, action) -> dict:
+async def _account(request: Request, action) -> dict:
     _guard(request)
     try:
-        user = action()
+        user = await asyncio.to_thread(action)
     except AccountError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.message) from exc
     return {"token": request.app.state.users.issue(user["id"]), "user": user}
@@ -96,12 +96,12 @@ async def ping() -> dict:
 
 @router.post("/signup")
 async def sign_up(body: SignUp, request: Request) -> dict:
-    return _account(request, lambda: request.app.state.users.sign_up(body.name, body.email, body.password))
+    return await _account(request, lambda: request.app.state.users.sign_up(body.name, body.email, body.password))
 
 
 @router.post("/signin")
 async def sign_in(body: SignIn, request: Request) -> dict:
-    return _account(request, lambda: request.app.state.users.sign_in(body.email, body.password))
+    return await _account(request, lambda: request.app.state.users.sign_in(body.email, body.password))
 
 
 @router.get("/me")
@@ -146,18 +146,18 @@ async def upload_call(
     except BaseException:
         shutil.rmtree(workdir, ignore_errors=True)
         raise
-    call = agent.new_call(user, {"contact_name": contact_name, "phone": phone, "direction": direction, "duration": duration, "started_at": started_at})
+    call = await asyncio.to_thread(agent.new_call, user, {"contact_name": contact_name, "phone": phone, "direction": direction, "duration": duration, "started_at": started_at})
     asyncio.create_task(agent.process(call, str(path)))
     return {"id": call["id"], "status": call["status"]}
 
 
 @router.get("/calls")
 async def list_calls(request: Request, user: User) -> list[dict]:
-    return request.app.state.calls.store.list(user["id"])
+    return await asyncio.to_thread(request.app.state.calls.store.list, user["id"])
 
 
-def _get(request: Request, user: dict, call_id: str) -> dict:
-    call = request.app.state.calls.store.get(user["id"], call_id)
+async def _get(request: Request, user: dict, call_id: str) -> dict:
+    call = await asyncio.to_thread(request.app.state.calls.store.get, user["id"], call_id)
     if call is None:
         raise HTTPException(status_code=404, detail="Call not found.")
     return call
@@ -177,7 +177,7 @@ async def chat(body: Chat, request: Request, user: User) -> dict:
 
 @router.get("/calls/{call_id}")
 async def get_call(call_id: str, request: Request, user: User) -> dict:
-    call = _get(request, user, call_id)
+    call = await _get(request, user, call_id)
     agent = request.app.state.calls
     return {**{k: v for k, v in call.items() if k != "user"}, "sections": call_sections(call), "whatsappLink": agent.whatsapp(call)["link"],
             "files": [k for k in FILE_KINDS if call["status"] == "done"]}
@@ -193,8 +193,8 @@ def call_sections(call: dict) -> dict:
 async def download(call_id: str, kind: str, request: Request, user: User) -> Response:
     if kind not in FILE_KINDS:
         raise HTTPException(status_code=404, detail="Unknown file.")
-    _get(request, user, call_id)
-    data = request.app.state.calls.store.get_file(user["id"], call_id, kind)
+    await _get(request, user, call_id)
+    data = await asyncio.to_thread(request.app.state.calls.store.get_file, user["id"], call_id, kind)
     if data is None:
         raise HTTPException(status_code=404, detail="The file is not ready yet.")
     return Response(content=data, media_type=FILE_KINDS[kind], headers={"Content-Disposition": f'attachment; filename="call-{call_id[:6]}.{kind}"'})
@@ -202,7 +202,7 @@ async def download(call_id: str, kind: str, request: Request, user: User) -> Res
 
 @router.get("/calls/{call_id}/whatsapp")
 async def whatsapp(call_id: str, request: Request, user: User) -> dict:
-    return request.app.state.calls.whatsapp(_get(request, user, call_id))
+    return request.app.state.calls.whatsapp(await _get(request, user, call_id))
 
 
 @router.post("/calls/{call_id}/whatsapp")
@@ -210,7 +210,7 @@ async def reword_whatsapp(call_id: str, body: Tone, request: Request, user: User
     """The same message in another tone (friendly, formal or short)."""
     if body.tone not in TONES:
         raise HTTPException(status_code=422, detail="Choose friendly, formal or short.")
-    call = _get(request, user, call_id)
+    call = await _get(request, user, call_id)
     if call["status"] != "done":
         raise HTTPException(status_code=409, detail="The call is still being processed.")
     agent = request.app.state.calls
@@ -220,7 +220,7 @@ async def reword_whatsapp(call_id: str, body: Tone, request: Request, user: User
 
 @router.delete("/calls/{call_id}", status_code=204)
 async def delete_call(call_id: str, request: Request, user: User) -> Response:
-    if not request.app.state.calls.store.delete(user["id"], call_id):
+    if not await asyncio.to_thread(request.app.state.calls.store.delete, user["id"], call_id):
         raise HTTPException(status_code=404, detail="Call not found.")
     return Response(status_code=204)
 

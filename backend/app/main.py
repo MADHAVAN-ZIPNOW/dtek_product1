@@ -102,7 +102,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.claude, settings.meeting_agent_model, CallStore(storage, settings.session_secret), app.state.http,
         os.getenv("JARVIS_URL") or "http://127.0.0.1:8010", os.getenv("JM_OWNER_KEY", ""), os.getenv("DEFAULT_COUNTRY_CODE", "91") or "91",
     )
-    app.state.calls.store.prune(settings.meeting_retention_days)
+    try:
+        app.state.calls.store.prune(settings.meeting_retention_days)
+        fixed = app.state.calls.store.recover_interrupted()
+        if fixed:
+            logger.info("Marked %d call(s) that were interrupted by the restart as failed", fixed)
+    except Exception:  # noqa: BLE001 - never stop the server because of housekeeping
+        logger.exception("Could not tidy the saved calls at start")
     app.state.meetings = None
     app.state.auto = None
     auto_task: asyncio.Task[None] | None = None

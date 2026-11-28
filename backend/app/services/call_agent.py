@@ -107,16 +107,32 @@ class CallStore:
 
     def list(self, user_id: str) -> list[dict[str, Any]]:
         out = []
-        for key in self._storage.keys(self._prefix(user_id)):
+        for key, raw in self._storage.items(self._prefix(user_id)):
             if not key.endswith(".json.enc"):
                 continue
             try:
-                c = json.loads(self._fernet.decrypt(self._storage.get(key) or b""))
+                c = json.loads(self._fernet.decrypt(raw))
             except (InvalidToken, ValueError):
                 continue
             out.append({k: c.get(k) for k in ("id", "title", "summary", "contact_name", "phone", "started_at", "direction", "duration", "status", "stage", "error", "jarvis_id")}
                        | {"counts": {k: len(v) for k, v in call_files.sections(c.get("rows") or []).items()}})
         return sorted(out, key=lambda c: c.get("started_at") or "", reverse=True)
+
+    def recover_interrupted(self) -> int:
+        """After a restart: calls that were still being made can never finish (their work died with the server). Say so instead of leaving them spinning."""
+        n = 0
+        for key, raw in self._storage.items("calls/"):
+            if not key.endswith(".json.enc"):
+                continue
+            try:
+                c = json.loads(self._fernet.decrypt(raw))
+            except (InvalidToken, ValueError):
+                continue
+            if c.get("status") == "processing":
+                c.update(status="failed", stage="Failed", error="The server restarted while making these notes. Please add the recording again.")
+                self._storage.put(key, self._fernet.encrypt(json.dumps(c, ensure_ascii=False).encode()))
+                n += 1
+        return n
 
     def save_file(self, user_id: str, call_id: str, kind: str, data: bytes) -> None:
         self._storage.put(self._key(user_id, call_id, kind), self._fernet.encrypt(data))
@@ -147,6 +163,7 @@ class CallAgent:
         self.claude, self.model, self.store, self.http = claude, model, store, http
         self.jarvis_url, self.owner_key, self.default_country = jarvis_url.rstrip("/"), owner_key, default_country
         self.running: set[str] = set()
+        self._one_at_a_time = asyncio.Semaphore(1)  # a free server can only make one call's notes at a time
 
     def _options(self, system: str) -> ClaudeAgentOptions:
         scratch = Path(os.getenv("TMPDIR") or "/tmp") / "pr-assistant-calls"
@@ -168,18 +185,32 @@ class CallAgent:
         self.store.save(call)
         return call
 
-    def _stage(self, call: dict[str, Any], text: str) -> None:
+    async def _stage(self, call: dict[str, Any], text: str) -> None:
         call["stage"] = text
-        self.store.save(call)
+        await asyncio.to_thread(self.store.save, call)
 
     async def process(self, call: dict[str, Any], audio_path: str) -> None:
         """Runs in the background after the phone uploaded the recording. Never raises: a failure is saved on the call."""
         self.running.add(call["id"])
+        if self._one_at_a_time.locked():
+            await self._stage(call, "Waiting for your other calls to finish")
         try:
+            async with self._one_at_a_time:
+                await self._process(call, audio_path)
+        except Exception as exc:  # noqa: BLE001 - saved on the call so the phone can show why
+            logger.warning("Call %s failed: %s", call["id"], type(exc).__name__)
+            call["status"], call["stage"], call["error"] = "failed", "Failed", str(exc)[:300] or type(exc).__name__
+        finally:
+            await asyncio.to_thread(self.store.save, call)
+            self.running.discard(call["id"])
+            shutil.rmtree(Path(audio_path).parent, ignore_errors=True)  # the recording itself is never kept on the server
+
+    async def _process(self, call: dict[str, Any], audio_path: str) -> None:
+        if True:
             ffmpeg = find_ffmpeg()
             if not ffmpeg:
                 raise RuntimeError("ffmpeg is not installed on the server.")
-            self._stage(call, "Turning the speech into text")
+            await self._stage(call, "Turning the speech into text")
             # Whatever the phone recorded (AMR, 3GP, AAC, ...) becomes a small clean MP3 first, the same as for meetings: Groq only takes
             # a few formats and checks the file's type, so the raw recording must never go to it directly.
             mp3 = str(Path(audio_path).with_name("call.mp3"))
@@ -191,12 +222,12 @@ class CallAgent:
             who = call["contact_name"] or call["phone"] or "the other person"
             transcript = "\n".join(ln["text"] for ln in call["lines"])[: meeting_log.MAX_TRANSCRIPT]
 
-            self._stage(call, "Finding the ideas, decisions and action items")
+            await self._stage(call, "Finding the ideas, decisions and action items")
             speaker_lines = [{"speaker": "Call", "text": ln["text"]} for ln in call["lines"]]
             call["rows"] = await meeting_log.analyze(
                 self.claude, self._options(meeting_log.SYSTEM), speaker_lines, call["started_at"][:10], [])
 
-            self._stage(call, "Writing the summary and your WhatsApp message")
+            await self._stage(call, "Writing the summary and your WhatsApp message")
             answer = await self.claude.run_custom(
                 SUMMARY_PROMPT.format(direction=call["direction"] or "phone", date=call["started_at"][:16].replace("T", " "), who=who, transcript=transcript),
                 self._options("You write short, accurate call notes. Answer with one JSON object only."), timeout=180)
@@ -205,20 +236,13 @@ class CallAgent:
             call["summary"] = str(data.get("summary") or "")[:2000]
             call["whatsapp"] = str(data.get("whatsapp") or "")[:900]
 
-            self._stage(call, "Making the Excel, Word and PowerPoint files")
+            await self._stage(call, "Making the Excel, Word and PowerPoint files")
             for kind, build in (("xlsx", call_files.build_xlsx), ("docx", call_files.build_docx), ("pptx", call_files.build_pptx)):
-                self.store.save_file(call["user"], call["id"], kind, await asyncio.to_thread(build, call))
+                await asyncio.to_thread(self.store.save_file, call["user"], call["id"], kind, await asyncio.to_thread(build, call))
 
-            self._stage(call, "Saving your notes")
+            await self._stage(call, "Saving your notes")
             call["jarvis_id"] = await self._to_jarvis(call, transcript)
             call["status"], call["stage"] = "done", "Ready"
-        except Exception as exc:  # noqa: BLE001 - saved on the call so the phone can show why
-            logger.warning("Call %s failed: %s", call["id"], type(exc).__name__)
-            call["status"], call["stage"], call["error"] = "failed", "Failed", str(exc)[:300] or type(exc).__name__
-        finally:
-            self.store.save(call)
-            self.running.discard(call["id"])
-            shutil.rmtree(Path(audio_path).parent, ignore_errors=True)  # the recording itself is never kept on the server
 
     async def _to_jarvis(self, call: dict[str, Any], transcript: str) -> str:
         """Best effort: the call also becomes a Jarvis memory (so Jarvis' chat, tasks and reminders know about it). Never fails the call."""

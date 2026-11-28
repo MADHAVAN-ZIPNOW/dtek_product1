@@ -257,3 +257,37 @@ def test_the_recording_is_converted_to_mp3_before_groq_sees_it(world, monkeypatc
     cid = client.post("/api/app/calls", headers=h, files=audio("Call recording 12.05.amr", b"fake-amr")).json()["id"]
     wait_done(client, h, cid)
     assert seen["to_groq"].endswith("call.mp3") and seen["dst"] == seen["to_groq"] and not seen["src"].endswith(".mp3")
+
+
+def test_calls_interrupted_by_a_restart_are_marked_failed_not_left_spinning(world):
+    _, app, _ = world
+    call = app.state.calls.new_call({"id": "user1"}, {"contact_name": "Ravi"})  # saved as "processing"; its work then died with the server
+    assert app.state.calls.store.recover_interrupted() == 1
+    saved = app.state.calls.store.get("user1", call["id"])
+    assert saved["status"] == "failed" and "restarted" in saved["error"]
+    assert app.state.calls.store.recover_interrupted() == 0  # nothing left to fix
+
+
+def test_listing_many_calls_uses_one_storage_read():
+    """The server froze when every call cost a database round trip; listing must read them all in one go."""
+    import tempfile
+    from pathlib import Path
+    from app.services.storage import FileStorage
+
+    class Counting(FileStorage):
+        gets = items_calls = 0
+
+        def get(self, key):
+            Counting.gets += 1
+            return super().get(key)
+
+        def items(self, prefix):
+            Counting.items_calls += 1
+            return super().items(prefix)
+
+    store = CallStore(Counting(tempfile.mkdtemp()), "secret")
+    agent = CallAgent(None, "haiku", store, None)
+    for i in range(6):
+        agent.new_call({"id": "u"}, {"contact_name": f"P{i}"})
+    Counting.gets = 0
+    assert len(store.list("u")) == 6 and Counting.items_calls == 1
