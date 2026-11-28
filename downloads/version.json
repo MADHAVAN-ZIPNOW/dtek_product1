@@ -1,1 +1,1 @@
-{"versionCode": 6, "versionName": "1.0.5", "notes": "Recognises the voice-format call recordings of Realme and similar phones (AWB, AMR), opens the folder picker inside your recordings folder, and a tappable Notes label.", "mandatory": false}
+{"versionCode": 7, "versionName": "1.0.6", "notes": "No more uploading old recordings or sending the same one twice, friendly messages when the server is busy, and a Clear failed button.", "mandatory": false}

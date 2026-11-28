@@ -57,7 +57,8 @@ async function api(method, path, body) {
   let data = {};
   try { data = r.body ? JSON.parse(r.body) : {}; } catch (e) { data = { detail: r.body }; }
   if (r.status === 401 && cfg && cfg.token && !path.includes("/signin")) { await signOut(true); throw new Error("Please sign in again."); }
-  if (r.status < 200 || r.status >= 300) throw new Error(typeof data.detail === "string" ? data.detail : "Something went wrong (" + r.status + ").");
+  if (r.status === 502 || r.status === 503 || r.status === 504 || (typeof r.body === "string" && r.body.trim().startsWith("<"))) throw new Error("The server is busy or starting up. Please wait a minute and try again.");
+  if (r.status < 200 || r.status >= 300) throw new Error(typeof data.detail === "string" ? data.detail.slice(0, 200) : "Something went wrong (" + r.status + ").");
   return data;
 }
 
@@ -260,18 +261,25 @@ function showTab(t) {
 const when = (iso) => { try { return new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); } catch (e) { return iso || ""; } };
 async function renderCalls() {
   const c = $("#content");
-  c.innerHTML = `<div class="row" style="margin:6px 0 12px"><button class="btn small" id="sync">Check now</button><button class="btn small ghost" id="manual">Add a recording</button></div><div id="callList"></div>`;
+  c.innerHTML = `<div class="row" style="margin:6px 0 12px"><button class="btn small" id="sync">Check now</button><button class="btn small ghost" id="manual">Add a recording</button><button class="btn small ghost" id="clearFailed" style="display:none;color:#FF8A8E">Clear failed</button></div><div id="callList"></div>`;
+  $("#clearFailed").onclick = async () => {
+    const bad = calls.filter((x) => x.status === "failed");
+    if (!bad.length || !confirm("Remove " + bad.length + " failed call" + (bad.length === 1 ? "" : "s") + " from your list?")) return;
+    for (const b of bad) { try { await api("DELETE", "/api/app/calls/" + b.id); } catch (e) { /* already gone */ } }
+    loadCalls();
+  };
   $("#sync").onclick = async () => { $("#sync").disabled = true; try { const r = await native("syncNow"); toast(r.message); } catch (e) { toast(e.message); } $("#sync").disabled = false; loadCalls(); };
   $("#manual").onclick = async () => {
     try { const r = await native("pickRecording", {}); if (r.id) { toast("Sent. Your notes will be ready in a minute."); loadCalls(); } } catch (e) { toast(e.message); }
   };
   await loadCalls();
-  pollTimer = setInterval(() => { if (!sheetOpen && calls.some((x) => x.status === "processing")) loadCalls(); }, 5000);
+  pollTimer = setInterval(() => { if (!sheetOpen && calls.some((x) => x.status === "processing")) loadCalls(); }, 8000);
 }
 async function loadCalls() {
   try { calls = await api("GET", "/api/app/calls"); } catch (e) { const l = $("#callList"); if (l) l.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const l = $("#callList");
   if (!l) return;
+  const cf = $("#clearFailed"); if (cf) cf.style.display = calls.some((x) => x.status === "failed") ? "" : "none";
   const sub = $("#subline");
   if (sub) sub.textContent = calls.length ? calls.length + " call" + (calls.length === 1 ? "" : "s") + " noted" : "Ready for your first call";
   if (!calls.length) { l.innerHTML = `<div class="glass empty">${orb(90, "idle")}<p style="margin-top:12px"><b>No calls yet.</b></p><p>Make or take a call with call recording on. DTEK picks the recording up as soon as it is saved, and your notes, files and WhatsApp message appear here a minute or two later.</p><button class="btn small" id="trouble" style="margin-top:12px">Not showing? Troubleshoot</button></div>`;

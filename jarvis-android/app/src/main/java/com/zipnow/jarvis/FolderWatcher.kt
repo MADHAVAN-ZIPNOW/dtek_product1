@@ -58,6 +58,7 @@ object FolderWatcher {
     fun pollOnce(c: Context): Int {
         val tree = treeUri(c) ?: return 0
         if (Prefs.token(c).isEmpty() || !Prefs.watching(c)) return 0
+        if (Prefs.recBaseline(c) == 0L) { Prefs.setRecFolder(c, Prefs.recFolder(c)); return 0 }  // sets the baseline to now: only NEW recordings
         val baseline = Prefs.recBaseline(c)
         val done = Prefs.uploadedDocs(c)
         val now = System.currentTimeMillis()
@@ -77,6 +78,8 @@ object FolderWatcher {
     }
 
     private fun send(c: Context, d: Doc, key: String): Boolean {
+        val dupKey = d.name.lowercase() + "|" + d.size
+        if (Prefs.sentNames(c).contains(dupKey)) { Prefs.addUploadedDoc(c, key); return false }  // the audio-library scan already sent it
         val info = Uploader.callInfo(c, d.name, d.modified / 1000)
         val fields = mapOf(
             "contact_name" to info.name, "phone" to info.phone, "direction" to info.direction, "duration" to info.duration.toString(),
@@ -90,6 +93,7 @@ object FolderWatcher {
             return false
         }
         Prefs.addUploadedDoc(c, key)
+        Prefs.addSentName(c, dupKey)
         Prefs.addPending(c, JSONObject(reply.body).getString("id"))
         Prefs.setLastRun(c, "Sent ${d.name}")
         return true

@@ -52,6 +52,7 @@ object Uploader {
     /** Looks for new call recordings in the phone's audio library and sends them. Fast and cheap: the service runs it every few seconds. */
     fun scanAndSend(c: Context): Int {
         if (Prefs.token(c).isEmpty() || !has(c, audioPermission())) return 0
+        if (Prefs.lastSeen(c) == 0L) { Prefs.setLastSeen(c, System.currentTimeMillis() / 1000); return 0 }  // first time: only recordings from NOW on, never old ones
         var sent = 0
         for (rec in newRecordings(c)) {
             if (upload(c, rec)) {
@@ -129,6 +130,8 @@ object Uploader {
     }
 
     private fun upload(c: Context, rec: Rec): Boolean {
+        val dupKey = rec.name.lowercase() + "|" + sizeOf(c, rec.uri)
+        if (Prefs.sentNames(c).contains(dupKey)) return false  // the folder watcher already sent this one
         val info = callInfo(c, rec.name, rec.addedSec)
         val fields = mapOf(
             "contact_name" to info.name, "phone" to info.phone, "direction" to info.direction, "duration" to info.duration.toString(),
@@ -138,9 +141,12 @@ object Uploader {
         val reply = c.contentResolver.openInputStream(rec.uri)?.use { Api.upload(c, "/api/app/calls", fields, it, "call.$ext", rec.mime) } ?: return false
         if (reply.status != 202) return false
         Prefs.addUploaded(c, rec.id.toString())
+        Prefs.addSentName(c, dupKey)
         Prefs.addPending(c, JSONObject(reply.body).getString("id"))
         return true
     }
+
+    fun sizeOf(c: Context, uri: Uri): Long = try { c.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L } catch (e: Exception) { -1L }
 
     /** Sends a recording the person picked by hand (for phones whose recorder saves somewhere unusual). Returns the call id. */
     fun uploadPicked(c: Context, uri: Uri, name: String, phone: String, contact: String): String? {

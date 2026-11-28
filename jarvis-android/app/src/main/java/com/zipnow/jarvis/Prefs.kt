@@ -48,6 +48,9 @@ object Prefs {
     fun recWatch(c: Context): Boolean = sp(c).getBoolean("recWatch", true)
     fun setRecWatch(c: Context, on: Boolean) = sp(c).edit().putBoolean("recWatch", on).apply()
 
+    fun sentNames(c: Context): Set<String> = set(c, "sentNames")
+    fun addSentName(c: Context, key: String) = putSet(c, "sentNames", set(c, "sentNames").also { it.add(key) })
+
     fun uploadedDocs(c: Context): Set<String> = set(c, "uploadedDocs")
     fun addUploadedDoc(c: Context, key: String) = putSet(c, "uploadedDocs", set(c, "uploadedDocs").also { it.add(key) })
 
