@@ -502,20 +502,24 @@ async function checkUpdate(manual) {
   s.className = "sheet";
   s.innerHTML = `<div class="panel"><div class="grab"></div><div style="text-align:center">${orb(110, "success")}</div>
     <h2 style="text-align:center;margin-top:8px">A new version is ready</h2><p class="muted" style="text-align:center;margin:6px 0">DTEK ${esc(u.versionName)}</p>
+    <p class="muted" style="text-align:center;margin:0">You have ${esc(u.current)} &rarr; new ${esc(u.versionName)}</p>
     ${u.notes ? `<p style="text-align:center;line-height:1.5">${esc(u.notes)}</p>` : ""}
-    
+    <div id="updProg" style="display:none;margin:12px 0"><div style="height:8px;border-radius:8px;background:rgba(255,255,255,.12);overflow:hidden"><div id="updBar" style="height:100%;width:0;background:#2F7DFF"></div></div><p class="muted" style="text-align:center;margin:6px 0">Downloading <span id="updPct">0%</span></p></div>
     <p class="err" id="updErr" style="text-align:center"></p>
-    <button class="btn primary" id="updGo" style="margin-top:12px">Download update</button>
+    <button class="btn primary" id="updGo" style="margin-top:12px">Update now</button>
     ${u.mandatory ? "" : `<button class="btn ghost" id="updLater" style="margin-top:6px">Later</button>`}</div>`;
   document.body.appendChild(s);
   const close = () => { s.remove(); updateShown = false; };
   const later = () => { try { localStorage.setItem("updSnooze", String(Date.now() + 6 * 3600 * 1000)); } catch (e) { /* storage blocked */ } close(); };  // Later = ask again in 6 hours
   if (!u.mandatory) { s.onclick = (e) => { if (e.target === s) later(); }; $("#updLater", s).onclick = later; }
   $("#updGo", s).onclick = async () => {
-    try { await native("installUpdate", { url: u.url }); } catch (e) { $("#updErr", s).textContent = e.message; return; }
-    try { localStorage.setItem("updSnooze", String(Date.now() + 3600 * 1000)); } catch (e) { /* storage blocked */ }
-    $("#updErr", s).textContent = "The download started in your browser. When it finishes, open the file and tap Install. If Google Play Protect warns you, tap More details, then Install anyway.";
-    $("#updGo", s).textContent = "Download again";
+    $("#updErr", s).textContent = ""; $("#updGo", s).disabled = true; $("#updProg", s).style.display = "block";
+    let r;
+    try { r = await native("installUpdate", { url: u.url }); } catch (e) { $("#updProg", s).style.display = "none"; $("#updGo", s).disabled = false; $("#updErr", s).textContent = e.message; return; }
+    $("#updProg", s).style.display = "none"; $("#updGo", s).disabled = false;
+    if (r.result === "permission") { $("#updErr", s).textContent = "Allow DTEK to install updates in the screen that opened, come back and tap Update again."; $("#updGo", s).textContent = "Update"; return; }
+    $("#updErr", s).textContent = "Tap Install in the box that opened. If Google Play Protect warns you, tap More details, then Install anyway.";
+    $("#updGo", s).textContent = "Update again";
   };
 }
 

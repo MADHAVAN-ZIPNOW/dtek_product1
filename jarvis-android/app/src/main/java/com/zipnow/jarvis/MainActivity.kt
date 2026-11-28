@@ -224,7 +224,10 @@ class MainActivity : Activity() {
             "diagnose" -> return Uploader.diagnose(this).toString()
             "setAllAudio" -> { Prefs.setAllAudio(this, a.getBoolean("on")); return "{}" }
             "checkUpdate" -> return Updater.check(this).toString()
-            "installUpdate" -> { Updater.openDownload(this, a.getString("url")); return JSONObject().put("result", "started").toString() }
+            "installUpdate" -> {
+                val r = Updater.downloadAndInstall(this, a.getString("url")) { p -> runOnUiThread { web.evaluateJavascript("window.__updateProgress && window.__updateProgress($p)", null) } }
+                return JSONObject().put("result", r).toString()
+            }
             "openUrl" -> {
                 val u = a.getString("url")
                 if (u.startsWith("http://") || u.startsWith("https://")) runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) } catch (e: ActivityNotFoundException) { } }
