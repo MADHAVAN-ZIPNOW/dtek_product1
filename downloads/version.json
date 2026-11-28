@@ -1,1 +1,1 @@
-{"versionCode": 8, "versionName": "1.0.7", "notes": "Reads the contact name and call time from the recording file name, so calls are no longer Unknown caller.", "mandatory": false}
+{"versionCode": 9, "versionName": "1.0.8", "notes": "Picks up new call recordings from any folder, matching them to the call that just ended.", "mandatory": false}

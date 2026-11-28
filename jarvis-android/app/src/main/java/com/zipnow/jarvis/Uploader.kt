@@ -55,13 +55,17 @@ object Uploader {
         if (Prefs.token(c).isEmpty() || !has(c, audioPermission())) return 0
         if (Prefs.lastSeen(c) == 0L) { Prefs.setLastSeen(c, System.currentTimeMillis() / 1000); return 0 }  // first time: only recordings from NOW on, never old ones
         var sent = 0
-        for (rec in newRecordings(c)) {
+        val scan = newRecordings(c)
+        for (rec in scan.recs) {
             if (upload(c, rec)) {
                 sent++
                 Prefs.setLastRun(c, "Sent " + rec.name)
             }
-            Prefs.setLastSeen(c, maxOf(Prefs.lastSeen(c), rec.addedSec))
         }
+        // Move the mark past everything we are sure about. A file we are still unsure about (a call-log entry that is not written yet) stays,
+        // so it is looked at again a few seconds later instead of being lost.
+        val limit = if (scan.holdFrom == Long.MAX_VALUE) scan.examinedMax else minOf(scan.examinedMax, scan.holdFrom - 1)
+        Prefs.setLastSeen(c, maxOf(Prefs.lastSeen(c), limit))
         return sent
     }
 
@@ -73,13 +77,44 @@ object Uploader {
         return HINTS.any { s.contains(it) }
     }
 
-    private fun newRecordings(c: Context): List<Rec> {
+    class Scan(val recs: List<Rec>, val examinedMax: Long, val holdFrom: Long)
+
+    /** Recent calls from the phone's call log: (start second, length in seconds). */
+    private fun recentCalls(c: Context): List<Pair<Long, Int>> {
+        if (!has(c, Manifest.permission.READ_CALL_LOG)) return emptyList()
+        val out = ArrayList<Pair<Long, Int>>()
+        try {
+            c.contentResolver.query(
+                CallLog.Calls.CONTENT_URI, arrayOf(CallLog.Calls.DATE, CallLog.Calls.DURATION),
+                "${CallLog.Calls.DATE} > ? AND ${CallLog.Calls.DURATION} > 0", arrayOf((System.currentTimeMillis() - 3 * 3600 * 1000L).toString()), null,
+            )?.use { cur -> while (cur.moveToNext()) out.add(Pair(cur.getLong(0) / 1000, cur.getInt(1))) }
+        } catch (e: SecurityException) { /* permission taken back */ }
+        return out
+    }
+
+    /**
+     * True when this audio file belongs to one of those calls: it was saved when the call ended (or started), and it is about as long as the call.
+     * This works for ANY folder, name or format, and a voice memo you record on your own never matches a call.
+     */
+    fun matchesCall(calls: List<Pair<Long, Int>>, addedSec: Long, modifiedSec: Long, fileSec: Long): Boolean {
+        val fileEnd = maxOf(addedSec, modifiedSec)
+        return calls.any { (start, dur) ->
+            val timeOk = Math.abs(fileEnd - (start + dur)) <= 240 || Math.abs(addedSec - start) <= 120
+            val lengthOk = fileSec <= 0 || Math.abs(fileSec - dur) <= maxOf(25L, (dur * 0.35).toLong())
+            dur >= 5 && timeOk && lengthOk
+        }
+    }
+
+    private fun newRecordings(c: Context): Scan {
         val out = ArrayList<Rec>()
         val proj = ArrayList(listOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.DATE_ADDED,
-            MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.MIME_TYPE))
+            MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.MIME_TYPE, MediaStore.Audio.Media.DATE_MODIFIED, MediaStore.Audio.Media.DURATION))
         if (Build.VERSION.SDK_INT >= 29) { proj.add(MediaStore.Audio.Media.RELATIVE_PATH); proj.add(MediaStore.Audio.Media.IS_PENDING) }
         else proj.add(MediaStore.Audio.Media.DATA)
         val nowSec = System.currentTimeMillis() / 1000
+        val calls = recentCalls(c)
+        var examinedMax = Prefs.lastSeen(c)
+        var holdFrom = Long.MAX_VALUE
         c.contentResolver.query(
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, proj.toTypedArray(),
             "${MediaStore.Audio.Media.DATE_ADDED} > ?", arrayOf(Prefs.lastSeen(c).toString()),
@@ -92,14 +127,22 @@ object Uploader {
                 val added = cur.getLong(2)
                 val size = cur.getLong(3)
                 val mime = cur.getString(4) ?: "audio/mp4"
-                val path = cur.getString(5) ?: ""
-                val pending = Build.VERSION.SDK_INT >= 29 && cur.getInt(6) == 1
-                if (pending || size <= 0 || nowSec - added < 3 || done.contains(id.toString())) continue  // still being written, or already sent
-                if (!looksLikeCall(c, path, name)) { Prefs.setLastSeen(c, maxOf(Prefs.lastSeen(c), added)); continue }
+                val modified = cur.getLong(5)
+                val fileSec = cur.getLong(6) / 1000
+                val path = cur.getString(7) ?: ""
+                val pending = Build.VERSION.SDK_INT >= 29 && cur.getInt(8) == 1
+                if (done.contains(id.toString())) { examinedMax = maxOf(examinedMax, added); continue }  // already sent
+                if (pending || size <= 0 || nowSec - maxOf(added, modified) < 3) { holdFrom = minOf(holdFrom, added); continue }  // still being written
+                val isCall = looksLikeCall(c, path, name) || matchesCall(calls, added, modified, fileSec)
+                if (!isCall) {
+                    if (nowSec - added < 150) holdFrom = minOf(holdFrom, added) else examinedMax = maxOf(examinedMax, added)  // the call log may not be written yet: look again soon
+                    continue
+                }
+                examinedMax = maxOf(examinedMax, added)
                 out.add(Rec(id, Uri.withAppendedPath(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id.toString()), name, added, mime))
             }
         }
-        return out
+        return Scan(out, examinedMax, holdFrom)
     }
 
     /**
@@ -270,13 +313,15 @@ object Uploader {
         if (has(c, audioPermission())) {
             val proj = ArrayList(listOf(MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.DATE_ADDED, MediaStore.Audio.Media.SIZE))
             if (Build.VERSION.SDK_INT >= 29) proj.add(MediaStore.Audio.Media.RELATIVE_PATH) else proj.add(MediaStore.Audio.Media.DATA)
+            proj.add(MediaStore.Audio.Media.DATE_MODIFIED); proj.add(MediaStore.Audio.Media.DURATION)
+            val calls = recentCalls(c)
             c.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, proj.toTypedArray(), null, null, "${MediaStore.Audio.Media.DATE_ADDED} DESC")?.use { cur ->
                 var n = 0
                 while (cur.moveToNext() && n < 8) {
                     val name = cur.getString(0) ?: ""
                     val path = (cur.getString(3) ?: "").substringBeforeLast('/', cur.getString(3) ?: "")
                     files.put(JSONObject().put("name", name).put("path", path).put("added", cur.getLong(1)).put("size", cur.getLong(2))
-                        .put("call", looksLikeCall(c, cur.getString(3) ?: "", name)).put("newer", cur.getLong(1) > Prefs.lastSeen(c)))
+                        .put("call", looksLikeCall(c, cur.getString(3) ?: "", name) || matchesCall(calls, cur.getLong(1), cur.getLong(4), cur.getLong(5) / 1000)).put("newer", cur.getLong(1) > Prefs.lastSeen(c)))
                     n++
                 }
             }

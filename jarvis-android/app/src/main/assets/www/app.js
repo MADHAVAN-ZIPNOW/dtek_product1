@@ -475,7 +475,7 @@ async function troubleshoot() {
       <div class="item">Permissions<small>${d.hasAudioPermission ? "✓" : "✗"} audio files · ${d.hasCallLog ? "✓" : "✗"} call log</small></div>
       <div class="item">Notes are ${d.watching ? "on" : "off"}<small>Last check: ${esc(d.lastRun || "not yet")}</small></div>
       <div class="item">Calls since you started: ${d.callsSinceStart}<small>Recordings sent: ${d.uploaded} · being made: ${d.pending}</small></div></div>
-    <div class="sec"><h3>Newest audio on your phone</h3>${d.files.length ? d.files.map((f) => `<div class="item">${esc(f.name)}<small>${esc(f.path)} · ${ago(f.added)} · ${f.call ? "✓ looks like a call" : "not recognised as a call"}${f.newer ? "" : " · older than your start"}</small></div>`).join("") : `<div class="item faint">None.</div>`}</div>
+    <div class="sec"><h3>Newest audio on your phone</h3>${d.files.length ? d.files.map((f) => `<div class="item">${esc(f.name)}<small>${esc(f.path)} · ${ago(f.added)} · ${f.call ? "✓ matches a call" : "not matched to a call"}${f.newer ? "" : " · older than your start"}</small></div>`).join("") : `<div class="item faint">None.</div>`}</div>
     <div class="sec"><div class="setrow"><div class="t"><b>Treat every new voice recording as a call</b><small>Use this if your recorder saves under an unusual name. It will also send other voice recordings you make.</small></div><button class="switch ${d.allAudio ? "on" : ""}" id="tAll" aria-label="Treat every new recording as a call"></button></div></div>
     <div class="row" style="margin-top:12px"><button class="btn" id="dgSync">Check now</button><button class="btn ghost" id="dgCopy">Copy report</button></div></div>`;
   document.body.appendChild(s);
