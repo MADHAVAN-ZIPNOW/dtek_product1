@@ -137,13 +137,14 @@ class AccountSwitcher:
         )
         body = (
             '<div style="font-family:Segoe UI,Helvetica,Arial,sans-serif;font-size:14px;color:#201f1e">'
+            '<p style="margin:0 0 10px;padding:6px 10px;background:#eef4ff;border-radius:6px;font-size:13px"><b>App: DTEK Meetings</b> (Meetings Agent)</p>'
             f"{lead_html}"
             f'<table style="border-collapse:collapse;font-size:13px;margin-top:8px">{rows}</table>'
-            '<p style="color:#605e5c;font-size:12px;margin-top:14px">Team Pulse &middot; Claude Monitor. Automatic switching happens at '
+            '<p style="color:#605e5c;font-size:12px;margin-top:14px">DTEK Meetings &middot; Claude Monitor. Automatic switching happens at '
             f"{self.percent}%.</p></div>"
         )
         try:
-            await self.mailer.send_message(subject, body, self.notify_to)
+            await self.mailer.send_message(f"[DTEK Meetings] {subject}", body, self.notify_to)
         except Exception as exc:  # noqa: BLE001 - a mail problem must never block switching
             logger.warning("Could not send the Claude account email: %s", exc)
 
