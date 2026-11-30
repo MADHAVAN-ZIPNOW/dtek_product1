@@ -156,6 +156,7 @@ const BRANDS = {
   oppo: ["Open the <b>Phone</b> app", "Tap <b>⋮</b> or the settings icon", "Tap <b>Call recording</b>", "Turn on <b>Auto-record calls</b> for all numbers"],
   vivo: ["Open the <b>Phone</b> app", "Tap <b>⋮</b> or the settings icon, then <b>Settings</b>", "Tap <b>Call recording</b>", "Turn on automatic recording for all calls"],
   google: ["Open the <b>Phone</b> app", "Tap <b>⋮</b>, then <b>Settings</b>", "Tap <b>Call Recording</b> (if you see it)", "Turn on <b>Always record</b> for the numbers you want. If your phone has no Call Recording, use speakerphone (see below)."],
+  iphone: ["Your iPhone needs <b>iOS 18.1 or newer</b> (Settings, General, Software Update). Older iPhones cannot record calls.", "During a call, tap the <b>Record</b> button on the call screen", "Both people hear a short notice that the call is being recorded. Tap the button again, or hang up, to stop", "Open the <b>Notes</b> app, find the call in the <b>Call Recordings</b> folder, tap <b>Share</b>, then <b>Save to Files</b>", "Open DTEK and tap <b>Add a recording</b>, then pick that file"],
   other: ["Open the <b>Phone</b> app", "Open its <b>Settings</b> (usually <b>⋮</b> at the top)", "Look for <b>Call recording</b> or <b>Record calls</b>", "Turn on automatic recording for all calls"],
 };
 function brandKey(b) {
@@ -165,11 +166,12 @@ function brandKey(b) {
   if (/oppo|realme|oneplus/.test(b)) return "oppo";
   if (/vivo|iqoo/.test(b)) return "vivo";
   if (/google/.test(b)) return "google";
+  if (/iphone|ipad/.test(b)) return "iphone";
   return "other";
 }
 
 function renderSetup(step) {
-  if (cfg && cfg.web) return renderHome();  // browser version: nothing to set up on the phone
+  if (cfg && cfg.web && step !== 0 && step !== 2) return renderHome();  // browser version: only the welcome and the call-recording help
   const total = 6;
   const dots = `<div class="steps">${Array.from({ length: total }, (_, i) => `<i class="${i <= step ? "on" : ""}"></i>`).join("")}</div>`;
   const head = (title, sub) => `<div style="text-align:center">${orb(120, step === 5 ? "success" : "idle", "setOrb")}</div>${dots}<h2 style="text-align:center">${title}</h2><p class="muted" style="text-align:center;line-height:1.5">${sub}</p>`;
@@ -185,9 +187,9 @@ function renderSetup(step) {
       <button class="btn primary" id="allow">Allow permissions</button><button class="btn ghost" id="next">Continue</button>`;
   } else if (step === 2) {
     const k = brandKey(cfg.brand);
-    body = `${head("Turn on call recording", "Your phone records the call. DTEK then picks the recording up by itself. Android only lets the Phone app switch this on, so it takes one minute, once.")}
+    body = `${head("Turn on call recording", cfg.web ? "DTEK cannot switch recording on for you: only your phone's Phone app can. On an iPhone you record each call yourself, then add the recording to DTEK." : "Your phone records the call. DTEK then picks the recording up by itself. Android only lets the Phone app switch this on, so it takes one minute, once.")}
       <div class="glass pad"><b>Steps on your ${esc(cfg.brand || "phone")}</b><ol class="how">${BRANDS[k].map((s) => `<li>${s}</li>`).join("")}</ol></div>
-      <button class="btn" id="openRec">Open my phone's call settings</button>
+      ${cfg.web ? "" : `<button class="btn" id="openRec">Open my phone's call settings</button>`}
       <div class="notice">No call recorder on your phone? Put important calls on <b>speakerphone</b> and DTEK can add the recording from the Calls screen. The sound is not as clear.</div>
       <button class="btn primary" id="next">I turned it on</button><button class="btn ghost" id="skip">Skip for now</button>`;
   } else if (step === 3) {
@@ -213,7 +215,7 @@ function renderSetup(step) {
   }
   app.innerHTML = `<section class="screen setup">${body}</section>`;
   const next = $("#next");
-  if (next) next.onclick = () => renderSetup(step + 1);
+  if (next) next.onclick = () => (cfg.web ? (step === 0 ? renderSetup(2) : renderHome()) : renderSetup(step + 1));
   if (step === 1) {
     const draw = (p) => {
       const rows = [["audio", "Audio files", "to find your call recordings"], ["callLog", "Call log", "to know who each call was with"], ["notifications", "Notifications", "to tell you when notes are ready"]];
@@ -223,8 +225,8 @@ function renderSetup(step) {
     $("#allow").onclick = async () => { $("#allow").disabled = true; draw(await native("requestPerms")); $("#allow").disabled = false; };
   }
   if (step === 2) {
-    $("#openRec").onclick = () => native("openRecorderSettings");
-    $("#skip").onclick = () => renderSetup(3);
+    if ($("#openRec")) $("#openRec").onclick = () => native("openRecorderSettings");
+    $("#skip").onclick = () => (cfg.web ? renderHome() : renderSetup(3));
   }
   if (step === 3) {
     $("#pickRec").onclick = async () => {
@@ -431,9 +433,11 @@ function renderWebSettings() {
   c.innerHTML = `<div class="glass pad" style="margin-bottom:12px"><div class="setrow"><div class="t"><b>${esc(user && user.name)}</b><small>${esc(user && user.email)}</small></div><button class="btn small ghost" id="out">Sign out</button></div></div>
     <div class="glass pad" style="margin-bottom:12px"><b>About the web version</b>
       <p class="faint" style="margin:8px 0;line-height:1.5">A browser cannot see your phone's call recordings, so add each call yourself: tap <b>Add a recording</b> on the Calls tab and pick the file (Files, or Voice Memos). Everything else works the same: notes, Excel, Word, PowerPoint, the WhatsApp message and the chat. Your account is the same as in the Android app.</p>
+      <button class="btn" id="recHelp" style="margin:6px 0">How to record my calls</button>
       <p class="faint" style="margin:8px 0;line-height:1.5"><b>On an iPhone:</b> tap the Share button in Safari, then <b>Add to Home Screen</b>, so it opens like an app.</p></div>
     <p class="faint" style="text-align:center;margin:14px 0">DTEK web · Only the recordings you add are used. Nothing is sent without your account.</p>`;
   $("#out").onclick = () => signOut(false);
+  $("#recHelp").onclick = () => renderSetup(2);
 }
 async function renderSettings() {
   if (cfg.web) return renderWebSettings();
