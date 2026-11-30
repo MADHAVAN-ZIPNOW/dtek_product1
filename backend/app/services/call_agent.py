@@ -364,7 +364,7 @@ class CallAgent:
             sec = call_files.sections(call["rows"])
             line = (f"- {call['started_at'][:16].replace('T', ' ')} with {call['contact_name'] or call['phone'] or 'someone'}: {call['title']}. {call['summary']}"
                     + "".join(f" Action: {r.get('next_action') or r.get('topic')} ({r.get('owner') or 'no owner'})." for r in sec["actions"][:4]))
-            text = " ".join((f"{d['speaker']}: " if d["speaker"] else "") + d["text"] for d in call.get("dialogue") or call["lines"])
+            text = " ".join((f"{d['speaker']}: " if d.get("speaker") else "") + d.get("text", "") for d in call.get("dialogue") or call.get("lines") or [])
             if words and any(w in (text + " " + call["summary"]).lower() for w in words) and sum(len(x) for x in out) < 9000:
                 line += "\n  What was said: " + text[:2500]
             out.append(line)
