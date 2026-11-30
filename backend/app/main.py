@@ -99,6 +99,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     call_dir = Path(os.getenv("CALL_DIR") or Path(settings.meeting_dir).parent / "calls")
     storage = make_storage(call_dir, os.getenv("DATABASE_URL", ""))
     logger.info("Phone app accounts and calls are kept in: %s", storage.kind)
+    app.state.claude_usage.attach(storage)  # the admin's choices and the usage counters survive restarts and deploys
     app.state.users = UserStore(storage, settings.session_secret)
     app.state.circle = CircleStore(storage, settings.session_secret)
     app.state.calls = CallAgent(

@@ -5,11 +5,15 @@ Memory only: counters restart with the server. They measure Team Pulse's own que
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
 import os
 import time
 from collections import deque
 
 
+logger = logging.getLogger(__name__)
+KEY = "claude/usage.json"
 FEATURES = ("Meetings", "Jarvis", "Phone Calls")
 
 
@@ -27,7 +31,40 @@ class ClaudeUsage:
         self._by_token = {t: l for l, t in self._tokens.items()}
         self._env_before = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")  # what the server was started with
         self.active: str | None = None
+        self._storage = None
+        self._saved = 0.0
         self.set_active(default_active)
+
+    def attach(self, storage) -> None:
+        """Keep the choices (whose account, auto-switch, models) and the counters on disk or in the database, so a restart or a deploy does not wipe them.
+        Only counts and names are stored: no tokens and no text."""
+        self._storage = storage
+        try:
+            raw = storage.get(KEY)
+            if raw:
+                d = json.loads(raw)
+                self.events.extend(e for e in d.get("events", []) if isinstance(e, dict))
+                self.auto_switch = bool(d.get("auto_switch", self.auto_switch))
+                self.models.update({k: v for k, v in d.get("models", {}).items() if k in FEATURES})
+                self.switch_log = list(d.get("switch_log", []))[-50:]
+                if d.get("jarvis_provider"):
+                    self.jarvis_provider = d["jarvis_provider"]
+                if d.get("active") in self._tokens:
+                    self.set_active(d["active"])
+        except Exception:  # noqa: BLE001 - a damaged file must never stop the app
+            logger.exception("Could not read the saved Claude usage")
+
+    def save(self, force: bool = True) -> None:
+        if self._storage is None or (not force and time.time() - self._saved < 20):
+            return
+        self._saved = time.time()
+        try:
+            cut = time.time() - 30 * 86400
+            keep = [e for e in self.events if e.get("ts", 0) > cut][-5000:]
+            self._storage.put(KEY, json.dumps({"events": keep, "active": self.active, "auto_switch": self.auto_switch, "models": self.models,
+                                               "switch_log": self.switch_log[-50:], "jarvis_provider": self.jarvis_provider}).encode())
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not save the Claude usage")
 
     def set_active(self, label: str | None) -> None:
         """Make one account the app-wide one. Every Claude process the app starts (chat, Radar, Trends, Meetings, and any
@@ -39,6 +76,7 @@ class ClaudeUsage:
             os.environ.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
         else:
             os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = self._env_before
+        self.save()
 
     def record_event(self, ev: dict) -> None:
         """One finished Claude call from any feature. Memory only; restarts clear it."""
@@ -52,6 +90,7 @@ class ClaudeUsage:
             "cost": float(ev.get("cost", 0.0)), "latency": float(ev.get("latency", 0.0)),
             "r429": (not ev.get("ok")) and ("429" in err or "rate limit" in low or "usage limit" in low or "limit reached" in low),
         })
+        self.save(force=False)
 
     def summary(self, range_id: str, account: str | None) -> dict:
         """Everything the dashboard shows for one time range, from the recorded calls."""

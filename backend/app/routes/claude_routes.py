@@ -118,6 +118,7 @@ async def set_auto(request: Request, body: AutoBody, session: Annotated[Session,
     """Turn automatic switching (at the limit) on or off."""
     _admin(session, settings)
     request.app.state.claude_usage.auto_switch = body.enabled
+    request.app.state.claude_usage.save()
     if body.enabled:
         await request.app.state.switcher.check(force=True)
     return Response(status_code=204)
@@ -136,6 +137,7 @@ async def set_feature_model(request: Request, body: FeatureModelBody, session: A
         models[body.feature] = body.model
     else:
         models.pop(body.feature, None)
+    request.app.state.claude_usage.save()
     return Response(status_code=204)
 
 
@@ -146,4 +148,5 @@ async def set_jarvis_provider(request: Request, body: ProviderBody, session: Ann
     if body.provider not in request.app.state.jarvis_providers:
         raise HTTPException(status_code=422, detail=f"{body.provider.title()} is not set up on this server (its key or token is missing).")
     request.app.state.claude_usage.jarvis_provider = body.provider
+    request.app.state.claude_usage.save()
     return Response(status_code=204)
