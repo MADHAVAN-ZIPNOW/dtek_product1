@@ -20,11 +20,12 @@ from .auth.microsoft_auth import MicrosoftAuth
 from .azure_devops.client import AzureDevOpsError
 from .claude.claude_code_service import ClaudeCodeService
 from .config import Settings, get_settings
-from .routes import app_routes, auth_routes, az_routes, azure_routes, claude_routes, jarvis_llm, jarvis_proxy, meeting_routes
+from .routes import circle_routes, app_routes, auth_routes, az_routes, azure_routes, claude_routes, jarvis_llm, jarvis_proxy, meeting_routes
 from .services.rate_limit import RateLimiter
 from .services.session_store import PendingFlowStore, SessionStore
 from .services.app_users import UserStore
 from .services.call_agent import CallAgent, CallStore
+from .services.circle import CircleStore
 from .services.storage import make_storage
 from .services.claude_switcher import AccountSwitcher
 from .services.claude_usage import ClaudeUsage, LimitsCache
@@ -80,6 +81,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     claude_mailer = None
     if settings.radar_mail_from and settings.tenant_id and settings.client_id and settings.client_secret:
         claude_mailer = Mailer(settings.tenant_id, settings.client_id, settings.client_secret, settings.radar_mail_from, notify_to, app.state.http)
+    app.state.mailer = claude_mailer  # also e-mails the one-time codes for connecting people in the phone app
     app.state.switcher = AccountSwitcher(
         app.state.claude_usage, app.state.claude_limits, app.state.http, dict(settings.shared_claude_tokens), claude_mailer, notify_to,
         settings.claude_switch_percent,
@@ -98,6 +100,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     storage = make_storage(call_dir, os.getenv("DATABASE_URL", ""))
     logger.info("Phone app accounts and calls are kept in: %s", storage.kind)
     app.state.users = UserStore(storage, settings.session_secret)
+    app.state.circle = CircleStore(storage, settings.session_secret)
     app.state.calls = CallAgent(
         app.state.claude, settings.meeting_agent_model, CallStore(storage, settings.session_secret), app.state.http,
         os.getenv("JARVIS_URL") or "http://127.0.0.1:8010", os.getenv("JM_OWNER_KEY", ""), os.getenv("DEFAULT_COUNTRY_CODE", "91") or "91",
@@ -193,6 +196,8 @@ def create_app() -> FastAPI:
     app.include_router(az_routes.router)
     app.include_router(meeting_routes.router)
     app.include_router(app_routes.public)  # /get (install page) and /download/DTEK.apk
+    app.include_router(circle_routes.public)  # /people-map
+    app.include_router(circle_routes.router)  # the phone app's People: OTP connect, location, chat, media, calls
     app.include_router(app_routes.router)  # the phone app: sign up / sign in, calls, files, WhatsApp message
     app.include_router(claude_routes.router)
     app.include_router(jarvis_llm.router)  # the AI behind Jarvis (Claude, Groq or Gemini, chosen by an admin)

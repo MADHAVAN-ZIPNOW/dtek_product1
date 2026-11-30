@@ -40,7 +40,7 @@ def world(tmp_path, monkeypatch):
 
     monkeypatch.setattr(speech_groq, "transcribe", fake_transcribe)
 
-    async def fake_convert(src, dst, ffmpeg):
+    async def fake_convert(src, dst, ffmpeg, clean=False):
         open(dst, "wb").write(b"mp3")  # stands in for ffmpeg: the test recordings are not real audio
 
     monkeypatch.setattr(call_agent, "extract_audio", fake_convert)
@@ -124,13 +124,31 @@ def test_a_call_becomes_notes_files_a_whatsapp_message_and_a_jarvis_memory(world
     assert call["title"] == "Quote and budget" and len(call["sections"]["ideas"]) == 1 and len(call["sections"]["actions"]) == 1
     assert call["whatsappLink"].startswith("https://wa.me/919876543210?text=") and set(call["files"]) == {"xlsx", "docx", "pptx"}
     xlsx = client.get(f"/api/app/calls/{call['id']}/file/xlsx", headers=h)
-    ws = load_workbook(io.BytesIO(xlsx.content))["Discussion Log"]
-    assert [c.value for c in ws[1]][:3] == ["Date", "Topic", "Discussion"] and ws.max_row == 4
+    ws = load_workbook(io.BytesIO(xlsx.content))["Call Log"]
+    assert [c.value for c in ws[1]][:5] == ["Date", "Time", "Contact", "Phone", "Topic"] and ws.max_row == 4
+    assert [c.value for c in ws[2]][:3] == ["2026-11-28", "15:30", "Ravi"]  # 10:00 UTC is 15:30 in India
     assert client.get(f"/api/app/calls/{call['id']}/file/docx", headers=h).content[:2] == b"PK"
     assert client.get(f"/api/app/calls/{call['id']}/file/pptx", headers=h).content[:2] == b"PK"
     url, key, body = jarvis[0]  # Jarvis got a tagged memory, with the owner key added by the server (never by the phone)
     assert url == "http://jarvis.test/api/jarvis/memory" and key == "owner-key-1234567890"
     assert body["tags"][0] == "call" and body["people"] == ["Ravi"] and body["tasks"][0]["task"] == "Send the quote" and body["extract"] is False
+
+
+def test_every_call_adds_rows_to_the_same_excel_but_gets_its_own_word_and_powerpoint(world):
+    client, _, _ = world
+    h = sign_up(client)
+    ids = []
+    for who in ("Ravi", "Ravi"):  # even the same person calling twice
+        r = client.post("/api/app/calls", headers=h, files=audio(), data={"contact_name": who, "started_at": "2026-11-28T10:00:00"})
+        ids.append(r.json()["id"])
+        wait_done(client, h, r.json()["id"])
+    first, second = (client.get(f"/api/app/calls/{i}/file/xlsx", headers=h) for i in ids)
+    assert first.content == second.content  # asked from either call, it is the same single file
+    assert load_workbook(io.BytesIO(second.content))["Call Log"].max_row == 7  # header + 3 rows per call, nothing overwritten
+    assert load_workbook(io.BytesIO(second.content)).sheetnames == ["Call Log"]
+    for i in ids:  # each call still has its own Word and PowerPoint
+        assert client.get(f"/api/app/calls/{i}/file/docx", headers=h).content[:2] == b"PK"
+        assert client.get(f"/api/app/calls/{i}/file/pptx", headers=h).content[:2] == b"PK"
 
 
 def test_people_never_see_each_others_calls(world):
@@ -243,7 +261,7 @@ def test_the_recording_is_converted_to_mp3_before_groq_sees_it(world, monkeypatc
     client, _, _ = world
     seen = {}
 
-    async def fake_extract(src, dst, ffmpeg):
+    async def fake_extract(src, dst, ffmpeg, clean=False):
         seen["src"], seen["dst"] = src, dst
         open(dst, "wb").write(b"mp3")
 

@@ -1,1 +1,1 @@
-{"versionCode": 13, "versionName": "1.0.12", "notes": "Asks you to keep DTEK running (battery, auto-launch, lock) when you set up, so calls are picked up by themselves.", "mandatory": false}
+{"versionCode": 15, "versionName": "1.0.14", "notes": "New People tab: connect with an e-mail code, see steps, km and the area travelled on a map, chat with photos and videos, voice and video calls. Excel is one running file.", "mandatory": false}

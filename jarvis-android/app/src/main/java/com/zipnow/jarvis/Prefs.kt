@@ -23,6 +23,10 @@ object Prefs {
     fun setAutoSave(c: Context, on: Boolean) = sp(c).edit().putBoolean("autoSave", on).apply()
 
     /** Watch for new call recordings. Off until the person finishes setup, and they can turn it off any time. */
+    /** Sharing location with the people the owner connected with (each person can also be paused one by one). */
+    fun sharing(c: Context): Boolean = sp(c).getBoolean("sharing", false)
+    fun setSharing(c: Context, on: Boolean) = sp(c).edit().putBoolean("sharing", on).apply()
+
     fun watching(c: Context): Boolean = sp(c).getBoolean("watching", false)
     fun setWatching(c: Context, on: Boolean) = sp(c).edit().putBoolean("watching", on).apply()
 

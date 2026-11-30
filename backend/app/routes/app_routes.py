@@ -194,10 +194,14 @@ async def download(call_id: str, kind: str, request: Request, user: User) -> Res
     if kind not in FILE_KINDS:
         raise HTTPException(status_code=404, detail="Unknown file.")
     await _get(request, user, call_id)
-    data = await asyncio.to_thread(request.app.state.calls.store.get_file, user["id"], call_id, kind)
+    store = request.app.state.calls.store
+    if kind == "xlsx":  # one Excel per person, with every call as rows; the same file whichever call it is asked from
+        data, name = await asyncio.to_thread(store.get_log, user["id"]), "DTEK Call Log.xlsx"
+    else:
+        data, name = await asyncio.to_thread(store.get_file, user["id"], call_id, kind), f"call-{call_id[:6]}.{kind}"
     if data is None:
         raise HTTPException(status_code=404, detail="The file is not ready yet.")
-    return Response(content=data, media_type=FILE_KINDS[kind], headers={"Content-Disposition": f'attachment; filename="call-{call_id[:6]}.{kind}"'})
+    return Response(content=data, media_type=FILE_KINDS[kind], headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.get("/calls/{call_id}/whatsapp")

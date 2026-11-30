@@ -256,7 +256,7 @@ object Uploader {
                 "done" -> {
                     Prefs.removePending(c, id)
                     finished++
-                    if (Prefs.autoSave(c)) saveFiles(c, id, call.optString("title"), call.optString("started_at"))
+                    if (Prefs.autoSave(c)) saveFiles(c, id, call.optString("title"), call.optString("started_at"), call.optString("contact_name").ifEmpty { call.optString("phone") })
                     notify(c, id, "Call notes are ready", call.optString("title").ifEmpty { "Tap to see the notes and your WhatsApp message" })
                 }
                 "failed" -> {
@@ -269,16 +269,19 @@ object Uploader {
         return finished
     }
 
-    fun saveFiles(c: Context, callId: String, title: String, startedAt: String) {
-        val day = startedAt.take(10)
-        val base = Files.readable("$day ${title.ifEmpty { "Call" }}")
+    /** Word and PowerPoint: a new file for every call, named with its date, time and the person. Excel: the one log file, replaced with the newest copy. */
+    fun saveFiles(c: Context, callId: String, title: String, startedAt: String, who: String) {
+        val stamp = try {
+            java.time.ZonedDateTime.parse(startedAt).withZoneSameInstant(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HHmm"))
+        } catch (e: Exception) { startedAt.take(10) }
+        val base = Files.readable("$stamp ${who.ifEmpty { "Call" }} - ${title.ifEmpty { "Call" }}")
         for ((kind, mime) in listOf(
             "xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         )) {
             val bytes = Api.download(c, "/api/app/calls/$callId/file/$kind") ?: continue
-            Files.save(c, "$base.$kind", mime, bytes)
+            if (kind == "xlsx") Files.save(c, "${Files.LOG_NAME}.xlsx", mime, bytes, replace = true) else Files.save(c, "$base.$kind", mime, bytes)
         }
     }
 

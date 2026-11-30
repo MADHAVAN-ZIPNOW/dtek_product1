@@ -6,13 +6,16 @@ owner, due date, status), so a call and a meeting read the same way. Text is Tam
 from __future__ import annotations
 
 import io
+import os
 import re
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from typing import Any
 from urllib.parse import quote
 
 from docx import Document
 from docx.shared import Pt, RGBColor
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from pptx import Presentation
 from pptx.dml.color import RGBColor as PptxColor
@@ -51,38 +54,55 @@ def _who(call: dict[str, Any]) -> str:
     return " · ".join(b for b in bits if b) or "Unknown caller"
 
 
-def build_xlsx(call: dict[str, Any]) -> bytes:
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Discussion Log"
-    ws.append([h for _, h in HEADERS])
-    for c in ws[1]:
-        c.font, c.fill = Font(bold=True, color="FFFFFF", name=FONT), PatternFill("solid", fgColor=BLUE)
-        c.alignment = Alignment(vertical="center", wrap_text=True)
-    date = (call.get("started_at") or "")[:10]
-    for r in call.get("rows") or []:
-        ws.append([date if k == "date" else r.get(k, "") for k, _ in HEADERS])
-    for col, width in zip("ABCDEFGHIJ", (12, 34, 60, 14, 10, 34, 34, 16, 14, 14)):
-        ws.column_dimensions[col].width = width
-    for row in ws.iter_rows(min_row=2):
-        for c in row:
+def local_dt(call: dict[str, Any]) -> datetime | None:
+    """When the call started, in the person's own time zone (CALL_TZ, default India). The phone sends UTC; a time without a zone is taken as UTC."""
+    raw = str(call.get("started_at") or "").strip().replace("Z", "+00:00")
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    try:
+        zone: Any = ZoneInfo(os.getenv("CALL_TZ") or "Asia/Kolkata")
+    except Exception:  # noqa: BLE001 - no tz database on this machine: India has no daylight saving, so a fixed offset is right
+        zone = timezone(timedelta(hours=5, minutes=30))
+    return dt.astimezone(zone)
+
+
+def when_text(call: dict[str, Any]) -> tuple[str, str]:
+    """(date, time) as text, for example ("2026-11-28", "15:30")."""
+    dt = local_dt(call)
+    return (dt.strftime("%Y-%m-%d"), dt.strftime("%H:%M")) if dt else ((call.get("started_at") or "")[:10], "")
+
+
+LOG_SHEET = "Call Log"
+LOG_HEADERS = ["Date", "Time", "Contact", "Phone", "Topic", "Discussion", "Type", "Priority", "Decision", "Next action", "Owner", "Due", "Status"]
+LOG_WIDTHS = (12, 8, 22, 16, 34, 60, 14, 10, 34, 34, 16, 14, 14)
+
+
+def append_to_log(existing: bytes | None, call: dict[str, Any]) -> bytes:
+    """The ONE Excel file of a person: every call adds its rows (with date and time) to the end of it. Nothing already in the file is changed."""
+    wb = load_workbook(io.BytesIO(existing)) if existing else Workbook()
+    if LOG_SHEET in wb.sheetnames:
+        ws = wb[LOG_SHEET]
+    else:
+        ws = wb.active
+        ws.title = LOG_SHEET
+        ws.append(LOG_HEADERS)
+        for c in ws[1]:
+            c.font, c.fill = Font(bold=True, color="FFFFFF", name=FONT), PatternFill("solid", fgColor=BLUE)
+            c.alignment = Alignment(vertical="center", wrap_text=True)
+        for col, width in zip("ABCDEFGHIJKLM", LOG_WIDTHS):
+            ws.column_dimensions[col].width = width
+        ws.freeze_panes = "A2"
+    date, clock = when_text(call)
+    contact, phone = call.get("contact_name") or "", call.get("phone") or ""
+    rows = call.get("rows") or [{"topic": _title(call), "summary": call.get("summary", "")}]  # a call with nothing to log still leaves one line
+    for r in rows:
+        ws.append([date, clock, contact, phone] + [r.get(k, "") for k in ("topic", "summary", "type", "priority", "decision", "next_action", "owner", "due_date", "status")])
+        for c in ws[ws.max_row]:
             c.alignment, c.font = Alignment(wrap_text=True, vertical="top"), Font(name=FONT)
-    ws.freeze_panes = "A2"
-    info = wb.create_sheet("Call")
-    for k, v in (("Title", _title(call)), ("With", _who(call)), ("Date", call.get("started_at", "")), ("Direction", call.get("direction", "")),
-                 ("Length (s)", call.get("duration", "")), ("Summary", call.get("summary", ""))):
-        info.append([k, v])
-    info.column_dimensions["A"].width, info.column_dimensions["B"].width = 14, 100
-    tr = wb.create_sheet("Conversation")
-    tr.append(["Who", "Said"])
-    for t in call.get("dialogue") or [{"speaker": "", "text": ln.get("text", "")} for ln in call.get("lines") or []]:
-        tr.append([t.get("speaker", ""), t.get("text", "")])
-    for c in tr[1]:
-        c.font, c.fill = Font(bold=True, color="FFFFFF", name=FONT), PatternFill("solid", fgColor=BLUE)
-    for row in tr.iter_rows(min_row=2):
-        row[0].font, row[1].font = Font(bold=True, name=FONT), Font(name=FONT)
-        row[1].alignment = Alignment(wrap_text=True, vertical="top")
-    tr.column_dimensions["A"].width, tr.column_dimensions["B"].width = 22, 110
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -99,7 +119,7 @@ def build_docx(call: dict[str, Any]) -> bytes:
     h = doc.add_heading(_title(call), 0)
     for r in h.runs:
         r.font.name, r.font.color.rgb = FONT, RGBColor(0x00, 0x78, 0xD4)
-    meta = doc.add_paragraph(f"With: {_who(call)}    Date: {(call.get('started_at') or '')[:16].replace('T', ' ')}    "
+    meta = doc.add_paragraph(f"With: {_who(call)}    Date: {' '.join(when_text(call)).strip()}    "
                              f"Direction: {call.get('direction', '')}")
     meta.runs[0].italic = True
     doc.add_heading("Summary", 1)
@@ -202,7 +222,7 @@ def build_pptx(call: dict[str, Any]) -> bytes:
 
     sec = sections(call.get("rows") or [])
     me, them = call.get("owner_name") or "Me", call.get("contact_name") or call.get("phone") or "The other person"
-    date = (call.get("started_at") or "")[:10]
+    date = " ".join(when_text(call)).strip()
 
     # 1. title: dark, with coloured circles
     s1 = slide(NAVY)

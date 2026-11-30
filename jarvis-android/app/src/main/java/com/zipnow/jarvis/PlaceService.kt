@@ -1,0 +1,175 @@
+package com.zipnow.jarvis
+
+import android.Manifest
+import android.app.AppOpsManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Build
+import android.os.IBinder
+import android.os.Looper
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/** What the phone knows about its owner today: steps, minutes the screen was on, and where it is. Only sent to people the owner connected with and chose to share with. */
+object Sense {
+    fun has(c: Context, p: String) = c.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+
+    fun day(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    fun usageAllowed(c: Context): Boolean {
+        val ops = c.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        val mode = if (Build.VERSION.SDK_INT >= 29) ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), c.packageName)
+        else @Suppress("DEPRECATION") ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), c.packageName)
+        return mode == AppOpsManager.MODE_ALLOWED
+    }
+
+    /** Minutes the screen was on since midnight (needs "usage access", which the person allows once in Android settings). -1 when not allowed. */
+    fun screenMinutes(c: Context): Int {
+        if (!usageAllowed(c)) return -1
+        val start = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+        val now = System.currentTimeMillis()
+        val ev = (c.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager).queryEvents(start, now)
+        val e = UsageEvents.Event()
+        var on = -1L
+        var total = 0L
+        while (ev.hasNextEvent()) {
+            ev.getNextEvent(e)
+            if (e.eventType == 15 /* SCREEN_INTERACTIVE */) on = e.timeStamp
+            if (e.eventType == 16 /* SCREEN_NON_INTERACTIVE */ && on >= 0) { total += e.timeStamp - on; on = -1 }
+        }
+        if (on >= 0) total += now - on
+        return (total / 60000).toInt()
+    }
+
+    fun perms(c: Context): JSONObject = JSONObject()
+        .put("location", has(c, Manifest.permission.ACCESS_FINE_LOCATION))
+        .put("steps", Build.VERSION.SDK_INT < 29 || has(c, Manifest.permission.ACTIVITY_RECOGNITION))
+        .put("screen", usageAllowed(c))
+}
+
+/** Keeps the phone's position and steps fresh and sends them to every person the owner shares with, once a minute, while sharing is on. */
+class PlaceService : Service(), LocationListener, SensorEventListener {
+    private var last: Location? = null
+    private var steps = 0
+    @Volatile private var running = false
+
+    override fun onBind(i: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Sharing your location", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_menu_mylocation).setContentTitle("DTEK is sharing your location")
+            .setContentText("Only with people you connected with. Open DTEK to pause.").setContentIntent(open).setOngoing(true).build()
+        try {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(1701, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) else startForeground(1701, n)
+        } catch (e: Exception) {
+            stopSelf(); return START_NOT_STICKY
+        }
+        if (!running) {
+            running = true
+            listen()
+            Thread { loop() }.start()
+        }
+        return START_STICKY
+    }
+
+    @Suppress("MissingPermission")
+    private fun listen() {
+        val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        if (Sense.has(this, Manifest.permission.ACCESS_FINE_LOCATION)) {
+            for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+                try {
+                    if (lm.isProviderEnabled(p)) {
+                        lm.requestLocationUpdates(p, 30_000L, 15f, this, Looper.getMainLooper())
+                        lm.getLastKnownLocation(p)?.let { if (last == null || it.time > last!!.time) last = it }
+                    }
+                } catch (e: Exception) { /* provider not available */ }
+            }
+        }
+        if (Build.VERSION.SDK_INT < 29 || Sense.has(this, Manifest.permission.ACTIVITY_RECOGNITION)) {
+            val sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+            sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        }
+    }
+
+    override fun onLocationChanged(l: Location) { last = l }
+    @Deprecated("Deprecated in Java") override fun onStatusChanged(p: String?, s: Int, e: android.os.Bundle?) {}
+    override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+
+    /** The step sensor counts since the phone started; today's steps = that minus the count at midnight (kept on the phone). */
+    override fun onSensorChanged(e: SensorEvent) {
+        val total = e.values[0].toLong()
+        val sp = getSharedPreferences("steps", Context.MODE_PRIVATE)
+        var base = sp.getLong("base", -1)
+        if (sp.getString("day", "") != Sense.day() || base < 0 || total < base) {
+            base = total
+            sp.edit().putString("day", Sense.day()).putLong("base", base).apply()
+        }
+        steps = (total - base).toInt()
+        sp.edit().putInt("today", steps).apply()
+    }
+
+    private fun loop() {
+        while (running && Prefs.sharing(this)) {
+            try { shareOnce(this, last, steps) } catch (e: Exception) { /* try again next minute */ }
+            Thread.sleep(60_000)
+        }
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        running = false
+        try { (getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(this) } catch (e: Exception) { }
+        try { (getSystemService(Context.SENSOR_SERVICE) as SensorManager).unregisterListener(this) } catch (e: Exception) { }
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val CHANNEL = "sharing"
+
+        fun sync(c: Context) {
+            if (Prefs.sharing(c) && Sense.has(c, Manifest.permission.ACCESS_FINE_LOCATION)) {
+                try { c.startForegroundService(Intent(c, PlaceService::class.java)) } catch (e: Exception) { /* only allowed while the app is open */ }
+            } else c.stopService(Intent(c, PlaceService::class.java))
+        }
+
+        /** Sends where the owner is to everyone who is connected and has not been paused. Returns how many people got it. */
+        fun shareOnce(c: Context, loc: Location?, steps: Int): Int {
+            if (loc == null) return 0
+            val list = Api.request(c, "GET", "/api/app/circle")
+            if (list.status != 200) return 0
+            val links = JSONArray(list.body)
+            var n = 0
+            val body = JSONObject().put("lat", loc.latitude).put("lon", loc.longitude).put("accuracy", loc.accuracy.toDouble()).put("steps", steps)
+                .put("screen_min", maxOf(Sense.screenMinutes(c), 0)).put("day", Sense.day()).toString()
+            for (i in 0 until links.length()) {
+                val l = links.getJSONObject(i)
+                if (l.optString("status") == "active" && l.optBoolean("iShare")) {
+                    if (Api.request(c, "POST", "/api/app/circle/${l.getString("id")}/location", body).status == 200) n++
+                }
+            }
+            return n
+        }
+    }
+}

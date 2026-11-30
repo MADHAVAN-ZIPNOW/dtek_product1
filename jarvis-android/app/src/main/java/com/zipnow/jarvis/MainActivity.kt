@@ -51,6 +51,7 @@ class MainActivity : Activity() {
         web.loadUrl("file:///android_asset/www/index.html")
         Jobs.schedule(this)
         RecorderService.sync(this)
+        PlaceService.sync(this)  // location sharing resumes when the app is opened (Android does not allow starting it at boot)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -84,6 +85,11 @@ class MainActivity : Activity() {
 
     private fun reply(id: String, ok: Boolean, json: String) {
         runOnUiThread { web.evaluateJavascript("window.__cb(${JSONObject.quote(id)}, $ok, ${JSONObject.quote(json)})", null) }
+    }
+
+    private fun currentSteps(): Int {
+        val sp = getSharedPreferences("steps", Context.MODE_PRIVATE)
+        return if (sp.getString("day", "") == Sense.day()) sp.getInt("today", 0) else 0
     }
 
     private fun permState(): JSONObject {
@@ -127,6 +133,48 @@ class MainActivity : Activity() {
                 return JSONObject().put("status", r.status).put("body", r.body).toString()
             }
             "perms" -> return permState().toString()
+            "peopleState" -> return JSONObject().put("perms", Sense.perms(this)).put("sharing", Prefs.sharing(this)).put("steps", currentSteps())
+                .put("screen", maxOf(Sense.screenMinutes(this), 0)).toString()
+            "peoplePerms" -> {
+                val list = ArrayList<String>()
+                list.add(Manifest.permission.ACCESS_FINE_LOCATION); list.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                if (Build.VERSION.SDK_INT >= 29) list.add(Manifest.permission.ACTIVITY_RECOGNITION)
+                val todo = list.filter { !Uploader.has(this, it) }
+                if (todo.isNotEmpty()) {
+                    val latch = java.util.concurrent.CountDownLatch(1)
+                    permCallback = { latch.countDown() }
+                    runOnUiThread { requestPermissions(todo.toTypedArray(), 92) }
+                    latch.await(120, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                return JSONObject().put("perms", Sense.perms(this)).toString()
+            }
+            "openUsageAccess" -> { runOnUiThread { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }; return "{}" }
+            "setSharing" -> {
+                Prefs.setSharing(this, a.getBoolean("on"))
+                runOnUiThread { PlaceService.sync(this) }
+                return JSONObject().put("sharing", Prefs.sharing(this)).put("perms", Sense.perms(this)).toString()
+            }
+            "pickMedia" -> {
+                val result = startForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*")))
+                val uri = result?.data ?: return JSONObject().put("sent", false).toString()
+                var name = "file"
+                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) name = it.getString(0) ?: name }
+                val mime = contentResolver.getType(uri) ?: "application/octet-stream"
+                val reply = contentResolver.openInputStream(uri)?.use { Api.upload(this, "/api/app/circle/${a.getString("linkId")}/media", mapOf("caption" to a.optString("caption")), it, name, mime, "file") }
+                    ?: throw IllegalStateException("Could not read that file.")
+                if (reply.status != 201) throw IllegalStateException(try { JSONObject(reply.body).optString("detail") } catch (e: Exception) { "" }.ifEmpty { "Could not send it." })
+                return JSONObject().put("sent", true).toString()
+            }
+            "mediaFile" -> {
+                val bytes = Api.download(this, a.getString("path")) ?: throw IllegalStateException("Could not load it.")
+                val f = java.io.File(cacheDir, "people-" + a.getString("path").substringAfterLast('/') + (if (a.optString("kind") == "video") ".mp4" else ".jpg"))
+                f.writeBytes(bytes)
+                return JSONObject().put("uri", Uri.fromFile(f).toString()).toString()
+            }
+            "startCall" -> {
+                runOnUiThread { startActivity(Intent(this, CallActivity::class.java).putExtra("url", a.getString("url")).putExtra("mode", a.optString("mode"))) }
+                return "{}"
+            }
             "requestPerms" -> {
                 val list = ArrayList<String>()
                 list.add(Uploader.audioPermission()); list.add(Manifest.permission.READ_CALL_LOG)
@@ -205,7 +253,8 @@ class MainActivity : Activity() {
                     "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation",
                 )[kind] ?: "application/octet-stream"
-                val saved = Files.save(this, Files.readable(a.getString("name")) + "." + kind, mime, bytes) ?: throw IllegalStateException("Could not save the file.")
+                val saved = (if (kind == "xlsx") Files.save(this, Files.LOG_NAME + ".xlsx", mime, bytes, replace = true)
+                    else Files.save(this, Files.readable(a.getString("name")) + "." + kind, mime, bytes)) ?: throw IllegalStateException("Could not save the file.")
                 return JSONObject().put("uri", saved.uri.toString()).put("where", saved.where).put("mime", mime).toString()
             }
             "openFile" -> { viewOrShare(a.getString("uri"), a.getString("mime"), false); return "{}" }

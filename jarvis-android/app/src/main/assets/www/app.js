@@ -249,7 +249,7 @@ function renderHome() {
   app.innerHTML = `<section class="screen">
     <div class="top"><div class="mini">${orb(44, "idle", "miniOrb")}</div><div class="grow"><b>Hi ${esc((user && user.name || "").split(" ")[0])}</b><div class="faint" id="subline"></div></div><span class="pill" id="watchPill"></span></div>
     <div class="content" id="content"></div>
-    <nav class="nav">${[["calls", "Calls"], ["files", "Files"], ["chat", "Chat"], ["settings", "Settings"]].map(([k, t]) => `<button data-t="${k}">${ICON[k]}<span>${t}</span></button>`).join("")}</nav></section>`;
+    <nav class="nav">${[["calls", "Calls"], ["files", "Files"], ["people", "People"], ["chat", "Chat"], ["settings", "Settings"]].map(([k, t]) => `<button data-t="${k}">${ICON[k]}<span>${t}</span></button>`).join("")}</nav></section>`;
   app.querySelectorAll(".nav button").forEach((b) => (b.onclick = () => showTab(b.dataset.t)));
   updatePill();
   $("#watchPill").onclick = async () => { if (!cfg.watching) { try { await native("setWatching", { on: true }); cfg.watching = true; updatePill(); toast("Call notes are on."); } catch (e) { toast(e.message); } } };
@@ -265,10 +265,12 @@ function showTab(t) {
   tab = t;
   app.querySelectorAll(".nav button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
   clearInterval(pollTimer);
-  ({ calls: renderCalls, files: renderFiles, chat: renderChat, settings: renderSettings })[t]();
+  ({ calls: renderCalls, files: renderFiles, people: renderPeople, chat: renderChat, settings: renderSettings })[t]();
 }
 
 // ----- calls -----
+// File name for a call's Word and PowerPoint: date, time, who, title (the Excel is one fixed file, so it ignores this)
+const fileBase = (x) => { const d = new Date(x.started_at), p = (n) => String(n).padStart(2, "0"); const t = isNaN(d) ? (x.started_at || "").slice(0, 10) : `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}${p(d.getMinutes())}`; return `${t} ${x.contact_name || x.phone || "Call"} - ${x.title || "Call"}`; };
 const when = (iso) => { try { return new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); } catch (e) { return iso || ""; } };
 async function renderCalls() {
   const c = $("#content");
@@ -320,7 +322,7 @@ async function openCall(id) {
     <p style="margin-top:10px;line-height:1.5">${esc(c.summary)}</p>
     <div class="sec"><h3>Your files</h3><div class="files">
       <button class="file x" data-k="xlsx"><b>X</b><span>Excel</span></button><button class="file w" data-k="docx"><b>W</b><span>Word</span></button><button class="file p" data-k="pptx"><b>P</b><span>PowerPoint</span></button></div>
-      <p class="faint" id="fileNote" style="margin-top:6px">Tap a file to save it${cfg.folder ? " in " + esc(cfg.folder) : " in Downloads/DTEK"} and open it.</p></div>
+      <p class="faint" id="fileNote" style="margin-top:6px">Tap a file to save it (Excel is one file for all your calls, kept up to date)${cfg.folder ? " in " + esc(cfg.folder) : " in Downloads/DTEK"} and open it.</p></div>
     <div class="sec"><h3>WhatsApp message</h3>
       <textarea class="input" id="waText" rows="5">${esc(c.whatsapp || "")}</textarea>
       <div class="tones"><button class="btn small ghost" data-tone="friendly">Friendly</button><button class="btn small ghost" data-tone="formal">Formal</button><button class="btn small ghost" data-tone="short">Short</button></div>
@@ -340,7 +342,7 @@ async function openCall(id) {
   s.querySelectorAll(".file").forEach((b) => (b.onclick = async () => {
     b.style.opacity = ".5";
     try {
-      const r = await native("saveFile", { callId: id, kind: b.dataset.k, name: (c.started_at || "").slice(0, 10) + " " + (c.title || "Call") });
+      const r = await native("saveFile", { callId: id, kind: b.dataset.k, name: fileBase(c) });
       $("#fileNote", s).innerHTML = "Saved in <b>" + esc(r.where) + "</b>.";
       await native("openFile", { uri: r.uri, mime: r.mime }).catch(() => {});
     } catch (e) { toast(e.message); }
@@ -371,7 +373,7 @@ async function renderFiles() {
   if (!list.length) { $("#fileList").innerHTML = `<div class="glass empty"><p><b>No files yet.</b></p><p>After a call is noted, its Excel, Word and PowerPoint files are listed here.</p></div>`; return; }
   const KINDS = [["xlsx", "Excel", "x"], ["docx", "Word", "w"], ["pptx", "PowerPoint", "p"]];
   $("#fileList").innerHTML = list.map((x) => `<div class="glass call" style="cursor:default"><div class="title">${esc(x.title || "Phone call")}</div><div class="faint">${esc(x.contact_name || x.phone || "Unknown caller")} · ${when(x.started_at)}</div>
-    <div class="files" style="margin-top:10px">${KINDS.map(([k, t, cl]) => `<div class="file ${cl}"><b>${k === "xlsx" ? "X" : k === "docx" ? "W" : "P"}</b><span>${t}</span><div class="row" style="justify-content:center;margin-top:8px"><button class="btn small ghost" data-a="open" data-id="${x.id}" data-k="${k}" data-n="${esc((x.started_at || "").slice(0, 10) + " " + (x.title || "Call"))}">Open</button><button class="btn small ghost" data-a="share" data-id="${x.id}" data-k="${k}" data-n="${esc((x.started_at || "").slice(0, 10) + " " + (x.title || "Call"))}">Share</button></div></div>`).join("")}</div></div>`).join("");
+    <div class="files" style="margin-top:10px">${KINDS.map(([k, t, cl]) => `<div class="file ${cl}"><b>${k === "xlsx" ? "X" : k === "docx" ? "W" : "P"}</b><span>${t}</span><div class="row" style="justify-content:center;margin-top:8px"><button class="btn small ghost" data-a="open" data-id="${x.id}" data-k="${k}" data-n="${esc(fileBase(x))}">Open</button><button class="btn small ghost" data-a="share" data-id="${x.id}" data-k="${k}" data-n="${esc(fileBase(x))}">Share</button></div></div>`).join("")}</div></div>`).join("");
   $("#fileList").querySelectorAll("button[data-a]").forEach((b) => (b.onclick = async () => {
     b.disabled = true;
     try { const r = await fileAction(b.dataset.id, b.dataset.k, b.dataset.n, b.dataset.a === "share"); if (b.dataset.a === "open") toast("Saved in " + r.where); } catch (e) { toast(e.message); }

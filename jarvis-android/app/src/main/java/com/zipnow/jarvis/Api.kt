@@ -44,7 +44,7 @@ object Api {
     }
 
     /** Sends one recording as a multipart upload, streaming it (a call can be tens of megabytes). */
-    fun upload(c: Context, path: String, fields: Map<String, String>, file: InputStream, fileName: String, mime: String): Reply {
+    fun upload(c: Context, path: String, fields: Map<String, String>, file: InputStream, fileName: String, mime: String, fieldName: String = "audio"): Reply {
         return try {
             val boundary = "----jarvis" + UUID.randomUUID().toString().replace("-", "")
             val conn = open(c, "POST", path)
@@ -55,7 +55,7 @@ object Api {
                 for ((k, v) in fields) {
                     out.write("--$boundary\r\nContent-Disposition: form-data; name=\"$k\"\r\n\r\n$v\r\n".toByteArray(Charsets.UTF_8))
                 }
-                out.write("--$boundary\r\nContent-Disposition: form-data; name=\"audio\"; filename=\"${fileName.replace("\"", "")}\"\r\nContent-Type: $mime\r\n\r\n".toByteArray(Charsets.UTF_8))
+                out.write("--$boundary\r\nContent-Disposition: form-data; name=\"$fieldName\"; filename=\"${fileName.replace("\"", "")}\"\r\nContent-Type: $mime\r\n\r\n".toByteArray(Charsets.UTF_8))
                 file.copyTo(out, 64 * 1024)
                 out.write("\r\n--$boundary--\r\n".toByteArray())
             }

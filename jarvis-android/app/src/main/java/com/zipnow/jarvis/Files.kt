@@ -27,25 +27,29 @@ object Files {
         }
     }
 
-    fun save(c: Context, name: String, mime: String, bytes: ByteArray): Saved? {
+    /** The ONE Excel file: every call adds rows to it on the server, and the phone keeps a single copy that is replaced, never a new file per call. */
+    const val LOG_NAME = "DTEK Call Log"
+
+    fun save(c: Context, name: String, mime: String, bytes: ByteArray, replace: Boolean = false): Saved? {
         val tree = Prefs.folder(c)
         if (tree.isNotEmpty()) {
             try {
-                return saveToTree(c, Uri.parse(tree), name, mime, bytes)
+                return saveToTree(c, Uri.parse(tree), name, mime, bytes, replace)
             } catch (e: Exception) {
                 // the folder is gone or the permission was taken back: fall through to Downloads
             }
         }
-        return saveToDownloads(c, name, mime, bytes)
+        return saveToDownloads(c, name, mime, bytes, replace)
     }
 
-    private fun saveToTree(c: Context, tree: Uri, name: String, mime: String, bytes: ByteArray): Saved {
+    private fun saveToTree(c: Context, tree: Uri, name: String, mime: String, bytes: ByteArray, replace: Boolean): Saved {
         val r = c.contentResolver
         val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
         val dir = findChild(c, tree, DocumentsContract.getTreeDocumentId(tree), "DTEK")
             ?: DocumentsContract.createDocument(r, root, DocumentsContract.Document.MIME_TYPE_DIR, "DTEK")!!
-        val uri = DocumentsContract.createDocument(r, dir, mime, name)!!
-        r.openOutputStream(uri)!!.use { it.write(bytes) }
+        val old = if (replace) findChild(c, tree, DocumentsContract.getDocumentId(dir), name) else null
+        val uri = old ?: DocumentsContract.createDocument(r, dir, mime, name)!!
+        r.openOutputStream(uri, "wt")!!.use { it.write(bytes) }
         return Saved(uri, folderName(c) + "/DTEK")
     }
 
@@ -63,7 +67,7 @@ object Files {
         return null
     }
 
-    private fun saveToDownloads(c: Context, name: String, mime: String, bytes: ByteArray): Saved? {
+    private fun saveToDownloads(c: Context, name: String, mime: String, bytes: ByteArray, replace: Boolean): Saved? {
         val r = c.contentResolver
         if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {
@@ -71,9 +75,17 @@ object Files {
                 put(MediaStore.Downloads.MIME_TYPE, mime)
                 put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/DTEK")
             }
-            val uri = r.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
-            r.openOutputStream(uri)!!.use { it.write(bytes) }
-            return Saved(uri, "Downloads/DTEK")
+            var uri: Uri? = null
+            if (replace) {
+                r.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Downloads._ID),
+                    "${MediaStore.Downloads.DISPLAY_NAME}=? AND ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?", arrayOf(name, "%Download/DTEK%"), null)?.use { cur ->
+                    if (cur.moveToFirst()) uri = android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cur.getLong(0))
+                }
+            }
+            val target = uri ?: r.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+            r.openOutputStream(target, "wt")!!.use { it.write(bytes) }
+            uri = target
+            return Saved(target, "Downloads/DTEK")
         }
         val dir = java.io.File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "DTEK").apply { mkdirs() }
         val f = java.io.File(dir, name)

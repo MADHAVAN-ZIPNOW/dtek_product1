@@ -162,6 +162,23 @@ class CallStore:
                 n += 1
         return n
 
+    def append_to_log(self, user_id: str, call: dict[str, Any]) -> None:
+        """Adds this call's rows to the person's one Excel file (made the first time)."""
+        key = f"{self._prefix(user_id)}call-log.xlsx.enc"
+        raw = self._storage.get(key)
+        try:
+            current = self._fernet.decrypt(raw) if raw else None
+        except InvalidToken:
+            current = None
+        self._storage.put(key, self._fernet.encrypt(call_files.append_to_log(current, call)))
+
+    def get_log(self, user_id: str) -> bytes | None:
+        try:
+            raw = self._storage.get(f"{self._prefix(user_id)}call-log.xlsx.enc")
+            return self._fernet.decrypt(raw) if raw else None
+        except InvalidToken:
+            return None
+
     def save_file(self, user_id: str, call_id: str, kind: str, data: bytes) -> None:
         self._storage.put(self._key(user_id, call_id, kind), self._fernet.encrypt(data))
 
@@ -301,9 +318,11 @@ class CallAgent:
             call["summary"] = str(data.get("summary") or "")[:2000]
             call["whatsapp"] = str(data.get("whatsapp") or "")[:900]
 
-            await self._stage(call, "Making the Excel, Word and PowerPoint files")
-            for kind, build in (("xlsx", call_files.build_xlsx), ("docx", call_files.build_docx), ("pptx", call_files.build_pptx)):
+            await self._stage(call, "Making the Word and PowerPoint files and updating your Excel")
+            # Word and PowerPoint are new for every call; the Excel is ONE file per person that every call adds rows to.
+            for kind, build in (("docx", call_files.build_docx), ("pptx", call_files.build_pptx)):
                 await asyncio.to_thread(self.store.save_file, call["user"], call["id"], kind, await asyncio.to_thread(build, call))
+            await asyncio.to_thread(self.store.append_to_log, call["user"], call)
 
             await self._stage(call, "Saving your notes")
             call["jarvis_id"] = await self._to_jarvis(call, transcript)
