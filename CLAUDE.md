@@ -242,3 +242,20 @@ The owner gave Jarvis **Groq and Gemini** keys for its AI, and wants **Claude** 
 
 - **Excel/Word/PPT per call:** Word and PowerPoint are new for every call (file name = date, time, person, title). The Excel is ONE file per person ("DTEK Call Log", sheet "Call Log"): every call appends rows with Date and Time (`call_files.append_to_log`, stored at `calls/<user>/call-log.xlsx.enc`, served as the `xlsx` download of any call). The phone replaces one fixed file. Times use `CALL_TZ` (default Asia/Kolkata).
 - **People (phone app, APK 1.0.14, applicationId `com.dtek.app`):** `services/circle.py` + `routes/circle_routes.py` (`/api/app/circle`): e-mail OTP connect (the other person types the code, sent through the Graph `Mailer`, app role Mail.Send is approved), per-person location sharing with pause, steps, km today, trail, screen minutes, chat with photo/video (25 MB), voice/video calls (free Jitsi room, `CALL_ROOM_BASE`). Public `/people-map` page shows Google Maps with `GOOGLE_MAPS_API_KEY` (restrict that key by HTTP referrer to the server address), falling back to OpenStreetMap. Phone side: `PlaceService.kt` (foreground location service, step counter, usage access for screen time), `CallActivity.kt`, `assets/www/people.js`. 89 backend tests pass. **Not tested on a real phone.** Real time = polling (free Render plan sleeps); no push notifications; sharing resumes when the app is opened (not at boot).
+
+## 15. How to deploy (read this before you say "I can't deploy")
+
+You CAN deploy. The live site is the Render service **jarvis-calls** (https://jarvis-calls.onrender.com), connected to the GitHub repo
+`MADHAVAN-ZIPNOW/dtek_product1`, branch `main`, with auto-deploy ON. The Render API key is `RENDER_API_KEY` in this project's `.env`
+(the line has spaces around `=`; never print it, never commit it). Use only THIS project's key and service; Team-Pulse is a different project with its own server.
+
+1. Run the tests: `cd backend && python -m pytest -q` (use the project's Python that has pytest).
+2. Commit, then `git push origin main` (the remote is `origin`, not `dtek_product1`). Render starts a deploy by itself (about 3 to 10 minutes).
+3. `python scripts/render_deploy.py wait` waits until it is live; `python scripts/render_deploy.py version` shows what the site serves.
+   A new phone-app version is live when `/api/app/version` shows its versionName.
+4. Other commands: `status`, `deploy` (redeploy), `cancel`, `envkeys` (names only), `logs [words]`, and `setenv NAME` (the value comes from standard input).
+   Setting a variable needs a `deploy` afterwards. Never print a variable's value.
+5. Phone app: build `jarvis-android` (`assembleRelease -PjarvisServerUrl=https://jarvis-calls.onrender.com`), copy the APK to `downloads/DTEK.apk`
+   and `dist/`, update `downloads/version.json` (versionCode and versionName must match `app/build.gradle.kts`), then commit and push as above.
+6. During a deploy the app shows "server is busy" for a minute or two. That is normal.
+7. If the user says "don't deploy", do not push to `main` (a push deploys). Commit locally and wait.
