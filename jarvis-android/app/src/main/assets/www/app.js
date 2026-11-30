@@ -169,6 +169,7 @@ function brandKey(b) {
 }
 
 function renderSetup(step) {
+  if (cfg && cfg.web) return renderHome();  // browser version: nothing to set up on the phone
   const total = 6;
   const dots = `<div class="steps">${Array.from({ length: total }, (_, i) => `<i class="${i <= step ? "on" : ""}"></i>`).join("")}</div>`;
   const head = (title, sub) => `<div style="text-align:center">${orb(120, step === 5 ? "success" : "idle", "setOrb")}</div>${dots}<h2 style="text-align:center">${title}</h2><p class="muted" style="text-align:center;line-height:1.5">${sub}</p>`;
@@ -249,7 +250,7 @@ function renderHome() {
   app.innerHTML = `<section class="screen">
     <div class="top"><div class="mini">${orb(44, "idle", "miniOrb")}</div><div class="grow"><b>Hi ${esc((user && user.name || "").split(" ")[0])}</b><div class="faint" id="subline"></div></div><span class="pill" id="watchPill"></span></div>
     <div class="content" id="content"></div>
-    <nav class="nav">${[["calls", "Calls"], ["files", "Files"], ["people", "People"], ["chat", "Chat"], ["settings", "Settings"]].map(([k, t]) => `<button data-t="${k}">${ICON[k]}<span>${t}</span></button>`).join("")}</nav></section>`;
+    <nav class="nav">${[["calls", "Calls"], ["files", "Files"], ["people", "People"], ["chat", "Chat"], ["settings", "Settings"]].filter(([k]) => !(cfg.web && k === "people")).map(([k, t]) => `<button data-t="${k}">${ICON[k]}<span>${t}</span></button>`).join("")}</nav></section>`;
   app.querySelectorAll(".nav button").forEach((b) => (b.onclick = () => showTab(b.dataset.t)));
   updatePill();
   $("#watchPill").onclick = async () => { if (!cfg.watching) { try { await native("setWatching", { on: true }); cfg.watching = true; updatePill(); toast("Call notes are on."); } catch (e) { toast(e.message); } } };
@@ -259,7 +260,7 @@ function updatePill() {
   const p = $("#watchPill");
   if (!p) return;
   p.className = "pill " + (cfg.watching ? "live" : "off");
-  p.textContent = cfg.watching ? "● Listening for calls" : "Notes are off";
+  p.textContent = cfg.web ? "Web version" : cfg.watching ? "● Listening for calls" : "Notes are off";
 }
 function showTab(t) {
   tab = t;
@@ -275,6 +276,7 @@ const when = (iso) => { try { return new Date(iso).toLocaleString([], { day: "nu
 async function renderCalls() {
   const c = $("#content");
   c.innerHTML = `<div class="row" style="margin:6px 0 12px"><button class="btn small" id="sync">Check now</button><button class="btn small ghost" id="manual">Add a recording</button><button class="btn small ghost" id="clearFailed" style="display:none;color:#FF8A8E">Clear failed</button></div><div id="callList"></div>`;
+  if (cfg.web) $("#sync").style.display = "none";  // a browser cannot look for recordings by itself
   $("#clearFailed").onclick = async () => {
     const bad = calls.filter((x) => x.status === "failed");
     if (!bad.length || !confirm("Remove " + bad.length + " failed call" + (bad.length === 1 ? "" : "s") + " from your list?")) return;
@@ -295,8 +297,8 @@ async function loadCalls() {
   const cf = $("#clearFailed"); if (cf) cf.style.display = calls.some((x) => x.status === "failed") ? "" : "none";
   const sub = $("#subline");
   if (sub) sub.textContent = calls.length ? calls.length + " call" + (calls.length === 1 ? "" : "s") + " noted" : "Ready for your first call";
-  if (!calls.length) { l.innerHTML = `<div class="glass empty">${orb(90, "idle")}<p style="margin-top:12px"><b>No calls yet.</b></p><p>Make or take a call with call recording on. DTEK picks the recording up as soon as it is saved, and your notes, files and WhatsApp message appear here a minute or two later.</p><button class="btn small" id="trouble" style="margin-top:12px">Not showing? Troubleshoot</button></div>`;
-    const tb = $("#trouble"); if (tb) tb.onclick = troubleshoot; return; }
+  if (!calls.length) { l.innerHTML = `<div class="glass empty">${orb(90, "idle")}<p style="margin-top:12px"><b>No calls yet.</b></p><p>${cfg.web ? "Tap <b>Add a recording</b> and pick a call recording from your Files or Voice Memos." : "Make or take a call with call recording on. DTEK picks the recording up as soon as it is saved,"} Your notes, files and WhatsApp message appear here a minute or two later.</p><button class="btn small" id="trouble" style="margin-top:12px">Not showing? Troubleshoot</button></div>`;
+    const tb = $("#trouble"); if (tb && cfg.web) tb.remove(); else if (tb) tb.onclick = troubleshoot; return; }
   l.innerHTML = calls.map((c) => {
     const who = esc(c.contact_name || c.phone || "Unknown caller");
     const cnt = c.counts || {};
@@ -423,7 +425,18 @@ function renderChat() {
 }
 
 // ----- settings -----
+function renderWebSettings() {
+  const c = $("#content");
+  c.style.cssText = "";
+  c.innerHTML = `<div class="glass pad" style="margin-bottom:12px"><div class="setrow"><div class="t"><b>${esc(user && user.name)}</b><small>${esc(user && user.email)}</small></div><button class="btn small ghost" id="out">Sign out</button></div></div>
+    <div class="glass pad" style="margin-bottom:12px"><b>About the web version</b>
+      <p class="faint" style="margin:8px 0;line-height:1.5">A browser cannot see your phone's call recordings, so add each call yourself: tap <b>Add a recording</b> on the Calls tab and pick the file (Files, or Voice Memos). Everything else works the same: notes, Excel, Word, PowerPoint, the WhatsApp message and the chat. Your account is the same as in the Android app.</p>
+      <p class="faint" style="margin:8px 0;line-height:1.5"><b>On an iPhone:</b> tap the Share button in Safari, then <b>Add to Home Screen</b>, so it opens like an app.</p></div>
+    <p class="faint" style="text-align:center;margin:14px 0">DTEK web · Only the recordings you add are used. Nothing is sent without your account.</p>`;
+  $("#out").onclick = () => signOut(false);
+}
 async function renderSettings() {
+  if (cfg.web) return renderWebSettings();
   const c = $("#content");
   c.style.cssText = "";
   const p = await native("perms");
@@ -556,6 +569,7 @@ window.__openCall = (id) => { if (user) { showTab("calls"); openCall(id); } };
   if (!cfg.token || !user) return renderAuth("in");
   if (!cfg.watching && !cfg.perms.audio) return renderSetup(1);
   renderHome();
+  if (cfg.web) document.addEventListener("visibilitychange", () => { if (!document.hidden) window.__resume(); });
   if (cfg.launchCallId) openCall(cfg.launchCallId);
   setTimeout(() => checkUpdate(false), 2500);
 })();

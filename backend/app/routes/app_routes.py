@@ -274,8 +274,9 @@ ol{text-align:left;color:#A9B6D8;line-height:1.7;padding-left:20px}small{color:#
 <img src="/download/dtek-logo.png" alt="DTEK"><h2 style="margin:10px 0 0">DTEK call notes</h2>
 <p>Your phone calls become notes, Excel, Word and PowerPoint files, and a WhatsApp message.</p>
 <a class="btn" href="/download/DTEK.apk">Download for Android{version}</a>
+<a class="btn" style="background:#1B2547;border:1px solid #2F7DFF" href="/m/">iPhone or computer: open in the browser</a>
 <ol><li>Open the downloaded file.</li><li>If Android asks, allow installing from this source.</li><li>Open DTEK and create your account.</li></ol>
-<small>After this, updates appear inside the app by themselves.</small></div></body></html>"""
+<small>After this, updates appear inside the app by themselves.<br>On an iPhone you add each call recording yourself (the browser cannot see them). Tap Share, then Add to Home Screen.</small></div></body></html>"""
 
 
 @public.get("/get", response_class=HTMLResponse, include_in_schema=False)

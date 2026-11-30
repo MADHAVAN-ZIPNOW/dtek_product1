@@ -42,7 +42,8 @@ COPY --from=web /web/dist /app/static
 COPY --from=jarvis-web /out /app/jarvis-ui
 COPY start.sh /app/start.sh
 COPY downloads /app/downloads
-ENV DOWNLOADS_DIR=/app/downloads STATIC_DIR=/app/static JARVIS_UI_DIR=/app/jarvis-ui JARVIS_URL=http://127.0.0.1:8010 JM_SELF_TICK=0 HOME=/home/app
+COPY jarvis-android/app/src/main/assets/www /app/phone_www
+ENV PHONE_WWW_DIR=/app/phone_www DOWNLOADS_DIR=/app/downloads STATIC_DIR=/app/static JARVIS_UI_DIR=/app/jarvis-ui JARVIS_URL=http://127.0.0.1:8010 JM_SELF_TICK=0 HOME=/home/app
 # Where the app keeps its files (sign-ins, meetings). On Render a disk can be mounted at /home/app/data to keep them.
 ENV SESSION_DIR=/home/app/data/sessions MEETING_DIR=/home/app/data/meetings
 # The app runs as the non-root user "app" (Claude Code keeps its config under $HOME). The container STARTS as root only to hand the data

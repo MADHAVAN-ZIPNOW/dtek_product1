@@ -12,3 +12,7 @@ jarvis_memory/tests
 jarvis_memory/scheduler
 jarvis-ui/
 data/
+jarvis-android/app/build
+jarvis-android/.gradle
+jarvis-android/build
+dist/

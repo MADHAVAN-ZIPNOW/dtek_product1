@@ -20,7 +20,7 @@ from .auth.microsoft_auth import MicrosoftAuth
 from .azure_devops.client import AzureDevOpsError
 from .claude.claude_code_service import ClaudeCodeService
 from .config import Settings, get_settings
-from .routes import circle_routes, app_routes, auth_routes, az_routes, azure_routes, claude_routes, jarvis_llm, jarvis_proxy, meeting_routes
+from .routes import circle_routes, app_routes, auth_routes, az_routes, azure_routes, claude_routes, jarvis_llm, jarvis_proxy, meeting_routes, web_phone
 from .services.rate_limit import RateLimiter
 from .services.session_store import PendingFlowStore, SessionStore
 from .services.app_users import UserStore
@@ -196,6 +196,7 @@ def create_app() -> FastAPI:
     app.include_router(az_routes.router)
     app.include_router(meeting_routes.router)
     app.include_router(app_routes.public)  # /get (install page) and /download/DTEK.apk
+    app.include_router(web_phone.public)  # /m/: DTEK in a browser (iPhone), the same screens as the Android app
     app.include_router(circle_routes.public)  # /people-map
     app.include_router(circle_routes.router)  # the phone app's People: OTP connect, location, chat, media, calls
     app.include_router(app_routes.router)  # the phone app: sign up / sign in, calls, files, WhatsApp message
