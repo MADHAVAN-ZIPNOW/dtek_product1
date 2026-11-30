@@ -1,1 +1,1 @@
-{"versionCode": 17, "versionName": "1.0.16", "notes": "People: Google map shown right in the person screen, live step count, and calls fixed (opens the web call page with camera and microphone).", "mandatory": false}
+{"versionCode": 18, "versionName": "1.0.17", "notes": "Calls rebuilt inside DTEK: the other phone rings with your name (answer or decline), and the call connects in DTEK, not on a website.", "mandatory": false}

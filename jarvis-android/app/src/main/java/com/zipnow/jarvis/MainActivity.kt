@@ -27,6 +27,7 @@ class MainActivity : Activity() {
     private val waiting = HashMap<Int, (Intent?, Int) -> Unit>()
     private var permCallback: (() -> Unit)? = null
     private var launchCallId: String? = null
+    private var ringer: android.media.Ringtone? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -187,6 +188,18 @@ class MainActivity : Activity() {
                 val f = java.io.File(cacheDir, "people-" + a.getString("path").substringAfterLast('/') + (if (a.optString("kind") == "video") ".mp4" else ".jpg"))
                 f.writeBytes(bytes)
                 return JSONObject().put("uri", Uri.fromFile(f).toString()).toString()
+            }
+            "ring" -> {
+                runOnUiThread {
+                    ringer?.stop(); ringer = null
+                    val vib = getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator
+                    vib.cancel()
+                    if (a.getBoolean("on")) {
+                        try { ringer = android.media.RingtoneManager.getRingtone(this, android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE)).also { it.play() } } catch (e: Exception) { }
+                        vib.vibrate(longArrayOf(0, 700, 500), 0)
+                    }
+                }
+                return "{}"
             }
             "startCall" -> {
                 runOnUiThread { startActivity(Intent(this, CallActivity::class.java).putExtra("url", a.getString("url")).putExtra("mode", a.optString("mode"))) }

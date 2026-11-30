@@ -108,9 +108,25 @@ def test_chat_photos_videos_and_calls(world):
     assert [m["kind"] for m in msgs] == ["text", "image"] and [m["mine"] for m in msgs] == [True, False]
     assert client.get(f"/api/app/circle/{link}/messages?after=1", headers=me).json()[0]["kind"] == "image"
     assert client.get(f"/api/app/circle/{link}/media/{msgs[1]['media']}", headers=me).content == JPEG
+    eve = sign_up(client, "eve@x.com", "Eve")
     call = client.post(f"/api/app/circle/{link}/call", headers=me, json={"mode": "voice"}).json()
-    assert call["url"].startswith("https://meet.ffmuc.net/dtek-") and "startWithVideoMuted=true" in call["url"]
-    assert client.get(f"/api/app/circle/{link}/messages?after=2", headers=dad).json()[0]["url"] == call["url"]
+    assert call["state"] == "ringing" and call["role"] == "caller"
+    assert client.get("/api/app/circle/incoming-call", headers=me).json() == {"ringing": False}  # my own call does not ring me
+    assert client.get("/api/app/circle/incoming-call", headers=eve).json() == {"ringing": False}
+    ring = client.get("/api/app/circle/incoming-call", headers=dad).json()
+    assert ring["ringing"] and ring["name"] == "Me" and ring["mode"] == "voice" and ring["link"] == link and ring["role"] == "callee"
+    assert client.get(f"/api/app/circle/{link}/call", headers=eve).status_code == 404
+    assert client.post(f"/api/app/circle/{link}/call/accept", headers=me).json()["state"] == "ringing"  # the caller cannot accept for them
+    assert client.post(f"/api/app/circle/{link}/call/accept", headers=dad).json()["state"] == "active"
+    note = {"cid": call["cid"], "data": "{\"d\":1}"}
+    assert client.post(f"/api/app/circle/{link}/call/signal/send", headers=me, json=note).status_code == 204
+    got = client.get(f"/api/app/circle/{link}/call/signal/read?cid={call['cid']}", headers=dad).json()
+    assert got["items"] == [note["data"]] and got["next"] == 1 and got["state"] == "active"
+    assert client.get(f"/api/app/circle/{link}/call/signal/read?cid={call['cid']}", headers=me).json()["items"] == []
+    assert client.post(f"/api/app/circle/{link}/call/end", headers=dad).json()["state"] == "ended"
+    assert client.get("/api/app/circle/incoming-call", headers=dad).json() == {"ringing": False}
+    assert client.post(f"/api/app/circle/{link}/call", headers=me, json={"mode": "video"}).status_code == 201
+    assert client.post(f"/api/app/circle/{link}/call/decline", headers=dad).json()["state"] == "declined"
 
 
 def test_strangers_and_ended_links_see_nothing(world):

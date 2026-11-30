@@ -564,7 +564,7 @@ window.__back = () => {
   if (user && tab !== "calls") { showTab("calls"); return true; }
   return false;
 };
-window.__resume = () => { if (user && tab === "calls") loadCalls(); checkUpdate(false); };
+window.__resume = () => { if (user && tab === "calls") loadCalls(); checkUpdate(false); if (window.watchIncoming) watchIncoming(); };
 window.__openCall = (id) => { if (user) { showTab("calls"); openCall(id); } };
 
 (async function init() {

@@ -142,6 +142,7 @@ class PlaceService : Service(), LocationListener, SensorEventListener {
 
     private fun loop() {
         while (running && Prefs.sharing(this)) {
+            try { checkIncoming(this) } catch (e: Exception) { }
             try { shareOnce(this, last, maxOf(steps, Sense.savedSteps(this))) } catch (e: Exception) { /* try again next minute */ }
             Thread.sleep(8_000)
         }
@@ -157,6 +158,20 @@ class PlaceService : Service(), LocationListener, SensorEventListener {
 
     companion object {
         private const val CHANNEL = "sharing"
+
+        /** Someone is calling: a loud notification that opens DTEK (the ringing screen with their name is inside the app). */
+        fun checkIncoming(c: Context) {
+            val r = Api.request(c, "GET", "/api/app/circle/incoming-call")
+            val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (r.status != 200 || !JSONObject(r.body).optBoolean("ringing")) { nm.cancel(1702); return }
+            val j = JSONObject(r.body)
+            nm.createNotificationChannel(NotificationChannel("calls", "Incoming calls", NotificationManager.IMPORTANCE_HIGH))
+            val open = PendingIntent.getActivity(c, 1, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val n = Notification.Builder(c, "calls").setSmallIcon(android.R.drawable.ic_menu_call).setContentTitle(j.optString("name") + " is calling")
+                .setContentText("Tap to answer a " + (if (j.optString("mode") == "voice") "voice" else "video") + " call").setCategory(Notification.CATEGORY_CALL)
+                .setContentIntent(open).setFullScreenIntent(open, true).setAutoCancel(true).setTimeoutAfter(45_000).build()
+            nm.notify(1702, n)
+        }
 
         fun sync(c: Context) {
             if (Prefs.sharing(c) && Sense.has(c, Manifest.permission.ACCESS_FINE_LOCATION)) {

@@ -7,6 +7,7 @@ import html
 import json
 import os
 import secrets
+import time
 from typing import Annotated
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
@@ -23,7 +24,6 @@ _invites = RateLimiter(max_requests=8, window_seconds=3600)  # codes e-mailed pe
 _codes = RateLimiter(max_requests=30, window_seconds=600)
 _talk = RateLimiter(max_requests=90, window_seconds=60)
 MAX_MEDIA = 25 * 1024 * 1024
-CALL_BASE = os.getenv("CALL_ROOM_BASE", "https://meet.ffmuc.net").rstrip("/")  # free Jitsi: no account, no key
 
 
 class Invite(BaseModel):
@@ -177,14 +177,188 @@ async def media(link_id: str, media_id: str, request: Request, user: User) -> Re
     return Response(content=data, media_type=mime, headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600"})
 
 
+# ----- calls: our own voice/video (WebRTC). The server only passes the "ring" and the connection notes between the two phones; the sound and picture go phone to phone. -----
+CALLS: dict[str, dict] = {}  # link id -> the current call (kept in memory: a call only lasts minutes)
+RING_SECONDS = 45
+
+
+class Signal(BaseModel):
+    cid: str = Field(max_length=40)
+    data: str = Field(max_length=20000)
+
+
+def _fresh(link_id: str) -> dict | None:
+    c = CALLS.get(link_id)
+    if c and c["state"] == "ringing" and time.time() - c["t"] > RING_SECONDS:
+        c["state"] = "missed"
+    return c
+
+
+def _role(c: dict, user: dict) -> str:
+    return "caller" if c["caller"] == user["id"] else "callee"
+
+
+def _view(c: dict, user: dict) -> dict:
+    return {"cid": c["cid"], "state": c["state"], "mode": c["mode"], "role": _role(c, user), "name": c["name"]}
+
+
+async def _mycall(request: Request, user: User, link_id: str, cid: str = "") -> dict:
+    await _do(_store(request).get_link, user, link_id)  # only the two people on this link
+    c = _fresh(link_id)
+    if not c or (cid and c["cid"] != cid):
+        raise HTTPException(status_code=404, detail="That call is over.")
+    return c
+
+
 @router.post("/{link_id}/call", status_code=201)
 async def call(link_id: str, body: CallMode, request: Request, user: User) -> dict:
-    """Starts a voice or video call: a private room that only the two people get the address of, sent to the chat so the other person can tap it."""
+    """Starts a voice or video call: the other person's phone rings with your name."""
     mode = "voice" if body.mode == "voice" else "video"
-    room = "dtek-" + secrets.token_urlsafe(16)
-    url = f"{CALL_BASE}/{room}#config.prejoinPageEnabled=false&config.disableDeepLinking=true" + ("&config.startWithVideoMuted=true" if mode == "voice" else "")
-    msg = await _do(_store(request).add_message, user, link_id, "call", f"{user['name']} started a {mode} call", "", {"url": url, "mode": mode})
-    return {"url": url, "mode": mode, "message": msg}
+    await _do(_store(request).add_message, user, link_id, "call", f"{user['name']} called ({mode})", "", {"mode": mode})
+    c = {"cid": secrets.token_hex(8), "caller": user["id"], "name": user["name"], "mode": mode, "state": "ringing", "t": time.time(), "q": {"caller": [], "callee": []}}
+    CALLS[link_id] = c
+    return _view(c, user)
+
+
+@router.get("/incoming-call")
+async def incoming(request: Request, user: User) -> dict:
+    """Is someone calling me right now? The app asks every few seconds."""
+    store = _store(request)
+    for link_id in list(CALLS):
+        c = _fresh(link_id)
+        if not c or c["state"] != "ringing" or c["caller"] == user["id"]:
+            continue
+        try:
+            await asyncio.to_thread(store.get_link, user, link_id)
+        except CircleError:
+            continue
+        return {"ringing": True, "link": link_id, **_view(c, user)}
+    return {"ringing": False}
+
+
+@router.get("/{link_id}/call")
+async def call_state(link_id: str, request: Request, user: User) -> dict:
+    return _view(await _mycall(request, user, link_id), user)
+
+
+@router.post("/{link_id}/call/{action}")
+async def call_action(link_id: str, action: str, request: Request, user: User) -> dict:
+    c = await _mycall(request, user, link_id)
+    if action == "accept" and _role(c, user) == "callee" and c["state"] == "ringing":
+        c["state"] = "active"
+    elif action in ("decline", "end"):
+        if c["state"] in ("ringing", "active"):
+            c["state"] = "declined" if action == "decline" and c["state"] == "ringing" else "ended"
+    elif action != "accept":
+        raise HTTPException(status_code=404, detail="Not found.")
+    return _view(c, user)
+
+
+@router.post("/{link_id}/call/signal/send", status_code=204)
+async def signal_send(link_id: str, body: Signal, request: Request, user: User) -> Response:
+    c = await _mycall(request, user, link_id, body.cid)
+    other = "callee" if _role(c, user) == "caller" else "caller"
+    if len(c["q"][other]) < 400:
+        c["q"][other].append(body.data)
+    return Response(status_code=204)
+
+
+@router.get("/{link_id}/call/signal/read")
+async def signal_read(link_id: str, cid: str, request: Request, user: User, after: int = 0) -> dict:
+    c = await _mycall(request, user, link_id, cid)
+    q = c["q"][_role(c, user)]
+    return {"state": c["state"], "items": q[after:], "next": len(q)}
+
+
+CALL_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>DTEK call</title><style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#05060A;color:#fff;font-family:system-ui,sans-serif;overflow:hidden}
+#remote{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#0b0f1d}
+#local{position:fixed;right:14px;top:14px;width:96px;height:140px;object-fit:cover;border-radius:14px;background:#111;border:2px solid #fff3;z-index:3;transform:scaleX(-1)}
+#who{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;z-index:2;pointer-events:none;text-shadow:0 2px 12px #000}
+#av{width:110px;height:110px;border-radius:55px;background:#2F7DFF;display:flex;align-items:center;justify-content:center;font-size:48px;font-weight:700}
+#nm{font-size:26px;font-weight:700}#st{font-size:16px;opacity:.85}
+#bar{position:fixed;left:0;right:0;bottom:0;padding:18px 0 calc(26px + env(safe-area-inset-bottom));display:flex;justify-content:center;gap:22px;z-index:4;background:linear-gradient(transparent,#000a)}
+.b{width:62px;height:62px;border-radius:31px;border:0;background:#ffffff26;color:#fff;font-size:26px}.b.off{background:#fff;color:#111}.end{background:#E5484D}
+</style></head><body>
+<video id="remote" autoplay playsinline></video><video id="local" autoplay playsinline muted></video>
+<div id="who"><div id="av"></div><div id="nm"></div><div id="st">Calling…</div></div>
+<div id="bar"><button class="b" id="mic" aria-label="Mute">🎤</button><button class="b" id="cam" aria-label="Camera">🎥</button><button class="b end" id="end" aria-label="End">✕</button></div>
+<script>
+var P = new URLSearchParams(location.hash.slice(1));
+var TOKEN = P.get("t"), LINK = P.get("l"), CID = P.get("c"), ROLE = P.get("r"), VIDEO = P.get("m") !== "voice", NAME = P.get("n") || "";
+var base = "/api/app/circle/" + LINK + "/call";
+var pc, local, after = 0, over = false, queued = [], haveRemote = false, started = 0, timer;
+document.getElementById("nm").textContent = NAME; document.getElementById("av").textContent = (NAME || "?").charAt(0).toUpperCase();
+function st(t){ document.getElementById("st").textContent = t; }
+function api(method, path, body){
+  return fetch(path, {method: method, headers: {"Authorization": "Bearer " + TOKEN, "Content-Type": "application/json"}, body: body ? JSON.stringify(body) : undefined})
+    .then(function(r){ return r.status === 204 ? {} : r.json().then(function(j){ if(!r.ok) throw new Error(j.detail||"error"); return j; }); });
+}
+function send(o){ return api("POST", base + "/signal/send", {cid: CID, data: JSON.stringify(o)}).catch(function(){}); }
+function leave(why){
+  if (over) return; over = true; clearInterval(timer);
+  st(why || "Call ended");
+  try { local && local.getTracks().forEach(function(t){ t.stop(); }); pc && pc.close(); } catch(e){}
+  setTimeout(function(){ if (window.CallHost) CallHost.finish(); else history.back(); }, 900);
+}
+function hang(){ api("POST", base + "/end").catch(function(){}); leave("Call ended"); }
+document.getElementById("end").onclick = hang;
+document.getElementById("mic").onclick = function(e){ var t = local && local.getAudioTracks()[0]; if(t){ t.enabled = !t.enabled; e.target.classList.toggle("off", !t.enabled); } };
+document.getElementById("cam").onclick = function(e){ var t = local && local.getVideoTracks()[0]; if(t){ t.enabled = !t.enabled; e.target.classList.toggle("off", !t.enabled); } };
+if (!VIDEO) { document.getElementById("cam").style.display = "none"; document.getElementById("local").style.display = "none"; }
+
+function connect(){
+  pc = new RTCPeerConnection({iceServers: [
+    {urls: "stun:stun.l.google.com:19302"}, {urls: "stun:stun1.l.google.com:19302"},
+    {urls: ["turn:openrelay.metered.ca:80", "turn:openrelay.metered.ca:443", "turn:openrelay.metered.ca:443?transport=tcp"], username: "openrelayproject", credential: "openrelayproject"}]});
+  local.getTracks().forEach(function(t){ pc.addTrack(t, local); });
+  pc.ontrack = function(e){ var v = document.getElementById("remote"); if (v.srcObject !== e.streams[0]) v.srcObject = e.streams[0]; };
+  pc.onicecandidate = function(e){ if (e.candidate) send({c: e.candidate}); };
+  pc.onconnectionstatechange = function(){
+    if (pc.connectionState === "connected") { started = Date.now(); if (VIDEO) document.getElementById("who").style.display = "none"; st("Connected"); }
+    if (pc.connectionState === "failed") { st("Connection lost. Trying again…"); try { pc.restartIce(); } catch(e){} }
+  };
+}
+function apply(o){
+  if (o.d) {
+    return pc.setRemoteDescription(o.d).then(function(){
+      haveRemote = true; var q = queued; queued = []; q.forEach(function(c){ pc.addIceCandidate(c).catch(function(){}); });
+      if (o.d.type === "offer") return pc.createAnswer().then(function(a){ return pc.setLocalDescription(a).then(function(){ return send({d: pc.localDescription}); }); });
+    });
+  }
+  if (o.c) { if (haveRemote) return pc.addIceCandidate(o.c).catch(function(){}); queued.push(o.c); }
+}
+var busy = false;
+function poll(){
+  if (over || busy) return; busy = true;
+  api("GET", base + "/signal/read?cid=" + CID + "&after=" + after).then(function(r){
+    after = r.next;
+    if (r.state === "declined") return leave("Declined");
+    if (r.state === "missed") return leave("No answer");
+    if (r.state === "ended") return leave("Call ended");
+    if (ROLE === "caller" && r.state === "active" && !pc.__offered) {
+      pc.__offered = true; st("Connecting…");
+      pc.createOffer().then(function(o){ return pc.setLocalDescription(o).then(function(){ return send({d: pc.localDescription}); }); });
+    } else if (ROLE === "caller" && r.state === "ringing") st("Ringing…");
+    var chain = Promise.resolve();
+    r.items.forEach(function(x){ chain = chain.then(function(){ return apply(JSON.parse(x)); }); });
+    return chain;
+  }).catch(function(e){ if (/over/.test(String(e.message))) leave("Call ended"); }).then(function(){ busy = false; });
+}
+if (ROLE === "callee") st("Connecting…");
+navigator.mediaDevices.getUserMedia({audio: true, video: VIDEO ? {facingMode: "user"} : false}).then(function(s){
+  local = s; document.getElementById("local").srcObject = s; connect();
+  timer = setInterval(poll, 700); poll();
+  setInterval(function(){ if (started && !over) { var sec = Math.round((Date.now() - started) / 1000); st(("0" + Math.floor(sec / 60)).slice(-2) + ":" + ("0" + sec % 60).slice(-2)); } }, 1000);
+}).catch(function(){ st("Allow the microphone" + (VIDEO ? " and camera" : "") + " for DTEK, then call again."); setTimeout(hang, 2500); });
+</script></body></html>"""
+
+
+@public.get("/call-ui", response_class=HTMLResponse)
+async def call_ui() -> HTMLResponse:
+    """DTEK's own call screen (WebRTC). It holds no data; the phone passes the sign-in in the part of the address after the #, which is never sent to a server."""
+    return HTMLResponse(CALL_PAGE, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "Permissions-Policy": "camera=(self), microphone=(self)"})
 
 
 MAP_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

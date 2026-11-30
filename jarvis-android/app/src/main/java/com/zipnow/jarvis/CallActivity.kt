@@ -33,6 +33,8 @@ class CallActivity : Activity() {
         web.settings.userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
         web.settings.useWideViewPort = true
         web.settings.loadWithOverviewMode = true
+        web.addJavascriptInterface(object { @android.webkit.JavascriptInterface fun finish() { runOnUiThread { this@CallActivity.finish() } } }, "CallHost")
+        (getSystemService(AUDIO_SERVICE) as android.media.AudioManager).let { it.mode = android.media.AudioManager.MODE_IN_COMMUNICATION; it.isSpeakerphoneOn = video }
         web.webViewClient = WebViewClient()
         web.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
@@ -53,6 +55,7 @@ class CallActivity : Activity() {
     }
 
     override fun onDestroy() {
+        try { (getSystemService(AUDIO_SERVICE) as android.media.AudioManager).let { it.mode = android.media.AudioManager.MODE_NORMAL; it.isSpeakerphoneOn = false } } catch (e: Exception) { }
         if (::web.isInitialized) { web.loadUrl("about:blank"); web.destroy() }
         super.onDestroy()
     }

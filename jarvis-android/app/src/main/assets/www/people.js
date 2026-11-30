@@ -100,9 +100,8 @@ function personSheet(id, name) {
   $("#tChat", s).onclick = () => show("chat");
   const startCall = async (mode) => {
     try {
-      // camera and microphone are asked by the call screen itself
       const r = await api("POST", `/api/app/circle/${id}/call`, { mode });
-      await native("startCall", { url: r.url, mode });
+      await native("startCall", { url: callUrl(id, r, name), mode });
       if (view === "chat") chatView(s, id, name);
     } catch (e) { toast(e.message); }
   };
@@ -154,11 +153,10 @@ function chatView(s, id, name) {
     el.className = "bubble " + (m.mine ? "me" : "ai");
     const t = new Date(m.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     if (m.kind === "text") el.innerHTML = esc(m.text);
-    else if (m.kind === "call") el.innerHTML = `${esc(m.text)}<br><button class="btn small primary" style="margin-top:6px">Join ${m.mode === "voice" ? "voice" : "video"} call</button>`;
+    else if (m.kind === "call") el.innerHTML = `📞 ${esc(m.text)}`;
     else el.innerHTML = `<span class="faint">Loading ${m.kind}…</span>`;
     el.insertAdjacentHTML("beforeend", `<small class="when">${t}</small>`);
     box.appendChild(el);
-    if (m.kind === "call") el.querySelector("button").onclick = () => native("startCall", { url: m.url, mode: m.mode }).catch((e) => toast(e.message));
     if (m.kind === "image" || m.kind === "video") {
       native("mediaFile", { path: `/api/app/circle/${id}/media/${m.media}`, kind: m.kind }).then((r) => {
         const media = m.kind === "image" ? `<img src="${esc(r.uri)}" class="pmedia" alt="" />` : `<video src="${esc(r.uri)}" class="pmedia" controls playsinline></video>`;
@@ -189,3 +187,34 @@ function chatView(s, id, name) {
     b.disabled = false;
   };
 }
+
+// ----- calls: our own screen (no outside website); the other phone rings with the caller's name -----
+function callUrl(link, c, name) {
+  return cfg.server + "/call-ui#" + new URLSearchParams({ t: cfg.token, l: link, c: c.cid, r: c.role, m: c.mode, n: name || "" }).toString();
+}
+
+let ringing = "", ringBox = null;
+function stopRing() { if (ringBox) { ringBox.remove(); ringBox = null; } native("ring", { on: false }).catch(() => {}); }
+
+async function watchIncoming() {
+  if (!user || !cfg || !cfg.token) return;
+  let r;
+  try { r = await api("GET", "/api/app/circle/incoming-call"); } catch (e) { return; }
+  if (!r.ringing) { ringing = ""; if (ringBox) stopRing(); return; }
+  if (ringBox || ringing === r.cid) return;
+  ringing = r.cid;
+  ringBox = document.createElement("div");
+  ringBox.style.cssText = "position:fixed;inset:0;z-index:99;background:#05060Af2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#fff;text-align:center";
+  ringBox.innerHTML = `<div style="width:96px;height:96px;border-radius:48px;background:#2F7DFF;display:flex;align-items:center;justify-content:center;font-size:42px;font-weight:700">${esc((r.name || "?").charAt(0).toUpperCase())}</div>
+    <div style="font-size:26px;font-weight:700">${esc(r.name)}</div><div style="opacity:.8">is calling you · ${r.mode === "voice" ? "voice" : "video"} call</div>
+    <div style="display:flex;gap:40px;margin-top:26px"><button id="rNo" style="width:70px;height:70px;border-radius:35px;border:0;background:#E5484D;color:#fff;font-size:28px">✕</button><button id="rYes" style="width:70px;height:70px;border-radius:35px;border:0;background:#2EB67D;color:#fff;font-size:28px">📞</button></div>
+    <div style="opacity:.6;font-size:13px">Decline &nbsp;·&nbsp; Answer</div>`;
+  document.body.appendChild(ringBox);
+  native("ring", { on: true }).catch(() => {});
+  document.getElementById("rNo").onclick = async () => { stopRing(); try { await api("POST", `/api/app/circle/${r.link}/call/decline`); } catch (e) {} };
+  document.getElementById("rYes").onclick = async () => {
+    stopRing();
+    try { const c = await api("POST", `/api/app/circle/${r.link}/call/accept`); await native("startCall", { url: callUrl(r.link, c, r.name), mode: c.mode }); } catch (e) { toast(e.message); }
+  };
+}
+setInterval(watchIncoming, 3000);
