@@ -299,7 +299,8 @@ class CallAgent:
             # a few formats and checks the file's type, so the raw recording must never go to it directly.
             mp3 = str(Path(audio_path).with_name("call.mp3"))
             await extract_audio(audio_path, mp3, ffmpeg, clean=True)
-            lines = await speech_groq.transcribe(mp3, ffmpeg)
+            lines, read = await speech_groq.transcribe_full(mp3, ffmpeg)
+            call["read"] = read
             if not lines:
                 raise RuntimeError("No speech was heard in this recording.")
             call["lines"] = [{"offset": ln.get("offset", 0), "text": ln.get("text", "")} for ln in lines]

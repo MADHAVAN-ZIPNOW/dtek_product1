@@ -96,3 +96,43 @@ def test_a_call_heard_as_unsure_english_is_tried_as_tamil_and_the_better_reading
 
     monkeypatch.setattr(speech_groq, "_send", clear_english)
     assert [ln["text"] for ln in asyncio.run(speech_groq.transcribe(str(f), "ffmpeg"))] == ["Hello, how are you"] and calls == [""]
+
+
+def test_gaps_are_the_stretches_without_words():
+    segs = [(0.0, 5.0, "a"), (6.0, 9.0, "b"), (30.0, 33.0, "c")]
+    assert speech_groq.find_gaps(segs, 60.0) == [(9.0, 30.0), (33.0, 60.0)]  # a 1 s pause is not a gap; the long silence and the tail are
+    assert speech_groq.find_gaps([(0.0, 59.0, "x")], 60.0) == []
+    assert speech_groq.find_gaps([(12.0, 20.0, "x")], 21.0) == [(0.0, 12.0)]  # words missing at the start
+
+
+def test_a_stretch_that_came_back_empty_is_read_again_and_nothing_is_added_twice(monkeypatch, tmp_path):
+    sent = []
+
+    async def fake_send(http, path, key, force_language=""):
+        sent.append(path.name)
+        if path.name.startswith("gap_"):  # the second look finds speech 20 s into the whole recording (piece starts at 19 s)
+            return {"segments": [{"start": 1.0, "end": 4.0, "text": "இது நடுவுல விட்டுப்போன பகுதி", "avg_logprob": -0.4},
+                                 {"start": 5.0, "end": 6.0, "text": "முதல் வரி", "avg_logprob": -0.4}]}
+        return {"language": "tamil", "segments": [{"start": 0, "end": 10, "text": "முதல் வரி", "avg_logprob": -0.3}, {"start": 40, "end": 50, "text": "கடைசி வரி", "avg_logprob": -0.3}]}
+
+    async def one_part(audio, workdir, ffmpeg):
+        return [(Path(audio), 0.0)]
+
+    async def duration(audio, ffmpeg):
+        return 50.0
+
+    async def cut(audio, start, end, dst, ffmpeg):
+        dst.write_bytes(b"x")
+        return True
+
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
+    monkeypatch.setattr(speech_groq, "_send", fake_send)
+    monkeypatch.setattr(speech_groq, "_split", one_part)
+    monkeypatch.setattr(speech_groq, "_duration", duration)
+    monkeypatch.setattr(speech_groq, "_cut", cut)
+    f = tmp_path / "a.mp3"
+    f.write_bytes(b"x")
+    lines, read = asyncio.run(speech_groq.transcribe_full(str(f), "ffmpeg"))
+    text = " | ".join(ln["text"] for ln in lines)
+    assert "இது நடுவுல விட்டுப்போன பகுதி" in text and text.count("முதல் வரி") == 1 and "கடைசி வரி" in text  # found the missed part, no repeats
+    assert any(n.startswith("gap_") for n in sent) and read["seconds"] == 50 and read["unread"] == 27  # still empty after the second look: reported, not hidden

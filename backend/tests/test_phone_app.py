@@ -36,9 +36,9 @@ class FakeClaude:
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     async def fake_transcribe(audio, ffmpeg, on_progress=None):
-        return [{"speaker": "", "text": "Let us do a weekly demo. Budget approved. Ravi will send the quote.", "offset": 0}]
+        return [{"speaker": "", "text": "Let us do a weekly demo. Budget approved. Ravi will send the quote.", "offset": 0}], {"seconds": 10, "unread": 0}
 
-    monkeypatch.setattr(speech_groq, "transcribe", fake_transcribe)
+    monkeypatch.setattr(speech_groq, "transcribe_full", fake_transcribe)
 
     async def fake_convert(src, dst, ffmpeg, clean=False):
         open(dst, "wb").write(b"mp3")  # stands in for ffmpeg: the test recordings are not real audio
@@ -187,9 +187,9 @@ def test_a_failed_transcription_is_shown_with_the_reason(world, monkeypatch):
     client, _, _ = world
 
     async def silent(audio_path, ffmpeg, on_progress=None):
-        return []
+        return [], {"seconds": 0, "unread": 0}
 
-    monkeypatch.setattr(speech_groq, "transcribe", silent)
+    monkeypatch.setattr(speech_groq, "transcribe_full", silent)
     h = sign_up(client)
     cid = client.post("/api/app/calls", headers=h, files=audio("c.m4a", b"x")).json()["id"]
     c = wait_done(client, h, cid)
@@ -267,10 +267,10 @@ def test_the_recording_is_converted_to_mp3_before_groq_sees_it(world, monkeypatc
 
     async def spy_transcribe(audio_path, ffmpeg, on_progress=None):
         seen["to_groq"] = audio_path
-        return [{"speaker": "", "text": "hello there", "offset": 0}]
+        return [{"speaker": "", "text": "hello there", "offset": 0}], {"seconds": 3, "unread": 0}
 
     monkeypatch.setattr(call_agent, "extract_audio", fake_extract)
-    monkeypatch.setattr(speech_groq, "transcribe", spy_transcribe)
+    monkeypatch.setattr(speech_groq, "transcribe_full", spy_transcribe)
     h = sign_up(client)
     cid = client.post("/api/app/calls", headers=h, files=audio("Call recording 12.05.amr", b"fake-amr")).json()["id"]
     wait_done(client, h, cid)

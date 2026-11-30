@@ -57,6 +57,44 @@ def echoes_hint(text: str, hint: str, run: int = 5) -> bool:
     return len(words) >= run and any(tuple(words[i:i + run]) in grams for i in range(len(words) - run + 1))
 
 
+GAP_SECONDS = 8.0       # a stretch this long with no words in it is looked at again
+MAX_GAP_REQUESTS = 12   # at most this many re-reads per recording (the free plan has request limits)
+MAX_GAP_TOTAL = 900.0   # and at most this many seconds in total
+
+
+def find_gaps(segs: list[tuple[float, float, str]], duration: float, min_gap: float = GAP_SECONDS) -> list[tuple[float, float]]:
+    """Stretches of the recording (start, end) with no transcript: at the start, between parts, and at the end."""
+    gaps, cursor = [], 0.0
+    for start, end, _ in sorted(segs):
+        if start - cursor >= min_gap:
+            gaps.append((cursor, start))
+        cursor = max(cursor, end)
+    if duration - cursor >= min_gap:
+        gaps.append((cursor, duration))
+    return gaps
+
+
+async def _duration(audio: str, ffmpeg: str) -> float:
+    """Length of the audio in seconds (ffprobe when there is one, else from the size: this app makes 64 kbps MP3, 8000 bytes a second)."""
+    probe = str(Path(ffmpeg).with_name("ffprobe" + Path(ffmpeg).suffix)) if Path(ffmpeg).name.lower().startswith("ffmpeg") else "ffprobe"
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            probe, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", audio,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=30)
+        return float(out.decode().strip())
+    except Exception:  # noqa: BLE001 - no ffprobe: estimate
+        return Path(audio).stat().st_size / 8000.0
+
+
+async def _cut(audio: str, start: float, end: float, dst: Path, ffmpeg: str) -> bool:
+    proc = await asyncio.create_subprocess_exec(
+        ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{max(0.0, start):.2f}", "-t", f"{max(1.0, end - start):.2f}", "-i", audio,
+        "-ac", "1", "-ar", "16000", "-b:a", "64k", str(dst), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    await proc.wait()
+    return proc.returncode == 0 and dst.is_file() and dst.stat().st_size > 0
+
+
 def mean_confidence(result: dict[str, Any]) -> float:
     lp = [float(s.get("avg_logprob")) for s in result.get("segments") or [] if s.get("avg_logprob") is not None]
     return sum(lp) / len(lp) if lp else -9.0
@@ -145,37 +183,73 @@ async def _send(http: httpx.AsyncClient, path: Path, key: str, force_language: s
 
 
 async def transcribe(audio: str, ffmpeg: str, on_progress: Callable[[float, float], None] | None = None) -> list[dict[str, Any]]:
+    lines, _ = await transcribe_full(audio, ffmpeg, on_progress)
+    return lines
+
+
+async def transcribe_full(audio: str, ffmpeg: str, on_progress: Callable[[float, float], None] | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The whole recording as lines, plus how much of it was read: {"seconds": length, "unread": seconds still without words after a second look}.
+    Whisper sometimes skips a stretch (after a pause, or in noise). Every stretch of 8+ seconds with no words is cut out and read again on its own."""
     key = api_key()
     if not key:
         raise MediaError("GROQ_API_KEY is not set.")
     workdir = Path(tempfile.mkdtemp(prefix="groq-"))
+    hint = hint_text()
+
+    def keep(result: dict[str, Any], offset: float, lo: float, hi: float) -> list[tuple[float, float, str]]:
+        out: list[tuple[float, float, str]] = []
+        for sg in result.get("segments") or []:
+            text = collapse_repeats(str(sg.get("text") or "").strip())
+            # Whisper invents words in pure silence. Drop a part ONLY when it is almost surely not speech AND hopelessly unsure:
+            # a quiet voice on a phone line, or Tamil, often scores low and must be kept.
+            if float(sg.get("no_speech_prob") or 0) > 0.95 and float(sg.get("avg_logprob") or 0) < -1.5:
+                continue
+            a0 = offset + float(sg.get("start", 0))
+            if text and not echoes_hint(text, hint) and lo <= a0 <= hi:
+                out.append((a0, offset + float(sg.get("end", 0)), text))
+        if not result.get("segments") and str(result.get("text") or "").strip() and lo <= offset <= hi:
+            out.append((offset, offset, collapse_repeats(str(result["text"]).strip())))
+        return out
+
     try:
         parts = await _split(audio, workdir, ffmpeg)
         segs: list[tuple[float, float, str]] = []
         async with httpx.AsyncClient() as http:
             for i, (path, start) in enumerate(parts, 1):
                 result = await _send(http, path, key)
-                if str(result.get("language") or "").lower() in ("en", "english") and mean_confidence(result) < -0.6 and not os.getenv("WHISPER_LANGUAGE", "auto").strip().lower() in ("en", "english"):
-                    try:
+                if str(result.get("language") or "").lower() in ("en", "english") and mean_confidence(result) < -0.6 and os.getenv("WHISPER_LANGUAGE", "auto").strip().lower() not in ("en", "english"):
+                    try:  # heard as English but unsure: it may really be Tamil. Keep the more confident reading.
                         again = await _send(http, path, key, "ta")
                         if mean_confidence(again) > mean_confidence(result):
                             logger.info("Heard as English but unsure; Tamil fits better (%.2f vs %.2f)", mean_confidence(again), mean_confidence(result))
                             result = again
                     except MediaError:
                         pass  # keep the first reading
-                for s in result.get("segments") or []:
-                    text = collapse_repeats(str(s.get("text") or "").strip())
-                    # Whisper invents words in pure silence. Drop a part ONLY when it is almost surely not speech AND hopelessly unsure:
-                    # a quiet voice on a phone line, or Tamil, often scores low and must be kept.
-                    if float(s.get("no_speech_prob") or 0) > 0.95 and float(s.get("avg_logprob") or 0) < -1.5:
-                        continue
-                    if text and not echoes_hint(text, hint_text()):
-                        segs.append((start + float(s.get("start", 0)), start + float(s.get("end", 0)), text))
-                if not result.get("segments") and str(result.get("text") or "").strip():
-                    segs.append((start, start, collapse_repeats(str(result["text"]).strip())))
+                segs += keep(result, start, 0.0, float("inf"))
                 if on_progress:
                     on_progress(float(i), float(len(parts)))
-        return _lines(segs)
+            # a second look at every stretch that came back empty
+            duration = await _duration(audio, ffmpeg)
+            budget = MAX_GAP_TOTAL
+            for n, (g0, g1) in enumerate(find_gaps(segs, duration)[:MAX_GAP_REQUESTS]):
+                if budget <= 0:
+                    break
+                budget -= g1 - g0
+                piece = workdir / f"gap_{n}.mp3"
+                lo = max(0.0, g0 - 1.0)
+                try:
+                    if not await _cut(audio, lo, g1 + 1.0, piece, ffmpeg):
+                        continue
+                    found = keep(await _send(http, piece, key), lo, g0 - 1.0, g1 + 1.0)
+                except MediaError:
+                    continue
+                have = {t for _, _, t in segs}
+                added = [x for x in found if x[2] not in have]
+                if added:
+                    logger.info("Second look at %.0f-%.0f s found %d more part(s)", g0, g1, len(added))
+                    segs += added
+            unread = sum(g1 - g0 for g0, g1 in find_gaps(segs, duration))
+        return _lines(sorted(segs)), {"seconds": round(duration), "unread": round(unread)}
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 

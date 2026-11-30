@@ -150,6 +150,10 @@ def build_docx(call: dict[str, Any]) -> bytes:
             p = doc.add_paragraph(style="List Bullet")
             p.add_run((r.get("topic") or "") + ": " if r.get("topic") else "").bold = True
             p.add_run(r.get("summary") or "")
+    unread = int((call.get("read") or {}).get("unread") or 0)
+    if unread >= 20:  # be honest about what the notes are built on
+        gap = doc.add_paragraph(f"Note: about {unread} seconds of the recording had no readable speech (silence, noise or unclear audio), so something said then may be missing.")
+        gap.runs[0].italic = True
     dialogue = call.get("dialogue") or []
     if dialogue and any(t.get("speaker") for t in dialogue):
         doc.add_heading("Conversation", 1)
