@@ -171,6 +171,8 @@ async def chat(body: Chat, request: Request, user: User) -> dict:
     try:
         answer = await request.app.state.calls.chat(user, body.message, [t.model_dump() for t in body.history])
     except Exception as exc:  # noqa: BLE001 - a clear message for the phone, details stay in the server log
+        import logging
+        logging.getLogger("uvicorn.error").warning("chat failed: %s: %s", type(exc).__name__, str(exc)[:300].replace(user["name"], "-"))  # the reason, never the person's words
         raise HTTPException(status_code=502, detail="DTEK Assistant could not answer just now. Please try again.") from exc
     return {"answer": answer}
 
