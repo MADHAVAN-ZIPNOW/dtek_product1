@@ -157,7 +157,8 @@ def build_docx(call: dict[str, Any]) -> bytes:
         note.runs[0].italic = True
         for t in dialogue:
             p = doc.add_paragraph()
-            p.add_run(f"{t.get('speaker', '')}: ").bold = True
+            if t.get("speaker"):
+                p.add_run(f"{t.get('speaker')}: ").bold = True
             p.add_run(t.get("text", ""))
     buf = io.BytesIO()
     doc.save(buf)

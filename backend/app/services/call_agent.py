@@ -242,11 +242,17 @@ class CallAgent:
                     self._options("You turn call transcripts into dialogues. Answer with one JSON array only."), timeout=240)
                 m = re.search(r"\[.*\]", answer, re.S)
                 turns = json.loads(m.group(0)) if m else []
+                part: list[dict[str, str]] = []
                 for t in turns:
                     who = names.get(str(t.get("speaker", "")).lower(), str(t.get("speaker") or ""))
                     text = str(t.get("text") or "").strip()
                     if text:
-                        out.append({"speaker": who or them, "text": text})
+                        part.append({"speaker": who or them, "text": text})
+                if sum(len(t["text"]) for t in part) < 0.85 * sum(len(x) for x in chunk):
+                    # Claude left words out (shortened or skipped): keep what was SAID, without the names, rather than lose speech
+                    logger.warning("The speaker split dropped words; this part is kept as it was said.")
+                    part = [{"speaker": "", "text": x} for x in chunk]
+                out.extend(part)
         except Exception as exc:  # noqa: BLE001 - never fail the call over this step
             logger.warning("Could not split the call into speakers: %s", type(exc).__name__)
             return plain

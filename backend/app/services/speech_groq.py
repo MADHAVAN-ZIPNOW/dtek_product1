@@ -129,8 +129,9 @@ async def transcribe(audio: str, ffmpeg: str, on_progress: Callable[[float, floa
                 result = await _send(http, path, key)
                 for s in result.get("segments") or []:
                     text = collapse_repeats(str(s.get("text") or "").strip())
-                    # Whisper invents words in silence and noise: drop a part it itself marks as probably-not-speech and not confident
-                    if float(s.get("no_speech_prob") or 0) > 0.6 and float(s.get("avg_logprob") or 0) < -0.8:
+                    # Whisper invents words in pure silence. Drop a part ONLY when it is almost surely not speech AND hopelessly unsure:
+                    # a quiet voice on a phone line, or Tamil, often scores low and must be kept.
+                    if float(s.get("no_speech_prob") or 0) > 0.95 and float(s.get("avg_logprob") or 0) < -1.5:
                         continue
                     if text:
                         segs.append((start + float(s.get("start", 0)), start + float(s.get("end", 0)), text))

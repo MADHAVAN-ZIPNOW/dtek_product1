@@ -349,3 +349,25 @@ def test_the_conversation_step_keeps_english_words_english_and_names_the_speaker
     assert [t["speaker"] for t in turns] == ["Madhavan", "Ravi"]  # "me" and "them" become the real names
     assert "meeting, deadline, okay" in seen["prompt"] and "Never turn an English word into Tamil letters" in seen["prompt"]
     assert "மீட்டிங்" in seen["prompt"]  # the rule shows Claude what to turn back into English
+
+
+def test_a_speaker_split_that_drops_words_keeps_what_was_said(world):
+    client, app, _ = world
+    said = "நாளைக்கு meeting இருக்கா, அப்புறம் budget பத்தியும் பேசணும், deadline இந்த வாரம் Friday தான், client கிட்ட சொல்லிடுங்க"
+
+    async def lazy(prompt, options, timeout=120, sem=None):  # Claude shortens the text: words are lost
+        return json.dumps([{"speaker": "me", "text": "meeting இருக்கா"}])
+
+    app.state.calls.claude.run_custom = lazy
+    import asyncio
+
+    call = app.state.calls.new_call({"id": "u10", "name": "Madhavan"}, {"contact_name": "Ravi"})
+    turns = asyncio.run(app.state.calls._dialogue(call, "Madhavan", "Ravi", [{"text": said}]))
+    assert "".join(t["text"] for t in turns) == said  # nothing was lost; the part simply has no names
+
+    from docx import Document
+
+    text = "\n".join(p.text for p in Document(io.BytesIO(call_files.build_docx(
+        {"title": "T", "summary": "S", "contact_name": "Ravi", "owner_name": "M", "started_at": "2026-11-28T10:00:00", "rows": [],
+         "dialogue": [{"speaker": "M", "text": "Hi"}, {"speaker": "", "text": said}]}))).paragraphs)
+    assert ": " + said not in text and said in text  # a turn without a name has no stray "name:" in front
