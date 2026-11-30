@@ -61,8 +61,14 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        watchSteps(true)
         Thread { try { Uploader.scanAndSend(this); FolderWatcher.pollOnce(this) } catch (e: Exception) { /* next time */ } }.start()
         web.evaluateJavascript("window.__resume && window.__resume()", null)
+    }
+
+    override fun onPause() {
+        watchSteps(false)
+        super.onPause()
     }
 
     @Deprecated("Deprecated in Java")
@@ -79,6 +85,7 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        watchSteps(true)
         permCallback?.invoke()
         permCallback = null
     }
@@ -87,9 +94,19 @@ class MainActivity : Activity() {
         runOnUiThread { web.evaluateJavascript("window.__cb(${JSONObject.quote(id)}, $ok, ${JSONObject.quote(json)})", null) }
     }
 
-    private fun currentSteps(): Int {
-        val sp = getSharedPreferences("steps", Context.MODE_PRIVATE)
-        return if (sp.getString("day", "") == Sense.day()) sp.getInt("today", 0) else 0
+    private fun currentSteps(): Int = Sense.savedSteps(this)
+
+    // live step count while the app is open (the sharing service does the same in the background)
+    private val stepListener = object : android.hardware.SensorEventListener {
+        override fun onSensorChanged(e: android.hardware.SensorEvent) { Sense.stepsFrom(this@MainActivity, e.values[0].toLong()) }
+        override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
+    }
+
+    private fun watchSteps(on: Boolean) {
+        val sm = getSystemService(Context.SENSOR_SERVICE) as android.hardware.SensorManager
+        sm.unregisterListener(stepListener)
+        if (on && (Build.VERSION.SDK_INT < 29 || Uploader.has(this, Manifest.permission.ACTIVITY_RECOGNITION)))
+            sm.getDefaultSensor(android.hardware.Sensor.TYPE_STEP_COUNTER)?.let { sm.registerListener(stepListener, it, android.hardware.SensorManager.SENSOR_DELAY_UI, 0) }
     }
 
     private fun permState(): JSONObject {

@@ -61,13 +61,31 @@ object Sense {
         return (total / 60000).toInt()
     }
 
+    /** The step sensor counts since the phone started; today's steps = that minus the count at midnight (kept on the phone). */
+    fun stepsFrom(c: Context, total: Long): Int {
+        val sp = c.getSharedPreferences("steps", Context.MODE_PRIVATE)
+        var base = sp.getLong("base", -1)
+        if (sp.getString("day", "") != day() || base < 0 || total < base) {
+            base = total
+            sp.edit().putString("day", day()).putLong("base", base).apply()
+        }
+        val n = (total - base).toInt()
+        sp.edit().putInt("today", n).apply()
+        return n
+    }
+
+    fun savedSteps(c: Context): Int {
+        val sp = c.getSharedPreferences("steps", Context.MODE_PRIVATE)
+        return if (sp.getString("day", "") == day()) sp.getInt("today", 0) else 0
+    }
+
     fun perms(c: Context): JSONObject = JSONObject()
         .put("location", has(c, Manifest.permission.ACCESS_FINE_LOCATION))
         .put("steps", Build.VERSION.SDK_INT < 29 || has(c, Manifest.permission.ACTIVITY_RECOGNITION))
         .put("screen", usageAllowed(c))
 }
 
-/** Keeps the phone's position and steps fresh and sends them to every person the owner shares with, once a minute, while sharing is on. */
+/** Keeps the phone's position and steps fresh and sends them to every person the owner shares with, every few seconds, while sharing is on. */
 class PlaceService : Service(), LocationListener, SensorEventListener {
     private var last: Location? = null
     private var steps = 0
@@ -119,21 +137,13 @@ class PlaceService : Service(), LocationListener, SensorEventListener {
 
     /** The step sensor counts since the phone started; today's steps = that minus the count at midnight (kept on the phone). */
     override fun onSensorChanged(e: SensorEvent) {
-        val total = e.values[0].toLong()
-        val sp = getSharedPreferences("steps", Context.MODE_PRIVATE)
-        var base = sp.getLong("base", -1)
-        if (sp.getString("day", "") != Sense.day() || base < 0 || total < base) {
-            base = total
-            sp.edit().putString("day", Sense.day()).putLong("base", base).apply()
-        }
-        steps = (total - base).toInt()
-        sp.edit().putInt("today", steps).apply()
+        steps = Sense.stepsFrom(this, e.values[0].toLong())
     }
 
     private fun loop() {
         while (running && Prefs.sharing(this)) {
-            try { shareOnce(this, last, steps) } catch (e: Exception) { /* try again next minute */ }
-            Thread.sleep(60_000)
+            try { shareOnce(this, last, maxOf(steps, Sense.savedSteps(this))) } catch (e: Exception) { /* try again next minute */ }
+            Thread.sleep(8_000)
         }
         stopSelf()
     }

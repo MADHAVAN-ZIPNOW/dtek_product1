@@ -26,7 +26,7 @@ async function renderPeople() {
   c.innerHTML = `<div class="glass pad" id="mine"></div><div id="plist"></div><button class="btn primary" id="connect" style="margin-top:12px;width:100%">+ Connect with someone</button>`;
   $("#connect").onclick = connectSheet;
   await drawPeople();
-  pollTimer = setInterval(() => { if (tab === "people" && !sheetOpen) drawPeople(); }, 15000);
+  pollTimer = setInterval(() => { if (tab === "people" && !sheetOpen) drawPeople(); }, 2000);
 }
 
 async function drawPeople() {
@@ -112,31 +112,35 @@ function personSheet(id, name) {
 }
 
 function mapView(s, id, name) {
-  $("#pBody", s).innerHTML = `<iframe id="pMap" class="mapframe" src="${esc(cfg.server)}/people-map" title="Map"></iframe>
+  $("#pBody", s).innerHTML = `<iframe id="pMap" class="mapframe" title="Map" referrerpolicy="no-referrer"></iframe>
     <div id="pInfo"></div>
-    <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="btn small" id="pGoogle" style="display:none">Open in Google Maps</button><button class="btn small ghost" id="pPause">Pause my location for ${esc(name)}</button><button class="btn small ghost" id="pEnd" style="color:#FF8A8E">Disconnect</button></div>`;
+    <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="btn small ghost" id="pPause">Pause my location for ${esc(name)}</button><button class="btn small ghost" id="pEnd" style="color:#FF8A8E">Disconnect</button></div>`;
   const frame = $("#pMap", s);
   let last = null, mineOn = true;
-  const push = () => { if (last && last.known && frame.contentWindow) frame.contentWindow.postMessage({ type: "draw", lat: last.lat, lon: last.lon, trail: last.trail, name }, "*"); };
-  frame.onload = push;
+  let shown = "";
+  // Google Maps itself, in this place (no key needed), moved to where the person is now
+  const push = () => {
+    if (!last || !last.known) return;
+    const at = last.lat.toFixed(5) + "," + last.lon.toFixed(5);
+    if (at !== shown) { shown = at; frame.src = "https://maps.google.com/maps?q=" + at + "&z=16&output=embed"; }
+  };
   const load = async () => {
     try {
       const [loc, links] = await Promise.all([api("GET", `/api/app/circle/${id}/location`), api("GET", "/api/app/circle")]);
       const me = links.find((l) => l.id === id);
       if (me) { mineOn = me.iShare; $("#pPause", s).textContent = mineOn ? `Pause my location for ${name}` : `Share my location with ${name} again`; }
       last = loc;
-      if (!loc.sharing) { $("#pInfo", s).innerHTML = `<div class="glass pad" style="margin-top:10px"><b>${esc(name)} has paused sharing.</b></div>`; $("#pGoogle", s).style.display = "none"; return; }
-      if (!loc.known) { $("#pInfo", s).innerHTML = `<div class="glass pad" style="margin-top:10px">Waiting for ${esc(name)}'s first location. Their phone sends it about once a minute while the app has sharing on.</div>`; return; }
+      if (!loc.sharing) { $("#pInfo", s).innerHTML = `<div class="glass pad" style="margin-top:10px"><b>${esc(name)} has paused sharing.</b></div>`; return; }
+      if (!loc.known) { $("#pInfo", s).innerHTML = `<div class="glass pad" style="margin-top:10px">Waiting for ${esc(name)}'s first location. Their phone sends it every few seconds while the app has sharing on.</div>`; return; }
       $("#pInfo", s).innerHTML = `<div class="stats" style="margin-top:10px"><div class="stat"><b>${loc.steps.toLocaleString()}</b><span>Steps today</span></div><div class="stat"><b>${loc.km.toFixed(1)} km</b><span>Covered today</span></div><div class="stat"><b>${loc.screenMinutes ? hm(loc.screenMinutes) : "–"}</b><span>Phone time</span></div></div>
         <p class="faint" style="margin-top:6px">Updated ${ago(loc.updated)} · accuracy about ${Math.round(loc.accuracy)} m · ${loc.trail.length} points on the map today</p>`;
-      const g = $("#pGoogle", s); g.style.display = ""; g.onclick = () => native("openUrl", { url: loc.googleMaps });
       push();
     } catch (e) { $("#pInfo", s).innerHTML = `<div class="err" style="margin-top:10px">${esc(e.message)}</div>`; }
   };
   $("#pPause", s).onclick = async () => { try { await api("PUT", `/api/app/circle/${id}/share`, { on: !mineOn }); toast(mineOn ? "Paused." : "Sharing again."); } catch (e) { toast(e.message); } load(); };
   $("#pEnd", s).onclick = async () => { if (!confirm("Disconnect from " + name + "? The chat is deleted for both of you.")) return; try { await api("DELETE", `/api/app/circle/${id}`); s.__close(); } catch (e) { toast(e.message); } };
   load();
-  s.__timers.push(setInterval(load, 10000));
+  s.__timers.push(setInterval(load, 3000));
 }
 
 function chatView(s, id, name) {

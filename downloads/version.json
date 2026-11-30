@@ -1,1 +1,1 @@
-{"versionCode": 16, "versionName": "1.0.15", "notes": "Fixes Cannot reach the server: the app now always connects to the public server.", "mandatory": false}
+{"versionCode": 17, "versionName": "1.0.16", "notes": "People: Google map shown right in the person screen, live step count, and calls fixed (opens the web call page with camera and microphone).", "mandatory": false}

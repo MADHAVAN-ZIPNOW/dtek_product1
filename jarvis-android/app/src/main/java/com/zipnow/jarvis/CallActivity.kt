@@ -24,20 +24,32 @@ class CallActivity : Activity() {
         if (!url.startsWith("https://")) return finish()
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val need = listOfNotNull(Manifest.permission.RECORD_AUDIO, if (video) Manifest.permission.CAMERA else null).filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
-        if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 7)
         web = WebView(this)
         setContentView(web)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.mediaPlaybackRequiresUserGesture = false
-        web.settings.userAgentString = web.settings.userAgentString.replace("; wv", "") // looks like a normal browser so the call page opens its web version
+        // a desktop browser identity, so the call page opens its web version instead of asking for the phone app
+        web.settings.userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        web.settings.useWideViewPort = true
+        web.settings.loadWithOverviewMode = true
         web.webViewClient = WebViewClient()
         web.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
-                runOnUiThread { request.grant(request.resources.filter { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE || (video && it == PermissionRequest.RESOURCE_VIDEO_CAPTURE) }.toTypedArray()) }
+                runOnUiThread { request.grant(request.resources) }
             }
         }
-        web.loadUrl(url)
+        pendingUrl = url
+        if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 7) else { pendingUrl = null; web.loadUrl(url) }  // open the room only once the microphone/camera are allowed
+    }
+
+    private var pendingUrl: String? = null
+
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        pendingUrl?.let { web.loadUrl(it) }
+        pendingUrl = null
     }
 
     override fun onDestroy() {
