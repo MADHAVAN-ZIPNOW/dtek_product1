@@ -19,8 +19,8 @@ android {
         applicationId = "com.dtek.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.0.14"
+        versionCode = 16
+        versionName = "1.0.15"
         buildConfigField("String", "DEFAULT_SERVER", "\"${project.findProperty("jarvisServerUrl") ?: "http://10.0.2.2:8002"}\"")
     }
 
@@ -38,6 +38,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            // A release build ALWAYS points at the public server (never at a PC on the local network), unless -PreleaseServerUrl=... says otherwise.
+            buildConfigField("String", "DEFAULT_SERVER", "\"${project.findProperty("releaseServerUrl") ?: "https://jarvis-calls.onrender.com"}\"")
             if (keystoreProps.containsKey("storeFile")) signingConfig = signingConfigs.getByName("release")
         }
     }

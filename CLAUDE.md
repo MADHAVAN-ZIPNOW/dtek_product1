@@ -255,7 +255,7 @@ You CAN deploy. The live site is the Render service **jarvis-calls** (https://ja
    A new phone-app version is live when `/api/app/version` shows its versionName.
 4. Other commands: `status`, `deploy` (redeploy), `cancel`, `envkeys` (names only), `logs [words]`, and `setenv NAME` (the value comes from standard input).
    Setting a variable needs a `deploy` afterwards. Never print a variable's value.
-5. Phone app: build `jarvis-android` (`assembleRelease -PjarvisServerUrl=https://jarvis-calls.onrender.com`), copy the APK to `downloads/DTEK.apk`
+5. Phone app: build `jarvis-android` (`assembleRelease`; a release build always points at https://jarvis-calls.onrender.com, since 1.0.15. Version 1.0.14 was built pointing at a PC address and showed "Cannot reach the server"), copy the APK to `downloads/DTEK.apk`
    and `dist/`, update `downloads/version.json` (versionCode and versionName must match `app/build.gradle.kts`), then commit and push as above.
 6. During a deploy the app shows "server is busy" for a minute or two. That is normal.
 7. If the user says "don't deploy", do not push to `main` (a push deploys). Commit locally and wait.
