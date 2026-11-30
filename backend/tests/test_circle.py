@@ -109,7 +109,7 @@ def test_chat_photos_videos_and_calls(world):
     assert client.get(f"/api/app/circle/{link}/messages?after=1", headers=me).json()[0]["kind"] == "image"
     assert client.get(f"/api/app/circle/{link}/media/{msgs[1]['media']}", headers=me).content == JPEG
     call = client.post(f"/api/app/circle/{link}/call", headers=me, json={"mode": "voice"}).json()
-    assert call["url"].startswith("https://meet.jit.si/dtek-") and "startWithVideoMuted=true" in call["url"]
+    assert call["url"].startswith("https://meet.ffmuc.net/dtek-") and "startWithVideoMuted=true" in call["url"]
     assert client.get(f"/api/app/circle/{link}/messages?after=2", headers=dad).json()[0]["url"] == call["url"]
 
 

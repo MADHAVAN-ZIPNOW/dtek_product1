@@ -23,7 +23,7 @@ _invites = RateLimiter(max_requests=8, window_seconds=3600)  # codes e-mailed pe
 _codes = RateLimiter(max_requests=30, window_seconds=600)
 _talk = RateLimiter(max_requests=90, window_seconds=60)
 MAX_MEDIA = 25 * 1024 * 1024
-CALL_BASE = os.getenv("CALL_ROOM_BASE", "https://meet.jit.si").rstrip("/")  # free Jitsi: no account, no key
+CALL_BASE = os.getenv("CALL_ROOM_BASE", "https://meet.ffmuc.net").rstrip("/")  # free Jitsi: no account, no key
 
 
 class Invite(BaseModel):
@@ -182,7 +182,7 @@ async def call(link_id: str, body: CallMode, request: Request, user: User) -> di
     """Starts a voice or video call: a private room that only the two people get the address of, sent to the chat so the other person can tap it."""
     mode = "voice" if body.mode == "voice" else "video"
     room = "dtek-" + secrets.token_urlsafe(16)
-    url = f"{CALL_BASE}/{room}#config.prejoinPageEnabled=false" + ("&config.startWithVideoMuted=true" if mode == "voice" else "")
+    url = f"{CALL_BASE}/{room}#config.prejoinPageEnabled=false&config.disableDeepLinking=true" + ("&config.startWithVideoMuted=true" if mode == "voice" else "")
     msg = await _do(_store(request).add_message, user, link_id, "call", f"{user['name']} started a {mode} call", "", {"url": url, "mode": mode})
     return {"url": url, "mode": mode, "message": msg}
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -32,8 +33,33 @@ def glossary() -> str:
     return os.getenv("CALL_GLOSSARY", "WeCare4U, DTEK, Jarvis, ELVARN, Azure DevOps, PBI, Team-Pulse, Zipnow").strip()
 
 
-PROMPT_HINT = ("இது தமிழ் மற்றும் English கலந்த phone call. Tamil in Tamil script, but every English word in English letters, never in Tamil "
-               "letters: meeting, deadline, project, sprint, release, client, budget, okay, sure, actually, so, but, because, update, call, mail.")
+# Whisper treats the prompt as "what was said just before". It must read like ordinary Tamil and English speech: an INSTRUCTION in it gets
+# repeated into the transcript on quiet or unclear audio. (Segments that echo it are also dropped, see echoes_hint.)
+PROMPT_HINT = ("வணக்கம் அண்ணா, meeting பத்தி பேசலாமா? Project update என்ன ஆச்சு, deadline Friday தான், client கிட்ட budget பத்தி பேசிட்டேன். "
+               "Okay sure, நாளைக்கு call பண்றேன்.")
+
+
+def hint_text() -> str:
+    """What is sent to Groq as the prompt: the team's names and an example of how people talk. "" = no prompt."""
+    hint = os.getenv("GROQ_PROMPT", PROMPT_HINT + " " + glossary() + ".").strip()
+    return "" if hint.lower() == "off" else hint[:600]
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"\w+", text.lower())
+
+
+def echoes_hint(text: str, hint: str, run: int = 5) -> bool:
+    """True when a transcript line repeats a stretch of the prompt word for word (Whisper does this on silence or noise).
+    Needs `run` words in a row, so real speech that merely uses the same everyday words is never taken for an echo."""
+    words, known = _words(text), _words(hint)
+    grams = {tuple(known[i:i + run]) for i in range(len(known) - run + 1)}
+    return len(words) >= run and any(tuple(words[i:i + run]) in grams for i in range(len(words) - run + 1))
+
+
+def mean_confidence(result: dict[str, Any]) -> float:
+    lp = [float(s.get("avg_logprob")) for s in result.get("segments") or [] if s.get("avg_logprob") is not None]
+    return sum(lp) / len(lp) if lp else -9.0
 
 
 def model() -> str:
@@ -73,20 +99,22 @@ async def _split(audio: str, workdir: Path, ffmpeg: str) -> list[tuple[Path, flo
     return [(p, i * float(seconds)) for i, p in enumerate(parts)]
 
 
-async def _send(http: httpx.AsyncClient, path: Path, key: str) -> dict[str, Any]:
+async def _send(http: httpx.AsyncClient, path: Path, key: str, force_language: str = "") -> dict[str, Any]:
     """One audio file to Groq, retrying on rate limits (429), server errors and network problems."""
     data = {"model": model(), "response_format": "verbose_json", "temperature": "0"}
     # A short sample of how the people talk makes Whisper keep English words in English letters inside Tamil sentences, instead of
     # dropping them or turning them into Tamil spelling. GROQ_PROMPT replaces it; GROQ_PROMPT=off turns it off.
-    hint = os.getenv("GROQ_PROMPT", "Names: " + glossary() + ". " + PROMPT_HINT).strip()
-    if hint and hint.lower() != "off":
-        data["prompt"] = hint[:600]
+    hint = hint_text()
+    if hint:
+        data["prompt"] = hint
     # WHISPER_LANGUAGE: not set = English (the old default); set to a code such as "ta" = that language; set but EMPTY (or "auto") = let Whisper
     # detect the language itself (best for meetings that mix Tamil and English).
     language = os.getenv("WHISPER_LANGUAGE")
     language = "en" if language is None else language.strip()
     if language.lower() in ("auto", "detect"):  # hosts such as Render cannot store an empty value, so "auto" means the same
         language = ""
+    if force_language:
+        language = force_language
     if language:
         data["language"] = language
     last = ""
@@ -127,13 +155,21 @@ async def transcribe(audio: str, ffmpeg: str, on_progress: Callable[[float, floa
         async with httpx.AsyncClient() as http:
             for i, (path, start) in enumerate(parts, 1):
                 result = await _send(http, path, key)
+                if str(result.get("language") or "").lower() in ("en", "english") and mean_confidence(result) < -0.6 and not os.getenv("WHISPER_LANGUAGE", "auto").strip().lower() in ("en", "english"):
+                    try:
+                        again = await _send(http, path, key, "ta")
+                        if mean_confidence(again) > mean_confidence(result):
+                            logger.info("Heard as English but unsure; Tamil fits better (%.2f vs %.2f)", mean_confidence(again), mean_confidence(result))
+                            result = again
+                    except MediaError:
+                        pass  # keep the first reading
                 for s in result.get("segments") or []:
                     text = collapse_repeats(str(s.get("text") or "").strip())
                     # Whisper invents words in pure silence. Drop a part ONLY when it is almost surely not speech AND hopelessly unsure:
                     # a quiet voice on a phone line, or Tamil, often scores low and must be kept.
                     if float(s.get("no_speech_prob") or 0) > 0.95 and float(s.get("avg_logprob") or 0) < -1.5:
                         continue
-                    if text:
+                    if text and not echoes_hint(text, hint_text()):
                         segs.append((start + float(s.get("start", 0)), start + float(s.get("end", 0)), text))
                 if not result.get("segments") and str(result.get("text") or "").strip():
                     segs.append((start, start, collapse_repeats(str(result["text"]).strip())))
