@@ -348,3 +348,23 @@ def test_the_fast_groq_step_uses_a_model_that_exists_and_falls_back_to_claude_wh
     http.mode, FakeClaude.calls = "404", 0  # Groq does not know the model: Claude answers instead
     SCRIPT["two masala dosa please"] = {"add": [{"item": "Masala Dosa", "qty": 2}]}
     assert asyncio.run(agent._ops("two masala dosa please", world.app.state.restaurant.menu(uid), uid))["add"][0]["qty"] == 2 and FakeClaude.calls == 1
+
+
+def test_the_owner_can_change_add_and_delete_dishes_one_by_one_and_bills_follow(world):
+    h = sign_up(world)
+    world.post("/api/app/restaurant/menu/indian", headers=h)
+    say(world, h, "table 5")
+    say(world, h, "two butter naan")
+    r = world.put("/api/app/restaurant/menu/item", headers=h, json={"original": "Butter Naan", "name": "Butter Naan", "price": 60})
+    assert r.status_code == 200 and r.json()["price"] == 60
+    assert world.get("/api/app/restaurant/state", headers=h).json()["open"][0]["totals"]["subtotal"] == 120.0  # the open table follows the new price
+    assert world.put("/api/app/restaurant/menu/item", headers=h, json={"original": "", "name": "Chicken Grill", "price": 240, "category": "Starters Non-Veg"}).status_code == 200
+    assert world.put("/api/app/restaurant/menu/item", headers=h, json={"original": "", "name": "chicken grill", "price": 1}).status_code == 409  # same name twice
+    assert world.put("/api/app/restaurant/menu/item", headers=h, json={"original": "Nothing here", "name": "x", "price": 1}).status_code == 404
+    assert world.put("/api/app/restaurant/menu/item", headers=h, json={"original": "", "name": "Free", "price": -5}).status_code == 422
+    say(world, h, "one chicken grill")  # the new dish can be ordered at once
+    assert world.get("/api/app/restaurant/state", headers=h).json()["open"][0]["totals"]["subtotal"] == 360.0
+    assert world.delete("/api/app/restaurant/menu/item?name=Chicken%20Grill", headers=h).status_code == 204
+    assert world.delete("/api/app/restaurant/menu/item?name=Chicken%20Grill", headers=h).status_code == 404
+    names = [i["name"] for i in world.get("/api/app/restaurant/menu", headers=h).json()["items"]]
+    assert "Chicken Grill" not in names and len(names) == 256

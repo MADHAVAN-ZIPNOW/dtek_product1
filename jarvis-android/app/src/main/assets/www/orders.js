@@ -95,7 +95,7 @@ function drawTables() {
 function drawSetup(st, sh) {
   $("#setup").innerHTML = `<b>Setup</b>
     <div class="setrow"><div class="t"><b>Menu and prices</b><small>${st.menuCount ? st.menuCount + " items. Upload a new Excel to change prices; every bill follows it." : "Not set yet. Use the ready Indian menu (about 250 dishes), or upload your own Excel (columns: Item, Price)."}</small></div><button class="btn small" id="upMenu">Upload</button></div>
-    <div class="row" style="padding:0 0 12px;flex-wrap:wrap"><button class="btn small ghost" id="indianMenu">Use the Indian menu</button><button class="btn small ghost" id="sampleMenu">Get the menu Excel</button></div>
+    <div class="row" style="padding:0 0 12px;flex-wrap:wrap"><button class="btn small primary" id="editMenu">Edit menu</button><button class="btn small ghost" id="indianMenu">Use the Indian menu</button><button class="btn small ghost" id="sampleMenu">Get the menu Excel</button></div>
     <div class="setrow"><div class="t"><b>Bill printer</b><small>${sh.printerSet ? "Printing to: " + esc(sh.printer) : "No printer chosen. Pair it in Bluetooth settings first, then choose it here."}</small></div><button class="btn small" id="pickPrinter">Choose</button></div>
     <div class="setrow"><div class="t"><b>Print the bill by itself</b><small>When someone says "bill", the bill prints at once.</small></div><button class="switch ${st.profile.auto_print ? "on" : ""}" id="autoSw" aria-label="Print the bill by itself"></button></div>
     <div class="setrow"><div class="t"><b>Restaurant on the bill</b><small>${esc(st.profile.name)} · GST ${st.profile.gst_percent}% · ${st.profile.paper === 32 ? "58 mm" : "80 mm"} paper</small></div><button class="btn small" id="editProfile">Edit</button></div>
@@ -107,6 +107,7 @@ function drawSetup(st, sh) {
     } catch (e) { toast(e.message); }
     ordersBusy = false; drawOrders();
   };
+  $("#editMenu").onclick = menuSheet;
   $("#indianMenu").onclick = async () => {
     try { const r = await api("POST", "/api/app/restaurant/menu/indian"); toast("Indian menu loaded: " + r.count + " dishes. Edit prices in the Excel and upload it."); } catch (e) { toast(e.message); }
     ordersBusy = false; drawOrders();
@@ -229,5 +230,44 @@ async function fixSheet(orderId, name) {
   };
   $("#fxQ", s).oninput = show;
   $("#fxOwn", s).onclick = () => { const t = $("#fxQ", s).value.trim(); if (t) choose(t); else toast("Type the dish first."); };
+  show();
+}
+
+// Edit menu: search every dish, change its price or name, add a dish, delete a dish. Open tables and new bills follow the new price at once.
+async function menuSheet() {
+  let items;
+  try { items = (await api("GET", "/api/app/restaurant/menu")).items; } catch (e) { toast(e.message); return; }
+  const s = sheetOf(`<div class="row" style="align-items:center"><h2 class="grow" style="margin:0">Menu (<span id="mnCount">${items.length}</span> dishes)</h2><button class="btn small primary" id="mnAdd">+ Add dish</button></div>
+    <input class="input" id="mnQ" placeholder="Search the menu" autocomplete="off" style="margin-top:10px" /><div id="mnList"></div>`, true);
+  const show = () => {
+    const q = $("#mnQ", s).value.trim().toLowerCase();
+    const hits = (q ? items.filter((i) => (i.name + " " + (i.alt || "") + " " + (i.category || "")).toLowerCase().includes(q)) : items).slice(0, 60);
+    $("#mnCount", s).textContent = items.length;
+    $("#mnList", s).innerHTML = hits.map((i, n) => `<button class="glass call" data-n="${n}" style="margin-top:8px;display:flex;align-items:center;gap:10px"><div style="flex:1;min-width:0;text-align:left"><div class="title">${esc(i.name)}</div><div class="faint">${esc([i.category, i.alt].filter(Boolean).join(" · "))}</div></div><b>${rupee(i.price)}</b></button>`).join("") || `<div class="empty">No dish like that.</div>`;
+    s.querySelectorAll("[data-n]").forEach((b) => (b.onclick = () => dishForm(hits[Number(b.dataset.n)])));
+  };
+  const dishForm = (dish) => {
+    const d = sheetOf(`<h2>${dish ? "Change dish" : "Add a dish"}</h2>
+      <input class="input" id="dsName" placeholder="Dish name" value="${esc(dish ? dish.name : "")}" style="margin-top:10px" />
+      <input class="input" id="dsPrice" placeholder="Price (₹)" inputmode="decimal" value="${dish ? esc(dish.price) : ""}" style="margin-top:8px" />
+      <input class="input" id="dsAlt" placeholder="Second name, e.g. Tamil (optional)" value="${esc(dish ? dish.alt || "" : "")}" style="margin-top:8px" />
+      <input class="input" id="dsCat" placeholder="Category (optional)" value="${esc(dish ? dish.category || "" : "")}" style="margin-top:8px" />
+      <div class="row" style="margin-top:12px"><button class="btn primary" id="dsSave">Save</button>${dish ? '<button class="btn ghost" id="dsDel" style="color:#FF8A8E">Delete</button>' : ""}</div>`, true);
+    const done = async () => { items = (await api("GET", "/api/app/restaurant/menu")).items; d.__close(); show(); ordersBusy = false; drawOrders(); };
+    $("#dsSave", d).onclick = async () => {
+      const price = parseFloat($("#dsPrice", d).value);
+      if (isNaN(price)) { toast("Type the price."); return; }
+      try {
+        await api("PUT", "/api/app/restaurant/menu/item", { original: dish ? dish.name : "", name: $("#dsName", d).value, price, alt: $("#dsAlt", d).value, category: $("#dsCat", d).value });
+        menuCache = null; toast("Saved. Bills use the new price now."); await done();
+      } catch (e) { toast(e.message); }
+    };
+    if (dish) $("#dsDel", d).onclick = async (e) => {
+      if (!e.target.dataset.sure) { e.target.dataset.sure = "1"; e.target.textContent = "Tap again to delete"; setTimeout(() => { delete e.target.dataset.sure; e.target.textContent = "Delete"; }, 3000); return; }
+      try { await api("DELETE", "/api/app/restaurant/menu/item?name=" + encodeURIComponent(dish.name)); menuCache = null; toast("Deleted."); await done(); } catch (er) { toast(er.message); }
+    };
+  };
+  $("#mnQ", s).oninput = show;
+  $("#mnAdd", s).onclick = () => dishForm(null);
   show();
 }

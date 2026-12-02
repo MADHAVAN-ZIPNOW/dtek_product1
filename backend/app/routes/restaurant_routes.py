@@ -44,6 +44,14 @@ class Replace(BaseModel):
     to: str = Field(min_length=1, max_length=80)
 
 
+class Dish(BaseModel):
+    original: str = Field(default="", max_length=80)  # the current name when changing a dish; empty when adding a new one
+    name: str = Field(min_length=1, max_length=80)
+    price: float = Field(ge=0, le=100000)
+    alt: str = Field(default="", max_length=80)
+    category: str = Field(default="", max_length=40)
+
+
 class Table(BaseModel):
     table: int = Field(ge=1, le=999)
 
@@ -95,6 +103,18 @@ async def upload_menu(request: Request, user: User, file: UploadFile = File(...)
     items = await _do(rs.parse_menu_xlsx, data)
     await asyncio.to_thread(_store(request).set_menu, user["id"], items)
     return {"count": len(items), "items": items[:8]}
+
+
+@router.put("/menu/item")
+async def save_dish(body: Dish, request: Request, user: User) -> dict:
+    """Change one dish or add a new one, from the Edit menu screen."""
+    return await _do(_store(request).save_menu_item, user["id"], body.original, body.name, body.price, body.alt, body.category)
+
+
+@router.delete("/menu/item", status_code=204)
+async def delete_dish(name: str, request: Request, user: User) -> Response:
+    await _do(_store(request).delete_menu_item, user["id"], name)
+    return Response(status_code=204)
 
 
 @router.post("/menu/indian", status_code=201)

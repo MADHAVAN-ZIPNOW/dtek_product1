@@ -1,1 +1,1 @@
-{"versionCode": 28, "versionName": "1.0.27", "notes": "Waiter mode: when someone says bill, the screen asks Bill and print. Faster understanding of orders.", "mandatory": false}
+{"versionCode": 29, "versionName": "1.0.28", "notes": "Waiter mode: Edit menu inside the app. Search dishes, change a price or name, add or delete a dish; open tables and bills follow the new price.", "mandatory": false}

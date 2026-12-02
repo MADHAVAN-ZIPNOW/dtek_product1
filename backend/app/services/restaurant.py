@@ -177,6 +177,37 @@ class RestaurantStore:
     def set_menu(self, user_id: str, items: list[dict[str, Any]]) -> None:
         self._write(user_id, "menu", {"items": items, "updated": time.time()})
 
+    def save_menu_item(self, user_id: str, original: str, name: str, price: float, alt: str = "", category: str = "") -> dict[str, Any]:
+        """Change one dish (its price, name, second name, category) or add a new one (original = ""). Open tables and new bills follow the new price at once."""
+        name = " ".join((name or "").split())[:80]
+        if not name:
+            raise RestaurantError("Type the dish name.", 422)
+        if price is None or price < 0 or price > 100000:
+            raise RestaurantError("Type a price.", 422)
+        items = self.menu(user_id)
+        slot = next((i for i in items if norm(i["name"]) == norm(original)), None) if original else None
+        if original and slot is None:
+            raise RestaurantError("That dish is not on the menu.", 404)
+        clash = next((i for i in items if norm(i["name"]) == norm(name) and i is not slot), None)
+        if clash is not None:
+            raise RestaurantError("A dish with that name is already on the menu.", 409)
+        if len(items) >= MAX_ITEMS and slot is None:
+            raise RestaurantError("The menu is full.", 409)
+        entry = {"name": name, "price": round(float(price), 2), "alt": (alt or "").strip()[:80], "category": (category or "").strip()[:40]}
+        if slot is None:
+            items.append(entry)
+        else:
+            slot.update(entry)
+        self.set_menu(user_id, items)
+        return entry
+
+    def delete_menu_item(self, user_id: str, name: str) -> None:
+        items = self.menu(user_id)
+        keep = [i for i in items if norm(i["name"]) != norm(name)]
+        if len(keep) == len(items):
+            raise RestaurantError("That dish is not on the menu.", 404)
+        self.set_menu(user_id, keep)
+
     # ---- orders ----
     def _doc(self, user_id: str) -> dict[str, Any]:
         doc = self._read(user_id, "orders", {})
