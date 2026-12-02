@@ -291,7 +291,7 @@ async function renderCalls() {
     try { const r = await native("pickRecording", {}); if (r.id) { toast("Sent. Your notes will be ready in a minute."); loadCalls(); } } catch (e) { toast(e.message); }
   };
   await loadCalls();
-  pollTimer = setInterval(() => { if (!sheetOpen && calls.some((x) => x.status === "processing")) loadCalls(); }, 8000);
+  pollTimer = setInterval(() => { if (!sheetOpen && tab === "calls") loadCalls(); }, 5000);  // new calls and WhatsApp voice messages show up on their own
 }
 async function loadCalls() {
   try { calls = await api("GET", "/api/app/calls"); } catch (e) { const l = $("#callList"); if (l) l.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
@@ -530,7 +530,7 @@ async function troubleshoot() {
   document.body.appendChild(s);
   s.onclick = (e) => { if (e.target === s) s.remove(); };
   $("#tAll", s).onclick = async (e) => { const on = !e.target.classList.contains("on"); await native("setAllAudio", { on }); e.target.classList.toggle("on", on); };
-  $("#dgSync", s).onclick = async () => { try { const r = await native("syncNow"); toast(r.message); } catch (e) { toast(e.message); } s.remove(); loadCalls(); };
+  $("#dgSync", s).onclick = async () => { try { const r = await native("syncNow"); toast(r.message); } catch (e) { toast(e.message); } s.remove(); loadCalls(); setTimeout(loadCalls, 4000); setTimeout(loadCalls, 10000); };
   $("#dgCopy", s).onclick = () => { native("copy", { text: report }); toast("Report copied. Paste it to send it."); };
 }
 

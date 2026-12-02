@@ -86,9 +86,12 @@ object FolderWatcher {
             val key = d.id + "|" + d.modified
             if (done.contains(key)) continue
             if ((failedAt[key] ?: 0L) + 60_000 > now) continue  // after a failed try, wait a minute
-            val seen = sizes[key]
-            if (seen == null || seen.first != d.size) { sizes[key] = Pair(d.size, now); continue }  // new or still growing
-            if (now - seen.second < 3_000) continue
+            if (whatsapp) { if (now - d.modified < 3_000) continue }
+            else {
+                val seen = sizes[key]
+                if (seen == null || seen.first != d.size) { sizes[key] = Pair(d.size, now); continue }  // new or still growing
+                if (now - seen.second < 3_000) continue
+            }
             if (send(c, d, key, whatsapp)) sent++ else failedAt[key] = now
         }
         return sent
@@ -172,9 +175,7 @@ object FolderWatcher {
             if (f.extension.lowercase() !in EXT || f.length() <= 0 || f.lastModified() / 1000 <= baseline) continue
             val key = f.path + "|" + f.lastModified()
             if (done.contains(key) || (failedAt[key] ?: 0L) + 60_000 > now) continue
-            val seen = sizes[key]
-            if (seen == null || seen.first != f.length()) { sizes[key] = Pair(f.length(), now); continue }  // new or still being written
-            if (now - seen.second < 3_000) continue
+            if (now - f.lastModified() < 3_000) continue  // still being written: the next look (3 seconds later) sends it
             val ok = synchronized(Uploader.LOCK) { uploadWhatsApp(c, f.name, "audio/ogg", f.lastModified() / 1000, wasSent, f.length(), key) { try { f.inputStream() } catch (e: Exception) { null } } }
             if (ok) sent++ else failedAt[key] = now
         }

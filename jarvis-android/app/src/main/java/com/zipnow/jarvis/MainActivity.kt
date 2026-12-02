@@ -257,9 +257,9 @@ class MainActivity : Activity() {
             }
             "setAutoSave" -> { Prefs.setAutoSave(this, a.getBoolean("on")); return "{}" }
             "syncNow" -> {
-                val msg = Uploader.run(this, true)
-                val wa = try { FolderWatcher.pollOnce(this) } catch (e: Exception) { 0 }
-                return JSONObject().put("message", msg + if (wa > 0) " Sent $wa WhatsApp voice message${if (wa == 1) "" else "s"}." else "").toString()
+// answer at once and do the work in the background (it can wait for the server); new calls and voice messages show up in the Calls tab
+                Thread { try { Uploader.run(this, true); FolderWatcher.pollOnce(this) } catch (e: Exception) { /* the next look tries again */ } }.start()
+                return JSONObject().put("message", "Checking now. New calls and WhatsApp voice messages appear in the Calls tab in a few seconds.").toString()
             }
             "pickFolder" -> {
                 val result = startForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
