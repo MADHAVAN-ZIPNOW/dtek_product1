@@ -438,3 +438,26 @@ def test_a_person_starts_with_their_rows_from_the_old_single_file():
     out = load_workbook(io.BytesIO(seeded))["Call Log"]
     assert out.max_row == 2 and out.cell(2, 5).value == "Old topic"  # only Appa's row came over
     assert call_files.seed_from_master(buf.getvalue(), {"contact_name": "Someone new"}) is None
+
+
+def test_saying_who_a_whatsapp_voice_message_was_with_moves_it_to_that_persons_excel(world):
+    client, _, _ = world
+    h = sign_up(client)
+    known = client.post("/api/app/calls", headers=h, files=audio(), data={"contact_name": "Appa", "started_at": "2026-11-28T10:00:00"}).json()["id"]
+    wait_done(client, h, known)
+    note = client.post("/api/app/calls", headers=h, files=audio("v.opus", b"x"), data={"source": "whatsapp", "started_at": "2026-11-29T08:00:00"}).json()["id"]
+    wait_done(client, h, note)
+
+    def sheet(cid):
+        r = client.get(f"/api/app/calls/{cid}/file/xlsx", headers=h)
+        return load_workbook(io.BytesIO(r.content))["Call Log"], r.headers["content-disposition"]
+
+    unknown, name = sheet(note)
+    assert "Unknown contact" in name and unknown.max_row == 4
+    assert client.post(f"/api/app/calls/{note}/contact", headers=h, json={"contact_name": ""}).status_code == 422
+    assert client.post(f"/api/app/calls/{note}/contact", headers=h, json={"contact_name": "Appa"}).status_code == 200
+    appa, name = sheet(note)
+    assert "Appa" in name and appa.max_row == 7  # Appa's call (3 rows) + the voice message (3 rows) + header
+    assert "WhatsApp audio" in {appa.cell(r, 14).value for r in range(2, appa.max_row + 1)}
+    assert appa.cell(1, 15).value == "ID" and appa.column_dimensions["O"].hidden
+    assert client.get("/api/app/calls", headers=h).json()[0]["contact_name"] in ("Appa",)

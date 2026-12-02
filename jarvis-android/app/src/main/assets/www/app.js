@@ -325,9 +325,12 @@ async function openCall(id) {
     <h2>${esc(c.title || "Phone call")}</h2><p class="faint">${esc(c.contact_name || c.phone || "Unknown caller")} · ${when(c.started_at)}</p>
     ${c.status === "failed" ? `<p class="err">${esc(c.error)}</p>` : c.status === "processing" ? `<p class="muted"><span class="spin"></span>${esc(c.stage)}</p>` : `
     <p style="margin-top:10px;line-height:1.5">${esc(c.summary)}</p>
+    ${!c.contact_name && !c.phone ? `<div class="sec"><h3>Who was this with?</h3>
+      <input class="input" id="whoName" list="whoList" placeholder="Name" autocomplete="off" /><datalist id="whoList">${[...new Set(calls.map((x) => x.contact_name).filter(Boolean))].map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
+      <button class="btn" id="whoSave" style="margin-top:8px">Save</button><p class="faint" style="margin-top:6px">WhatsApp does not say who a voice message was with. Saving moves it into that person's Excel.</p></div>` : ""}
     <div class="sec"><h3>Your files</h3><div class="files">
       <button class="file x" data-k="xlsx"><b>X</b><span>Excel</span></button><button class="file w" data-k="docx"><b>W</b><span>Word</span></button><button class="file p" data-k="pptx"><b>P</b><span>PowerPoint</span></button></div>
-      <p class="faint" id="fileNote" style="margin-top:6px">Tap a file to save it (Excel is one file for all your calls, kept up to date)${cfg.folder ? " in " + esc(cfg.folder) : " in Downloads/DTEK"} and open it.</p></div>
+      <p class="faint" id="fileNote" style="margin-top:6px">Tap a file to save it (Excel is one file for each person, kept up to date)${cfg.folder ? " in " + esc(cfg.folder) : " in Downloads/DTEK"} and open it.</p></div>
     <div class="sec"><h3>WhatsApp message</h3>
       <textarea class="input" id="waText" rows="5">${esc(c.whatsapp || "")}</textarea>
       <div class="tones"><button class="btn small ghost" data-tone="friendly">Friendly</button><button class="btn small ghost" data-tone="formal">Formal</button><button class="btn small ghost" data-tone="short">Short</button></div>
@@ -344,6 +347,11 @@ async function openCall(id) {
   s.onclick = (e) => { if (e.target === s) close(); };
   s.__close = close;
   if (c.status !== "done") return;
+  if ($("#whoSave", s)) $("#whoSave", s).onclick = async () => {
+    const name = $("#whoName", s).value.trim();
+    if (!name) { toast("Type a name."); return; }
+    try { await api("POST", `/api/app/calls/${id}/contact`, { contact_name: name }); toast("Saved. It is now in " + name + "'s Excel."); close(); loadCalls(); openCall(id); } catch (e) { toast(e.message); }
+  };
   s.querySelectorAll(".file").forEach((b) => (b.onclick = async () => {
     b.style.opacity = ".5";
     try {

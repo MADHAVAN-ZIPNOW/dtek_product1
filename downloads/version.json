@@ -1,1 +1,1 @@
-{"versionCode": 23, "versionName": "1.0.22", "notes": "One Excel per person you talk to (DTEK Call Log - Name), kept and added to for the same person. Phone calls and WhatsApp audio both go in with a Via column.", "mandatory": false}
+{"versionCode": 24, "versionName": "1.0.23", "notes": "WhatsApp voice messages: choose who it was with, and its notes move to that person Excel.", "mandatory": false}

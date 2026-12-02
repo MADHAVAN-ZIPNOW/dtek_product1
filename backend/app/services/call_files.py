@@ -118,6 +118,21 @@ LOG_HEADERS = ["Date", "Time", "Contact", "Phone", "Topic", "Discussion", "Type"
 LOG_WIDTHS = (12, 8, 22, 16, 34, 60, 14, 10, 34, 34, 16, 14, 14, 16)
 
 
+ID_COL = 15
+
+
+def remove_call(existing: bytes, call_id: str) -> bytes:
+    """Takes one call's rows out of a person's file (used when the call is moved to another person). Rows without that call's id are never touched."""
+    wb = load_workbook(io.BytesIO(existing))
+    ws = wb[LOG_SHEET] if LOG_SHEET in wb.sheetnames else wb.active
+    for i in range(ws.max_row, 1, -1):
+        if call_id and ws.cell(i, ID_COL).value == call_id:
+            ws.delete_rows(i)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
 def via_text(call: dict[str, Any]) -> str:
     """How the conversation happened, for the Via column."""
     return "WhatsApp audio" if call.get("source") == "whatsapp" else "Phone call"
@@ -143,11 +158,15 @@ def append_to_log(existing: bytes | None, call: dict[str, Any]) -> bytes:
         head.font, head.fill = Font(bold=True, color="FFFFFF", name=FONT), PatternFill("solid", fgColor=BLUE)
         head.alignment = Alignment(vertical="center", wrap_text=True)
         ws.column_dimensions["N"].width = LOG_WIDTHS[-1]
+    if ws.cell(1, ID_COL).value != "ID":  # a hidden column that says which call a row came from, so rows can be moved to another person later
+        ws.cell(1, ID_COL, "ID")
+        ws.column_dimensions["O"].hidden = True
     date, clock = when_text(call)
     contact, phone = call.get("contact_name") or "", call.get("phone") or ""
     rows = call.get("rows") or [{"topic": _title(call), "summary": call.get("summary", "")}]  # a call with nothing to log still leaves one line
     for r in rows:
         ws.append([date, clock, contact, phone] + [r.get(k, "") for k in ("topic", "summary", "type", "priority", "decision", "next_action", "owner", "due_date", "status")] + [via_text(call)])
+        ws.cell(ws.max_row, ID_COL, call.get("id") or "")
         for c in ws[ws.max_row]:
             c.alignment, c.font = Alignment(wrap_text=True, vertical="top"), Font(name=FONT)
     buf = io.BytesIO()

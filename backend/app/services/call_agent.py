@@ -181,6 +181,16 @@ class CallStore:
             current = call_files.seed_from_master(old, call) if old else None
         self._storage.put(key, self._fernet.encrypt(call_files.append_to_log(current, call)))
 
+    def set_contact(self, user_id: str, call: dict[str, Any], name: str, phone: str) -> dict[str, Any]:
+        """The owner says who a call (for example a WhatsApp voice message) was with: its rows move from the old person's Excel to that person's Excel."""
+        old = self._read(self._log_key(user_id, call))
+        if old is not None:
+            self._storage.put(self._log_key(user_id, call), self._fernet.encrypt(call_files.remove_call(old, call["id"])))
+        call["contact_name"], call["phone"] = name.strip()[:80], phone.strip()[:30]
+        self.save(call)
+        self.append_to_log(user_id, call)
+        return call
+
     def get_log(self, user_id: str, call: dict[str, Any] | None = None) -> bytes | None:
         """The Excel file of the person this call was with."""
         if call is not None:

@@ -60,6 +60,11 @@ class Chat(BaseModel):
     history: list[ChatTurn] = Field(default_factory=list, max_length=20)
 
 
+class Contact(BaseModel):
+    contact_name: str = Field(min_length=1, max_length=80)
+    phone: str = Field(default="", max_length=30)
+
+
 class Tone(BaseModel):
     tone: str = "friendly"
 
@@ -206,6 +211,16 @@ async def download(call_id: str, kind: str, request: Request, user: User) -> Res
     if data is None:
         raise HTTPException(status_code=404, detail="The file is not ready yet.")
     return Response(content=data, media_type=FILE_KINDS[kind], headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.post("/calls/{call_id}/contact")
+async def set_contact(call_id: str, body: Contact, request: Request, user: User) -> dict:
+    """Says who a call was with (WhatsApp voice messages do not say). Moves the call's rows to that person's Excel."""
+    call = await _get(request, user, call_id)
+    if call["status"] != "done":
+        raise HTTPException(status_code=409, detail="Wait until the notes are ready.")
+    call = await asyncio.to_thread(request.app.state.calls.store.set_contact, user["id"], call, body.contact_name, body.phone)
+    return {"contact_name": call["contact_name"], "phone": call["phone"]}
 
 
 @router.get("/calls/{call_id}/whatsapp")
