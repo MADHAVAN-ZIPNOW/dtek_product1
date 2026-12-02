@@ -253,7 +253,7 @@ function renderHome() {
   app.innerHTML = `<section class="screen">
     <div class="top"><div class="mini">${orb(44, "idle", "miniOrb")}</div><div class="grow"><b>Hi ${esc((user && user.name || "").split(" ")[0])}</b><div class="faint" id="subline"></div></div><span class="pill" id="watchPill"></span></div>
     <div class="content" id="content"></div>
-    <nav class="nav">${[["calls", "Calls"], ["files", "Files"], ["people", "People"], ["chat", "Chat"], ["settings", "Settings"]].filter(([k]) => !(cfg.web && k === "people")).map(([k, t]) => `<button data-t="${k}">${ICON[k]}<span>${t}</span></button>`).join("")}</nav></section>`;
+    <nav class="nav">${[["calls", "Calls"], ["files", "Files"], ["orders", "Orders"], ["people", "People"], ["chat", "Chat"], ["settings", "Settings"]].filter(([k]) => !(cfg.web && (k === "people" || k === "orders"))).map(([k, t]) => `<button data-t="${k}">${ICON[k]}<span>${t}</span></button>`).join("")}</nav></section>`;
   app.querySelectorAll(".nav button").forEach((b) => (b.onclick = () => showTab(b.dataset.t)));
   updatePill();
   $("#watchPill").onclick = async () => { if (!cfg.watching) { try { await native("setWatching", { on: true }); cfg.watching = true; updatePill(); toast("Call notes are on."); } catch (e) { toast(e.message); } } };
@@ -269,7 +269,7 @@ function showTab(t) {
   tab = t;
   app.querySelectorAll(".nav button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
   clearInterval(pollTimer);
-  ({ calls: renderCalls, files: renderFiles, people: renderPeople, chat: renderChat, settings: renderSettings })[t]();
+  ({ calls: renderCalls, files: renderFiles, orders: renderOrders, people: renderPeople, chat: renderChat, settings: renderSettings })[t]();
 }
 
 // ----- calls -----

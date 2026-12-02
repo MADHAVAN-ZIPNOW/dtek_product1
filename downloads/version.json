@@ -1,1 +1,1 @@
-{"versionCode": 25, "versionName": "1.0.24", "notes": "Share audio to DTEK: in WhatsApp select one or many voice messages, tap Share, choose DTEK. They get notes like a call.", "mandatory": false}
+{"versionCode": 26, "versionName": "1.0.25", "notes": "Waiter mode (new Orders tab): the phone listens for table numbers and orders, builds each table's bill from your menu Excel, shows the bill and prints it on a Bluetooth printer. Includes a ready Indian menu.", "mandatory": false}

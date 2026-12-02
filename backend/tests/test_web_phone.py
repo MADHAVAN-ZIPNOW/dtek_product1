@@ -42,6 +42,6 @@ def test_the_shim_answers_every_call_the_app_makes_that_the_browser_can_do():
     shim = (www / "webshim.js").read_text(encoding="utf8")
     used = set(re.findall(r'native\("(\w+)"', (www / "app.js").read_text(encoding="utf8")))
     android_only = {"pickFolder", "pickRecFolder", "openFolder", "setWatching", "setRecWatch", "setAutoSave", "setAllAudio", "batteryExempt",
-                    "openRecorderSettings", "openAutoStart", "installUpdate"}  # screens that are hidden in the browser version
+                    "openRecorderSettings", "openAutoStart", "installUpdate", "waAuto", "openAllFiles", "pickWaFolder"}  # screens that are hidden in the browser version
     missing = {m for m in used - android_only if not re.search(rf"\b{m}\b\s*[:,(]", shim)}
     assert not missing, f"the browser version does not answer: {sorted(missing)}"

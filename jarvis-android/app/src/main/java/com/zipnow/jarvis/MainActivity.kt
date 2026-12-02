@@ -52,6 +52,7 @@ class MainActivity : Activity() {
         web.loadUrl("file:///android_asset/www/index.html")
         Jobs.schedule(this)
         RecorderService.sync(this)
+        ListenService.sync(this)  // a shift that was on goes on listening when the app is opened
         PlaceService.sync(this)  // location sharing resumes when the app is opened (Android does not allow starting it at boot)
     }
 
@@ -94,6 +95,10 @@ class MainActivity : Activity() {
     private fun reply(id: String, ok: Boolean, json: String) {
         runOnUiThread { web.evaluateJavascript("window.__cb(${JSONObject.quote(id)}, $ok, ${JSONObject.quote(json)})", null) }
     }
+
+    private fun shiftState(): JSONObject = JSONObject().put("on", Prefs.shift(this)).put("last", Prefs.shiftLast(this)).put("lastAt", Prefs.shiftLastAt(this))
+        .put("mic", Uploader.has(this, Manifest.permission.RECORD_AUDIO)).put("bluetooth", Printer.allowed(this))
+        .put("printer", Prefs.printerName(this)).put("printerSet", Prefs.printerAddress(this).isNotEmpty())
 
     private fun currentSteps(): Int = Sense.savedSteps(this)
 
@@ -200,6 +205,46 @@ class MainActivity : Activity() {
                     }
                 }
                 return "{}"
+            }
+            "shiftState" -> return shiftState().toString()
+            "restPerms" -> {
+                val list = ArrayList<String>()
+                list.add(Manifest.permission.RECORD_AUDIO)
+                if (Build.VERSION.SDK_INT >= 33) list.add(Manifest.permission.POST_NOTIFICATIONS)
+                if (Build.VERSION.SDK_INT >= 31) list.add(Manifest.permission.BLUETOOTH_CONNECT)
+                val todo = list.filter { !Uploader.has(this, it) }
+                if (todo.isNotEmpty()) {
+                    val latch = java.util.concurrent.CountDownLatch(1)
+                    permCallback = { latch.countDown() }
+                    runOnUiThread { requestPermissions(todo.toTypedArray(), 94) }
+                    latch.await(120, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                return shiftState().toString()
+            }
+            "shiftStart" -> {
+                if (!Uploader.has(this, Manifest.permission.RECORD_AUDIO)) throw IllegalStateException("Allow the microphone for DTEK first.")
+                Prefs.setShift(this, true)
+                Prefs.setShiftLast(this, "Listening. Say a table number, then the order.")
+                runOnUiThread { ListenService.sync(this) }
+                return shiftState().toString()
+            }
+            "shiftStop" -> {
+                Prefs.setShift(this, false)
+                runOnUiThread { ListenService.sync(this) }
+                return shiftState().toString()
+            }
+            "printers" -> return JSONObject().put("allowed", Printer.allowed(this)).put("devices", Printer.paired(this)).put("chosen", Prefs.printerName(this)).toString()
+            "setPrinter" -> { Prefs.setPrinter(this, a.optString("name"), a.optString("address")); return shiftState().toString() }
+            "printBill" -> { Printer.print(this, a.getJSONArray("lines")); return "{}" }
+            "openBluetooth" -> { runOnUiThread { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }; return "{}" }
+            "pickMenu" -> {
+                val result = startForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                    .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel", "application/octet-stream")))
+                val uri = result?.data ?: return JSONObject().put("count", -1).toString()
+                val reply = contentResolver.openInputStream(uri)?.use { Api.upload(this, "/api/app/restaurant/menu", emptyMap(), it, "menu.xlsx", "application/octet-stream", "file") }
+                    ?: throw IllegalStateException("Could not read that file.")
+                if (reply.status != 201) throw IllegalStateException(try { JSONObject(reply.body).optString("detail") } catch (e: Exception) { "" }.ifEmpty { "The menu could not be read." })
+                return reply.body
             }
             "startCall" -> {
                 runOnUiThread { startActivity(Intent(this, CallActivity::class.java).putExtra("url", a.getString("url")).putExtra("mode", a.optString("mode"))) }

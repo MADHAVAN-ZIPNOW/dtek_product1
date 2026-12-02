@@ -1,0 +1,202 @@
+// ---------- Orders (waiter mode): the phone listens, orders build up per table, the bill prints on a Bluetooth printer ----------
+ICON.orders = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h16v18l-3-2-3 2-3-2-3 2-4-2z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>';
+
+const rupee = (n) => "₹" + Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+let ordersBusy = false, lastState = null, autoPrinted = new Set();
+
+async function renderOrders() {
+  const c = $("#content");
+  c.style.cssText = "";
+  c.innerHTML = `<div class="glass pad" id="shift"></div><div id="tables"></div>
+    <div class="glass pad" style="margin-top:12px"><b>Type an order</b><small class="faint" style="display:block;margin:2px 0 8px">The same as saying it. Example: table 5, two butter naan</small>
+      <form id="typeForm" class="row"><input class="input grow" id="typeText" placeholder="table 5, two butter naan" autocomplete="off" /><button class="btn small primary" type="submit">Send</button></form></div>
+    <div class="glass pad" id="setup" style="margin-top:12px"></div><div class="glass pad" id="today" style="margin-top:12px"></div>`;
+  $("#typeForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const t = $("#typeText").value.trim();
+    if (!t) return;
+    $("#typeText").value = "";
+    try { const r = await api("POST", "/api/app/restaurant/say", { text: t }); toast(r.changes.length ? r.changes.join(", ") : "Nothing to add from that."); lastState = r.state; drawTables(); } catch (err) { toast(err.message); }
+  };
+  await drawOrders();
+  pollTimer = setInterval(() => { if (tab === "orders" && !sheetOpen) drawOrders(); }, 2000);
+}
+
+async function drawOrders() {
+  if (tab !== "orders" || ordersBusy || !$("#shift")) return;
+  ordersBusy = true;
+  try {
+    const [st, sh] = await Promise.all([api("GET", "/api/app/restaurant/state"), native("shiftState")]);
+    lastState = st;
+    drawShift(sh);
+    drawTables();
+    drawSetup(st, sh);
+    drawToday(st);
+    autoPrint(st);
+  } catch (e) { if ($("#tables")) $("#tables").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  ordersBusy = false;
+}
+
+function drawShift(sh) {
+  const ago = sh.lastAt ? Math.round((Date.now() - sh.lastAt) / 1000) : 0;
+  $("#shift").innerHTML = `<div class="shift"><div class="t"><b>${sh.on ? '<span class="pulse"></span>Listening for orders' : "Waiter mode is off"}</b>
+      <small>${sh.on ? "Keep the phone in your pocket, even locked. Say <b>table 5</b>, then the order. Say <b>bill</b> when they finish." : "Tap Start shift. The phone then listens for table numbers and orders."}</small>
+      ${sh.last ? `<small style="margin-top:6px">Last: ${esc(sh.last)}${sh.lastAt ? " · " + (ago < 60 ? "just now" : Math.round(ago / 60) + " min ago") : ""}</small>` : ""}</div>
+    <button class="switch ${sh.on ? "on" : ""}" id="shiftSw" aria-label="Shift"></button></div>`;
+  $("#shiftSw").onclick = async () => {
+    try {
+      if (!sh.on) {
+        const p = await native("restPerms");
+        if (!p.mic) { toast("The microphone must be allowed."); return; }
+        await native("shiftStart");
+        toast("Shift started. The phone is listening.");
+      } else { await native("shiftStop"); toast("Shift ended."); }
+    } catch (e) { toast(e.message); }
+    drawOrders();
+  };
+}
+
+function drawTables() {
+  const box = $("#tables");
+  if (!box || !lastState) return;
+  const open = lastState.open;
+  if (!open.length) { box.innerHTML = `<div class="glass empty" style="margin-top:12px"><p><b>No open tables.</b></p><p>Say "table 5" and then the order. Each table gets its own bill.</p></div>`; return; }
+  box.innerHTML = open.map((o) => `<div class="glass pad table" data-id="${o.id}">
+      <div class="head"><b>${o.table ? "Table " + o.table : "No table yet"}${lastState.current === o.id ? ' <span class="chip blue">listening here</span>' : ""}</b>${o.bill_requested ? '<span class="bill-req">Bill asked</span>' : ""}<span class="amt">${rupee(o.totals.total)}</span></div>
+      ${o.items.map((i) => `<div class="line"><div class="n">${esc(i.name)}${i.note ? `<small>${esc(i.note)}</small>` : ""}${i.known ? "" : `<small class="warn">Not on the menu: add it to the menu Excel</small>`}</div>
+        <div class="qty"><button data-q="-1" data-n="${esc(i.name)}">−</button><span>${i.qty}</span><button data-q="1" data-n="${esc(i.name)}">+</button></div><div style="min-width:64px;text-align:right">${rupee(i.qty * i.price)}</div></div>`).join("") || `<div class="faint" style="padding:8px 0">Nothing ordered yet.</div>`}
+      <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="btn small ${o.bill_requested ? "primary" : "green"}" data-bill="${o.id}">Bill and print</button>
+        <button class="btn small ghost" data-name="${o.id}" data-t="${o.table}">Table no.</button><button class="btn small ghost" data-cancel="${o.id}" style="color:#FF8A8E">Cancel</button></div></div>`).join("");
+  box.querySelectorAll("[data-q]").forEach((b) => (b.onclick = async () => {
+    const id = b.closest(".table").dataset.id, o = lastState.open.find((x) => x.id === id), line = o && o.items.find((i) => i.name === b.dataset.n);
+    if (!line) return;
+    try { await api("PUT", `/api/app/restaurant/orders/${id}/item`, { name: line.name, qty: Math.max(0, line.qty + Number(b.dataset.q)) }); } catch (e) { toast(e.message); }
+    ordersBusy = false; drawOrders();
+  }));
+  box.querySelectorAll("[data-bill]").forEach((b) => (b.onclick = () => billSheet(b.dataset.bill)));
+  box.querySelectorAll("[data-name]").forEach((b) => (b.onclick = () => {
+    const s = sheetOf(`<h2>Table number</h2><input class="input" id="tbNo" inputmode="numeric" maxlength="3" placeholder="5" value="${b.dataset.t !== "0" ? esc(b.dataset.t) : ""}" style="margin-top:10px;font-size:22px;text-align:center" />
+      <div class="row" style="margin-top:12px"><button class="btn primary" id="tbOk">Save</button></div>`);
+    $("#tbOk", s).onclick = async () => {
+      const n = parseInt($("#tbNo", s).value, 10);
+      if (!n) { toast("Type the table number."); return; }
+      try { await api("PUT", `/api/app/restaurant/orders/${b.dataset.name}/table`, { table: n }); s.__close(); } catch (e) { toast(e.message); }
+      ordersBusy = false; drawOrders();
+    };
+  }));
+  box.querySelectorAll("[data-cancel]").forEach((b) => (b.onclick = async () => {
+    if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = "Tap again to cancel"; setTimeout(() => { delete b.dataset.sure; b.textContent = "Cancel"; }, 3000); return; }  // two taps: no accidental cancel
+    try { await api("DELETE", `/api/app/restaurant/orders/${b.dataset.cancel}`); } catch (e) { toast(e.message); }
+    ordersBusy = false; drawOrders();
+  }));
+}
+
+function drawSetup(st, sh) {
+  $("#setup").innerHTML = `<b>Setup</b>
+    <div class="setrow"><div class="t"><b>Menu and prices</b><small>${st.menuCount ? st.menuCount + " items. Upload a new Excel to change prices; every bill follows it." : "Not set yet. Use the ready Indian menu (about 250 dishes), or upload your own Excel (columns: Item, Price)."}</small></div><button class="btn small" id="upMenu">Upload</button></div>
+    <div class="row" style="padding:0 0 12px;flex-wrap:wrap"><button class="btn small ghost" id="indianMenu">Use the Indian menu</button><button class="btn small ghost" id="sampleMenu">Get the menu Excel</button></div>
+    <div class="setrow"><div class="t"><b>Bill printer</b><small>${sh.printerSet ? "Printing to: " + esc(sh.printer) : "No printer chosen. Pair it in Bluetooth settings first, then choose it here."}</small></div><button class="btn small" id="pickPrinter">Choose</button></div>
+    <div class="setrow"><div class="t"><b>Print the bill by itself</b><small>When someone says "bill", the bill prints at once.</small></div><button class="switch ${st.profile.auto_print ? "on" : ""}" id="autoSw" aria-label="Print the bill by itself"></button></div>
+    <div class="setrow"><div class="t"><b>Restaurant on the bill</b><small>${esc(st.profile.name)} · GST ${st.profile.gst_percent}% · ${st.profile.paper === 32 ? "58 mm" : "80 mm"} paper</small></div><button class="btn small" id="editProfile">Edit</button></div>
+    <p class="faint" style="margin-top:8px">Customers' voices are not saved: only the orders are. Please tell your customers the phone listens for orders.</p>`;
+  $("#upMenu").onclick = async () => {
+    try {
+      const r = await native("pickMenu");
+      if (r.count >= 0) toast("Menu loaded: " + r.count + " items.");
+    } catch (e) { toast(e.message); }
+    ordersBusy = false; drawOrders();
+  };
+  $("#indianMenu").onclick = async () => {
+    try { const r = await api("POST", "/api/app/restaurant/menu/indian"); toast("Indian menu loaded: " + r.count + " dishes. Edit prices in the Excel and upload it."); } catch (e) { toast(e.message); }
+    ordersBusy = false; drawOrders();
+  };
+  $("#sampleMenu").onclick = () => native("openUrl", { url: cfg.server + "/api/app/restaurant/menu/sample" });  // opens in the browser to save, edit prices, then upload here
+  $("#pickPrinter").onclick = printerSheet;
+  $("#autoSw").onclick = async () => { try { await api("PUT", "/api/app/restaurant/profile", { auto_print: !st.profile.auto_print }); } catch (e) { toast(e.message); } ordersBusy = false; drawOrders(); };
+  $("#editProfile").onclick = () => profileSheet(st.profile);
+}
+
+function drawToday(st) {
+  const t = st.today;
+  $("#today").innerHTML = `<b>Today</b><div class="stats"><div class="stat"><b>${t.bills}</b><span>Bills</span></div><div class="stat"><b>${rupee(t.total)}</b><span>Sales</span></div></div>
+    ${t.recent.map((r) => `<div class="setrow"><div class="t"><b>${esc(r.no)}</b><small>${r.table ? "Table " + r.table : "No table"} · ${esc(r.time)}</small></div><b>${rupee(r.total)}</b><button class="btn small ghost" data-re="${r.id}">Reprint</button></div>`).join("")}`;
+  $("#today").querySelectorAll("[data-re]").forEach((b) => (b.onclick = () => billSheet(b.dataset.re, true)));
+}
+
+// the bill as a card on the screen (the same bill goes to the Bluetooth printer as plain lines)
+function billCard(b) {
+  const r = b.restaurant;
+  return `<div class="billcard"><div class="bc-head"><h3>${esc(r.name)}</h3>${r.tagline ? `<p>${esc(r.tagline)}</p>` : ""}
+      <p>${esc([r.address, r.phone ? "Ph " + r.phone : ""].filter(Boolean).join(" · "))}</p>${r.gstin ? `<p>GSTIN ${esc(r.gstin)}</p>` : ""}</div>
+    <div class="bc-meta"><div>Bill<b>${esc(b.no)}</b></div><div>Table<b>${b.table || "-"}</b></div><div>${esc(b.date)}<b>${esc(b.time)}</b></div></div>
+    <table class="bc-t"><tr><th>Item</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">Amount</th></tr>
+      ${b.items.map((i) => `<tr><td>${esc(i.name)}${i.note ? `<small>${esc(i.note)}</small>` : ""}</td><td class="n">${i.qty}</td><td class="n">${Number(i.price).toFixed(2)}</td><td class="n">${Number(i.amount).toFixed(2)}</td></tr>`).join("")}</table>
+    <div class="bc-sum"><div><span>Sub total</span><span>${b.subtotal.toFixed(2)}</span></div>
+      ${b.gst_percent ? `<div><span>CGST ${b.gst_percent / 2}%</span><span>${b.cgst.toFixed(2)}</span></div><div><span>SGST ${b.gst_percent / 2}%</span><span>${b.sgst.toFixed(2)}</span></div>` : ""}
+      ${b.round_off ? `<div><span>Round off</span><span>${b.round_off > 0 ? "+" : ""}${b.round_off.toFixed(2)}</span></div>` : ""}</div>
+    <div class="bc-total"><span>TOTAL</span><span>${rupee(b.total)}</span></div><div class="bc-foot">${esc(r.footer || "Thank you! Please visit again.")}</div></div>`;
+}
+
+// the bill: made once, shown on screen, printed on the Bluetooth printer
+async function billSheet(id, reprint) {
+  let out;
+  try { out = await api(reprint ? "GET" : "POST", `/api/app/restaurant/orders/${id}/bill`); } catch (e) { toast(e.message); return; }
+  const s = sheetOf(`${billCard(out.bill)}
+    <div class="row" style="margin-top:12px"><button class="btn primary" id="prt">Print</button><button class="btn ghost" id="cls">Close</button></div>`, true);
+  const print = async () => { try { await native("printBill", { lines: out.lines }); toast("Printed."); } catch (e) { toast(e.message); } };
+  $("#prt", s).onclick = print;
+  $("#cls", s).onclick = () => s.__close();
+  if (!reprint) { autoPrinted.add(id); print(); }  // the bill prints as soon as it is made; the screen shows it too
+  ordersBusy = false;
+}
+
+// "bill" was said and auto print is on: finish the table and print without a tap
+async function autoPrint(st) {
+  if (!st.profile.auto_print || document.querySelector(".sheet")) return;
+  const o = st.open.find((x) => x.bill_requested && x.items.length && !autoPrinted.has(x.id));
+  if (!o) return;
+  autoPrinted.add(o.id);
+  try {
+    const out = await api("POST", `/api/app/restaurant/orders/${o.id}/bill`);
+    await native("printBill", { lines: out.lines });
+    toast(`${out.bill.no} printed (${o.table ? "Table " + o.table : "no table"}).`);
+  } catch (e) { toast(e.message); }
+}
+
+async function printerSheet() {
+  let p;
+  try { p = await native("printers"); if (!p.allowed) { await native("restPerms"); p = await native("printers"); } } catch (e) { toast(e.message); return; }
+  const s = sheetOf(`<h2>Choose the printer</h2><p class="muted" style="margin:6px 0 10px">Switch the printer on and pair it in the phone's Bluetooth settings (usually PIN 0000 or 1234). Then pick it here.</p>
+    ${p.devices.length ? p.devices.map((d) => `<button class="glass call" data-a="${esc(d.address)}" data-n="${esc(d.name)}" style="margin-top:8px"><div class="title">${esc(d.name)}</div><div class="faint">${esc(d.address)}</div></button>`).join("") : `<div class="empty">No paired Bluetooth devices yet.</div>`}
+    <div class="row" style="margin-top:12px"><button class="btn small" id="btSet">Open Bluetooth settings</button></div>`, true);
+  $("#btSet", s).onclick = () => native("openBluetooth");
+  s.querySelectorAll("[data-a]").forEach((b) => (b.onclick = async () => {
+    await native("setPrinter", { name: b.dataset.n, address: b.dataset.a });
+    s.__close();
+    toast("Printer chosen. Press Print on a bill to test.");
+    ordersBusy = false; drawOrders();
+  }));
+}
+
+function profileSheet(p) {
+  const s = sheetOf(`<h2>Restaurant on the bill</h2>
+    <input class="input" id="pfName" placeholder="Restaurant name" value="${esc(p.name)}" style="margin-top:10px" />
+    <input class="input" id="pfTag" placeholder="Tagline (optional)" value="${esc(p.tagline)}" style="margin-top:8px" />
+    <input class="input" id="pfAddr" placeholder="Address" value="${esc(p.address)}" style="margin-top:8px" />
+    <input class="input" id="pfPhone" placeholder="Phone" value="${esc(p.phone)}" style="margin-top:8px" />
+    <input class="input" id="pfGst" placeholder="GSTIN (optional)" value="${esc(p.gstin)}" style="margin-top:8px" />
+    <input class="input" id="pfPct" placeholder="GST %" inputmode="decimal" value="${esc(p.gst_percent)}" style="margin-top:8px" />
+    <input class="input" id="pfFoot" placeholder="Message at the bottom" value="${esc(p.footer)}" style="margin-top:8px" />
+    <div class="row" style="margin-top:8px;align-items:center"><span class="grow">Paper width</span><button class="chip ${p.paper === 32 ? "blue" : ""}" data-w="32">58 mm</button><button class="chip ${p.paper !== 32 ? "blue" : ""}" data-w="48">80 mm</button></div>
+    <div class="row" style="margin-top:12px"><button class="btn primary" id="pfSave">Save</button></div>`, true);
+  let paper = p.paper;
+  s.querySelectorAll("[data-w]").forEach((b) => (b.onclick = () => { paper = Number(b.dataset.w); s.querySelectorAll("[data-w]").forEach((x) => x.classList.toggle("blue", x === b)); }));
+  $("#pfSave", s).onclick = async () => {
+    try {
+      await api("PUT", "/api/app/restaurant/profile", { name: $("#pfName", s).value, tagline: $("#pfTag", s).value, address: $("#pfAddr", s).value, phone: $("#pfPhone", s).value,
+        gstin: $("#pfGst", s).value, gst_percent: parseFloat($("#pfPct", s).value) || 0, footer: $("#pfFoot", s).value, paper });
+      s.__close(); toast("Saved.");
+    } catch (e) { toast(e.message); }
+    ordersBusy = false; drawOrders();
+  };
+}

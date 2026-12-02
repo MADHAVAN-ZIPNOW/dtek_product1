@@ -259,3 +259,11 @@ You CAN deploy. The live site is the Render service **jarvis-calls** (https://ja
    and `dist/`, update `downloads/version.json` (versionCode and versionName must match `app/build.gradle.kts`), then commit and push as above.
 6. During a deploy the app shows "server is busy" for a minute or two. That is normal.
 7. If the user says "don't deploy", do not push to `main` (a push deploys). Commit locally and wait.
+
+## 16. Waiter mode: voice orders and bills (2026-12-02)
+
+- **What:** the phone app's **Orders** tab. A waiter taps Start shift; `ListenService` (foreground service, microphone) cuts the sound into pieces of speech and sends each to `POST /api/app/restaurant/listen`. The server reads it (Groq, in memory, audio never stored), Claude turns the words into table actions (`services/restaurant.py`: `RestaurantAgent`, ops = table, add, remove, set, bill), orders are kept per table (encrypted, per account), and a numbered bill with GST is made and printed on a **Bluetooth thermal printer** (`Printer.kt`, ESC/POS). Typing an order (`/say`) works the same.
+- **Menu and prices** come from the owner's Excel (Item, Price, optional second name, Category), uploaded in the app; `indian_menu.py` has a ready menu of about 250 dishes (`/menu/indian`, sample file `downloads/DTEK Indian Menu.xlsx`). Open tables and new bills always use the latest uploaded prices. Dishes not on the menu are kept at 0 and flagged.
+- **Choices the owner made:** Bluetooth thermal printer, shift mode with keywords (no push-to-talk), menu Excel uploaded in the app (not OneDrive).
+- **Limits:** one account = one restaurant (all its phones share the tables). Tamil is not printable on thermal printers, so bills show English names. Always-on listening drains battery and Groq's free speech limit may run out on a long shift. Not tested on a real phone, printer or restaurant yet. Customers must be told the phone listens (the app says so).
+

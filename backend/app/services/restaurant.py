@@ -1,0 +1,594 @@
+"""Restaurant orders by voice: the waiter's phone listens, the server turns speech into orders per table, prices come from the owner's menu Excel,
+and a bill is made when the table is done.
+
+Privacy: the audio is never stored (it is read from memory and dropped) and neither is what was said. Only the resulting orders and bills are kept,
+encrypted, per account.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import difflib
+import hashlib
+import html
+import io
+import json
+import logging
+import os
+import re
+import secrets
+import textwrap
+import time
+import unicodedata
+from datetime import datetime, timedelta, timezone
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import httpx
+from cryptography.fernet import Fernet, InvalidToken
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+
+logger = logging.getLogger("pr_assistant.restaurant")
+
+MAX_ITEMS, MAX_LINES, MAX_OPEN = 1000, 60, 40
+NAME_HEAD = ("item", "name", "dish", "food", "menu", "product", "particulars", "description")
+PRICE_HEAD = ("price", "rate", "amount", "cost", "mrp")
+ALT_HEAD = ("tamil", "alt", "local", "alias", "other", "தமிழ்")
+CAT_HEAD = ("category", "section", "group", "type")
+NOT_SPEECH = {"thank you", "thanks", "thanks for watching", "you", "bye", "okay", "ok", "hmm", "mm"}
+
+
+class RestaurantError(Exception):
+    def __init__(self, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.message, self.status = message, status
+
+
+def _now() -> datetime:
+    try:
+        return datetime.now(ZoneInfo(os.getenv("CALL_TZ", "Asia/Kolkata")))
+    except Exception:  # noqa: BLE001 - no time zone data on this machine: India time
+        return datetime.now(timezone(timedelta(hours=5, minutes=30)))
+
+
+def norm(text: str) -> str:
+    """Lower case, letters and digits only: how names are compared."""
+    return " ".join(re.sub(r"[^\w]+", " ", unicodedata.normalize("NFKC", text or "").lower(), flags=re.UNICODE).split())
+
+
+def _num(value: Any) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value) if value >= 0 else None
+    m = re.search(r"\d[\d,]*(?:\.\d+)?", str(value or ""))
+    return float(m.group(0).replace(",", "")) if m else None
+
+
+def ascii_text(text: str) -> str:
+    """Thermal printers print plain letters: the rupee sign becomes "Rs" and anything else they cannot print is dropped."""
+    text = (text or "").replace("₹", "Rs ").replace("•", "-").replace("–", "-").replace("—", "-")
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().strip()
+
+
+# ------------------------------------------------------------------ the menu Excel
+def parse_menu_xlsx(data: bytes) -> list[dict[str, Any]]:
+    """Reads the owner's menu: a sheet with a name column and a price column (headers like Item/Price are found by name; otherwise the first two
+    columns are used). Optional columns: a second name (for example Tamil) and a category."""
+    try:
+        wb = load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+    except Exception as exc:  # noqa: BLE001
+        raise RestaurantError("That is not an Excel file (.xlsx).") from exc
+    rows = [list(r) for r in wb.worksheets[0].iter_rows(values_only=True)]
+    cols = {"name": 0, "price": 1, "alt": None, "cat": None}
+    start = 0
+    for i, row in enumerate(rows[:6]):
+        cells = [norm(str(c or "")) for c in row]
+        n = next((j for j, c in enumerate(cells) if any(h in c for h in NAME_HEAD)), None)
+        p = next((j for j, c in enumerate(cells) if j != n and any(h in c for h in PRICE_HEAD)), None)
+        if n is not None and p is not None:
+            cols = {"name": n, "price": p, "alt": next((j for j, c in enumerate(cells) if j not in (n, p) and any(h in c for h in ALT_HEAD)), None),
+                    "cat": next((j for j, c in enumerate(cells) if j not in (n, p) and any(h in c for h in CAT_HEAD)), None)}
+            start = i + 1
+            break
+
+    def cell(row: list, key: str) -> Any:
+        j = cols[key]
+        return row[j] if j is not None and j < len(row) else None
+
+    items: dict[str, dict[str, Any]] = {}
+    for row in rows[start:]:
+        name, price = str(cell(row, "name") or "").strip(), _num(cell(row, "price"))
+        if not name or price is None:
+            continue
+        items[norm(name)] = {"name": name[:80], "price": round(price, 2), "alt": str(cell(row, "alt") or "").strip()[:80], "category": str(cell(row, "cat") or "").strip()[:40]}
+        if len(items) >= MAX_ITEMS:
+            break
+    if not items:
+        raise RestaurantError("No food items with prices were found. Use two columns: Item and Price.")
+    return list(items.values())
+
+
+def sample_menu_xlsx() -> bytes:
+    """The ready-made Indian menu (about 300 dishes with prices, Tamil names and details) as an Excel file the owner can edit and upload."""
+    from .indian_menu import build_xlsx
+    return build_xlsx()
+
+
+def find_item(menu: list[dict[str, Any]], text: str) -> dict[str, Any] | None:
+    """The menu item a spoken or typed name means: exact first, then the closest spelling (speech-to-text is rarely exact)."""
+    t = norm(text)
+    if not t:
+        return None
+    keys: dict[str, dict[str, Any]] = {}
+    for it in menu:
+        keys[norm(it["name"])] = it
+    for it in menu:  # names without a note in brackets: "Idli (2 pcs)" is also found by "idli"
+        for label in (it["name"], it.get("alt") or ""):
+            if label:
+                keys.setdefault(norm(re.sub(r"\([^)]*\)", " ", label)), it)
+    if t in keys:
+        return keys[t]
+    close = difflib.get_close_matches(t, list(keys), n=1, cutoff=0.74)
+    return keys[close[0]] if close else None
+
+
+# ------------------------------------------------------------------ the store
+class RestaurantStore:
+    def __init__(self, storage, secret: str) -> None:
+        self._storage = storage
+        self._fernet = Fernet(base64.urlsafe_b64encode(hashlib.sha256(("restaurant:" + secret).encode()).digest()))
+
+    def _key(self, user_id: str, name: str) -> str:
+        return f"rest/{hashlib.sha256(user_id.encode()).hexdigest()[:24]}/{name}.enc"
+
+    def _read(self, user_id: str, name: str, default: Any) -> Any:
+        try:
+            raw = self._storage.get(self._key(user_id, name))
+            return json.loads(self._fernet.decrypt(raw)) if raw else default
+        except (InvalidToken, ValueError):
+            return default
+
+    def _write(self, user_id: str, name: str, value: Any) -> None:
+        self._storage.put(self._key(user_id, name), self._fernet.encrypt(json.dumps(value, ensure_ascii=False).encode()))
+
+    # ---- restaurant details and menu ----
+    def profile(self, user_id: str) -> dict[str, Any]:
+        base = {"name": "My Restaurant", "tagline": "Fresh and tasty, served with love", "address": "", "phone": "", "gstin": "", "gst_percent": 5.0,
+                "footer": "Thank you! Please visit again.", "paper": 32, "auto_print": False}
+        return base | self._read(user_id, "profile", {})
+
+    def set_profile(self, user_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        cur = self.profile(user_id)
+        for k in ("name", "tagline", "address", "phone", "gstin", "footer"):
+            if k in data and data[k] is not None:
+                cur[k] = str(data[k]).strip()[:120]
+        if data.get("gst_percent") is not None:
+            cur["gst_percent"] = max(0.0, min(40.0, float(data["gst_percent"])))
+        if data.get("paper") in (32, 42, 48):
+            cur["paper"] = int(data["paper"])
+        if data.get("auto_print") is not None:
+            cur["auto_print"] = bool(data["auto_print"])
+        self._write(user_id, "profile", cur)
+        return cur
+
+    def menu(self, user_id: str) -> list[dict[str, Any]]:
+        return self._read(user_id, "menu", {"items": []})["items"]
+
+    def set_menu(self, user_id: str, items: list[dict[str, Any]]) -> None:
+        self._write(user_id, "menu", {"items": items, "updated": time.time()})
+
+    # ---- orders ----
+    def _doc(self, user_id: str) -> dict[str, Any]:
+        doc = self._read(user_id, "orders", {})
+        return {"orders": doc.get("orders", []), "current": doc.get("current"), "counter": doc.get("counter", {"day": "", "n": 0})}
+
+    def _save(self, user_id: str, doc: dict[str, Any]) -> None:
+        billed = [o for o in doc["orders"] if o["status"] == "billed"]
+        keep = [o for o in doc["orders"] if o["status"] == "open"] + billed[-300:]  # the last 300 bills stay for reprinting
+        self._write(user_id, "orders", {**doc, "orders": keep})
+
+    @staticmethod
+    def _open(doc: dict[str, Any], table: int) -> dict[str, Any] | None:
+        return next((o for o in doc["orders"] if o["status"] == "open" and o["table"] == table), None)
+
+    @staticmethod
+    def _new_order(doc: dict[str, Any], table: int) -> dict[str, Any]:
+        if sum(1 for o in doc["orders"] if o["status"] == "open") >= MAX_OPEN:
+            raise RestaurantError("Too many open tables. Bill or cancel some first.", 409)
+        order = {"id": secrets.token_hex(6), "table": table, "status": "open", "items": [], "opened": time.time(), "updated": time.time(), "bill_requested": False}
+        doc["orders"].append(order)
+        return order
+
+    @staticmethod
+    def totals(order: dict[str, Any], profile: dict[str, Any]) -> dict[str, float]:
+        sub = round(sum(i["qty"] * i["price"] for i in order["items"]), 2)
+        half = round(sub * profile["gst_percent"] / 200, 2)
+        raw = sub + 2 * half
+        total = float(round(raw))
+        return {"subtotal": sub, "cgst": half, "sgst": half, "round_off": round(total - raw, 2), "total": total}
+
+    def _prices(self, user_id: str) -> dict[str, float]:
+        return {norm(i["name"]): i["price"] for i in self.menu(user_id)}
+
+    @staticmethod
+    def _reprice(order: dict[str, Any], prices: dict[str, float]) -> None:
+        """Items on the menu always cost what the menu says NOW: when the owner uploads new prices, open tables and new bills follow."""
+        for i in order["items"]:
+            if i.get("known") and norm(i["name"]) in prices:
+                i["price"] = prices[norm(i["name"])]
+
+    def view(self, order: dict[str, Any], profile: dict[str, Any], prices: dict[str, float] | None = None) -> dict[str, Any]:
+        if prices:
+            self._reprice(order, prices)
+        return {k: order[k] for k in ("id", "table", "status", "items", "opened", "updated", "bill_requested")} | {"totals": self.totals(order, profile)} | (
+            {"bill_no": order["bill"]["no"]} if order.get("bill") else {})
+
+    def state(self, user_id: str) -> dict[str, Any]:
+        doc, prof, prices = self._doc(user_id), self.profile(user_id), self._prices(user_id)
+        today = _now().strftime("%Y-%m-%d")
+        done = [o for o in doc["orders"] if o["status"] == "billed" and o.get("bill", {}).get("date_iso") == today]
+        return {"profile": prof, "menuCount": len(self.menu(user_id)), "current": doc["current"],
+                "open": [self.view(o, prof, prices) for o in sorted(doc["orders"], key=lambda o: -o["updated"]) if o["status"] == "open"],
+                "today": {"bills": len(done), "total": sum(o["bill"]["total"] for o in done),
+                          "recent": [{"id": o["id"], "table": o["table"], "no": o["bill"]["no"], "total": o["bill"]["total"], "time": o["bill"]["time"]} for o in done[-8:][::-1]]}}
+
+    def apply(self, user_id: str, ops: dict[str, Any]) -> list[str]:
+        """Applies what was understood: open or switch table, add, remove, set quantity, ask for the bill. Returns short sentences for the screen."""
+        doc, menu, changes = self._doc(user_id), self.menu(user_id), []
+        order = None
+        table = ops.get("table")
+        if isinstance(table, int) and 0 < table < 1000:
+            order = self._open(doc, table)
+            if order is None:
+                order = self._new_order(doc, table)
+                changes.append(f"Table {table} opened")
+            elif doc["current"] != order["id"]:
+                changes.append(f"Back to table {table}")  # also saved: the next items go to this table
+            doc["current"] = order["id"]
+        else:
+            order = next((o for o in doc["orders"] if o["id"] == doc["current"] and o["status"] == "open"), None)
+        wants = ops.get("add") or ops.get("remove") or ops.get("set") or ops.get("bill")
+        if order is None and wants:
+            order = self._open(doc, 0) or self._new_order(doc, 0)  # items said before any table number: kept under "no table" until the waiter names it
+            doc["current"] = order["id"]
+            changes.append("Order started without a table number")
+
+        def line_for(name: str, note: str = "") -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+            it = find_item(menu, name)
+            nm = it["name"] if it else name.strip()[:80]
+            return next((l for l in order["items"] if norm(l["name"]) == norm(nm) and l.get("note", "") == note), None), it
+
+        for a in ops.get("add") or []:
+            name, qty, note = str(a.get("item") or "").strip(), max(1, min(50, int(a.get("qty") or 1))), str(a.get("note") or "").strip()[:60]
+            if not name:
+                continue
+            line, it = line_for(name, note)
+            if line:
+                line["qty"] = min(99, line["qty"] + qty)
+            elif len(order["items"]) < MAX_LINES:
+                order["items"].append({"name": it["name"] if it else name[:80], "qty": qty, "price": it["price"] if it else 0.0, "note": note, "known": bool(it)})
+            changes.append(f"+{qty} {it['name'] if it else name}" + ("" if it else " (not on the menu)"))
+        for r in ops.get("remove") or []:
+            line, _ = line_for(str(r.get("item") or ""))
+            if not line:
+                line = next((l for l in order["items"] if norm(str(r.get("item") or "")) and norm(str(r.get("item"))) in norm(l["name"])), None)
+            if line:
+                qty = max(1, int(r.get("qty") or 1))
+                line["qty"] -= qty
+                changes.append(f"-{min(qty, line['qty'] + qty)} {line['name']}")
+                if line["qty"] <= 0:
+                    order["items"].remove(line)
+        for s in ops.get("set") or []:
+            line, it = line_for(str(s.get("item") or ""))
+            qty = int(s.get("qty") if s.get("qty") is not None else 1)
+            if line:
+                line["qty"] = max(0, min(99, qty))
+                changes.append(f"{line['name']} now {line['qty']}")
+                if line["qty"] == 0:
+                    order["items"].remove(line)
+        if ops.get("bill") and order is not None and order["items"]:
+            order["bill_requested"] = True
+            changes.append("Bill requested")
+        if order is not None:
+            order["updated"] = time.time()
+        if changes:
+            self._save(user_id, doc)
+        return changes
+
+    def edit_item(self, user_id: str, order_id: str, name: str, qty: int) -> dict[str, Any]:
+        doc = self._doc(user_id)
+        order = next((o for o in doc["orders"] if o["id"] == order_id and o["status"] == "open"), None)
+        if order is None:
+            raise RestaurantError("That table is not open.", 404)
+        line = next((l for l in order["items"] if l["name"] == name), None)
+        if line is None:
+            raise RestaurantError("That item is not on this table.", 404)
+        line["qty"] = max(0, min(99, qty))
+        if line["qty"] == 0:
+            order["items"].remove(line)
+        order["updated"] = time.time()
+        self._save(user_id, doc)
+        return self.view(order, self.profile(user_id), self._prices(user_id))
+
+    def set_table(self, user_id: str, order_id: str, table: int) -> dict[str, Any]:
+        doc = self._doc(user_id)
+        order = next((o for o in doc["orders"] if o["id"] == order_id and o["status"] == "open"), None)
+        if order is None:
+            raise RestaurantError("That table is not open.", 404)
+        other = self._open(doc, table)
+        if other is not None and other is not order:  # naming a table that is already open merges the two orders
+            for l in order["items"]:
+                same = next((x for x in other["items"] if x["name"] == l["name"] and x.get("note", "") == l.get("note", "")), None)
+                if same:
+                    same["qty"] = min(99, same["qty"] + l["qty"])
+                else:
+                    other["items"].append(l)
+            doc["orders"].remove(order)
+            order = other
+        order["table"] = table
+        doc["current"] = order["id"]
+        order["updated"] = time.time()
+        self._save(user_id, doc)
+        return self.view(order, self.profile(user_id), self._prices(user_id))
+
+    def cancel(self, user_id: str, order_id: str) -> None:
+        doc = self._doc(user_id)
+        before = len(doc["orders"])
+        doc["orders"] = [o for o in doc["orders"] if not (o["id"] == order_id and o["status"] == "open")]
+        if len(doc["orders"]) == before:
+            raise RestaurantError("That table is not open.", 404)
+        if doc["current"] == order_id:
+            doc["current"] = None
+        self._save(user_id, doc)
+
+    def make_bill(self, user_id: str, order_id: str) -> dict[str, Any]:
+        """Finishes the table: a numbered bill with totals. Asking again for a billed table returns the same bill (reprint)."""
+        doc, prof = self._doc(user_id), self.profile(user_id)
+        order = next((o for o in doc["orders"] if o["id"] == order_id), None)
+        if order is None:
+            raise RestaurantError("That table was not found.", 404)
+        if order["status"] == "billed":
+            return order["bill"]
+        if not order["items"]:
+            raise RestaurantError("There is nothing on this table yet.", 409)
+        self._reprice(order, self._prices(user_id))
+        now = _now()
+        day = now.strftime("%Y%m%d")
+        if doc["counter"].get("day") != day:
+            doc["counter"] = {"day": day, "n": 0}
+        doc["counter"]["n"] += 1
+        t = self.totals(order, prof)
+        bill = {"no": f"B-{day}-{doc['counter']['n']:03d}", "date": now.strftime("%d-%m-%Y"), "date_iso": now.strftime("%Y-%m-%d"), "time": now.strftime("%H:%M"),
+                "table": order["table"], "restaurant": {k: prof[k] for k in ("name", "tagline", "address", "phone", "gstin", "footer")}, "gst_percent": prof["gst_percent"],
+                "items": [{"name": i["name"], "qty": i["qty"], "price": i["price"], "amount": round(i["qty"] * i["price"], 2), "note": i.get("note", "")} for i in order["items"]],
+                **t}
+        order["status"], order["bill"], order["bill_requested"] = "billed", bill, False
+        if doc["current"] == order_id:
+            doc["current"] = None
+        self._save(user_id, doc)
+        return bill
+
+    def get_bill(self, user_id: str, order_id: str) -> dict[str, Any]:
+        order = next((o for o in self._doc(user_id)["orders"] if o["id"] == order_id and o["status"] == "billed"), None)
+        if order is None:
+            raise RestaurantError("That bill was not found.", 404)
+        return order["bill"]
+
+
+# ------------------------------------------------------------------ the bill on paper
+def receipt_lines(bill: dict[str, Any], width: int = 32) -> list[dict[str, Any]]:
+    """The bill as styled lines for a thermal printer ({"t": text, "align": left|center, "bold": bool, "big": bool}). Plain letters only: printers cannot print Tamil."""
+    r = bill["restaurant"]
+    out: list[dict[str, Any]] = []
+
+    def add(text: str = "", align: str = "left", bold: bool = False, big: bool = False) -> None:
+        text = ascii_text(text) if text else ""
+        size = width // 2 if big else width  # double-width text takes two columns per letter
+        for part in (textwrap.wrap(text, size) or [""]) if len(text) > size else [text]:
+            out.append({"t": part, "align": align, "bold": bold, "big": big})
+
+    def two(left: str, right: str, w: int = width) -> str:
+        left, right = ascii_text(left), ascii_text(right)
+        return left[: max(1, w - len(right) - 1)].ljust(w - len(right)) + right
+
+    heavy, light = "=" * width, "-" * width
+    add(heavy)
+    add(r["name"].upper(), "center", True, True)
+    if r.get("tagline"):
+        add(r["tagline"], "center")
+    for part in (r.get("address"), ("Ph: " + r["phone"]) if r.get("phone") else "", ("GSTIN: " + r["gstin"]) if r.get("gstin") else ""):
+        if part:
+            add(part, "center")
+    add(heavy)
+    add(two("Bill: " + bill["no"], ""))
+    add(two("Date: " + bill["date"], "Time: " + bill["time"]))
+    add("Table: " + ("-" if not bill["table"] else str(bill["table"])), bold=True)
+    add(light)
+    add(two("Item", "Qty   Amount"), bold=True)
+    add(light)
+    qty_w = 14  # room for "Qty   Amount" on the right
+    for it in bill["items"]:
+        name = ascii_text(it["name"]) or "Item"
+        room = max(8, width - qty_w)
+        pieces = [name[i:i + room] for i in range(0, len(name), room)] or [name]
+        add(two(pieces[0], f"{it['qty']:>3} {it['amount']:>9.2f}"))
+        for extra in pieces[1:]:
+            add("  " + extra)
+        if it.get("note"):
+            add("  (" + it["note"] + ")")
+    add(light)
+    add(two("Sub total", f"{bill['subtotal']:.2f}"))
+    if bill["gst_percent"]:
+        add(two(f"CGST {bill['gst_percent'] / 2:g}%", f"{bill['cgst']:.2f}"))
+        add(two(f"SGST {bill['gst_percent'] / 2:g}%", f"{bill['sgst']:.2f}"))
+    if bill["round_off"]:
+        add(two("Round off", f"{bill['round_off']:+.2f}"))
+    add(heavy)
+    add(two("TOTAL", f"Rs {bill['total']:.0f}", width // 2), bold=True, big=True)  # double-width letters: half the columns
+    add(heavy)
+    add(r.get("footer") or "Thank you! Please visit again.", "center")
+    add("")
+    add("")
+    return out
+
+
+def receipt_text(bill: dict[str, Any], width: int = 32) -> str:
+    return "\n".join(l["t"] if l["align"] == "left" else l["t"].center(width) for l in receipt_lines(bill, width))
+
+
+def bill_html(bill: dict[str, Any]) -> str:
+    """A bill that looks good on a phone, on A4 paper and when shared or printed from any app."""
+    r, e = bill["restaurant"], html.escape
+    rows = "".join(f"<tr><td>{e(i['name'])}{('<small>' + e(i['note']) + '</small>') if i.get('note') else ''}</td><td class=n>{i['qty']}</td><td class=n>{i['price']:.2f}</td><td class=n>{i['amount']:.2f}</td></tr>" for i in bill["items"])
+    gst = f"<div><span>CGST {bill['gst_percent'] / 2:g}%</span><span>{bill['cgst']:.2f}</span></div><div><span>SGST {bill['gst_percent'] / 2:g}%</span><span>{bill['sgst']:.2f}</span></div>" if bill["gst_percent"] else ""
+    return f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bill {e(bill['no'])}</title><style>
+body{{margin:0;background:#f3f6fb;font-family:"Segoe UI",system-ui,sans-serif;color:#1b2440}}
+.bill{{max-width:420px;margin:18px auto;background:#fff;border-radius:18px;box-shadow:0 10px 30px #0b1d4a22;overflow:hidden}}
+.head{{background:linear-gradient(135deg,#0A1536,#2F7DFF);color:#fff;text-align:center;padding:22px 16px}}
+.head h1{{margin:0;font-size:24px;letter-spacing:.5px}}.head p{{margin:4px 0 0;opacity:.85;font-size:13px}}
+.meta{{display:flex;justify-content:space-between;padding:12px 18px;background:#eef3ff;font-size:13px}}.meta b{{font-size:15px}}
+table{{width:100%;border-collapse:collapse;margin:6px 0}}th{{font-size:12px;text-transform:uppercase;color:#6b7694;text-align:left;padding:8px 18px}}
+td{{padding:7px 18px;border-top:1px dashed #d8e0f5;font-size:14px}}td small{{display:block;color:#7a86a6;font-size:12px}}.n{{text-align:right}}th.n{{text-align:right}}
+.sum{{padding:6px 18px 14px}}.sum div{{display:flex;justify-content:space-between;padding:3px 0;font-size:14px}}
+.total{{display:flex;justify-content:space-between;align-items:center;margin:0 14px;padding:14px 16px;border-radius:14px;background:#0A1536;color:#fff;font-size:22px;font-weight:700}}
+.foot{{text-align:center;padding:16px;color:#55607e;font-size:13px}}
+@media print{{body{{background:#fff}}.bill{{box-shadow:none;margin:0 auto}}}}</style></head><body><div class="bill">
+<div class="head"><h1>{e(r['name'])}</h1><p>{e(r.get('tagline') or '')}</p><p>{e(r.get('address') or '')} {('· Ph ' + e(r['phone'])) if r.get('phone') else ''}</p>{('<p>GSTIN ' + e(r['gstin']) + '</p>') if r.get('gstin') else ''}</div>
+<div class="meta"><div>Bill<br><b>{e(bill['no'])}</b></div><div>Table<br><b>{bill['table'] or '-'}</b></div><div>{e(bill['date'])}<br><b>{e(bill['time'])}</b></div></div>
+<table><tr><th>Item</th><th class=n>Qty</th><th class=n>Rate</th><th class=n>Amount</th></tr>{rows}</table>
+<div class="sum"><div><span>Sub total</span><span>{bill['subtotal']:.2f}</span></div>{gst}{('<div><span>Round off</span><span>' + format(bill['round_off'], '+.2f') + '</span></div>') if bill['round_off'] else ''}</div>
+<div class="total"><span>TOTAL</span><span>&#8377; {bill['total']:.2f}</span></div>
+<div class="foot">{e(r.get('footer') or 'Thank you! Please visit again.')}</div></div></body></html>"""
+
+
+# ------------------------------------------------------------------ voice -> orders
+OPS_SYSTEM = """You are the order-taking brain of a restaurant waiter's phone. The phone stays in the waiter's pocket and hears the waiter and the customers. You get a short piece of what was said (speech-to-text: it can have mistakes and mixes English and Tamil) and you answer with what changed in the orders.
+
+RULES
+- The waiter names a table with a number: "table 5", "table no 12", "டேபிள் 3". Put it in "table".
+- Customers order food and drinks with a quantity: "two butter naan", "oru paneer tikka", "ரெண்டு தோசை". Put each in "add" with "qty" (1 when no number is said). Use the EXACT menu name when one fits; otherwise write what was said.
+- A change to an order ("cancel one naan", "make it three", "no onion in that dosa") goes in "remove", "set" (exact new quantity) or the item's "note".
+- "bill", "bill please", "that's all", "பில்" -> "bill": true.
+- IGNORE everything that is not an order, a table or the bill (talk between customers, the waiter chatting): answer with everything empty. Never invent an item or a quantity.
+
+MENU: {menu}
+RIGHT NOW: {now}
+
+Answer with ONE JSON object only: {{"table": null, "add": [{{"item": "", "qty": 1, "note": ""}}], "remove": [{{"item": "", "qty": 1}}], "set": [{{"item": "", "qty": 2}}], "bill": false}}
+"""
+
+
+def relevant_menu(menu: list[dict[str, Any]], text: str, limit: int = 80) -> list[dict[str, Any]]:
+    """The dishes worth showing the model for this piece of speech: those sharing a word with it (English or the second name), best first. A short
+    piece with no match gets the start of the whole menu instead, so a dish said in Tamil can still be named."""
+    words = {w for w in norm(text).split() if len(w) >= 3}
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for it in menu:
+        pool = set(norm(it["name"] + " " + (it.get("alt") or "")).split())
+        score = sum(1.0 for w in words if w in pool) + sum(0.6 for w in words if w not in pool and any(difflib.SequenceMatcher(None, w, p).ratio() >= 0.8 for p in pool))
+        if score:
+            scored.append((score, it))
+    best = [it for _, it in sorted(scored, key=lambda x: -x[0])[:limit]]
+    return best if len(best) >= 5 else best + [it for it in menu if it not in best][: 120 - len(best)]
+
+
+def clean_ops(raw: Any) -> dict[str, Any]:
+    """Makes whatever the model returned safe: right types, sensible numbers, nothing unknown."""
+    if not isinstance(raw, dict):
+        return {}
+
+    def lst(key: str, qty_default: int | None) -> list[dict[str, Any]]:
+        out = []
+        for x in raw.get(key) or []:
+            if isinstance(x, dict) and str(x.get("item") or "").strip():
+                try:
+                    q = int(x.get("qty")) if x.get("qty") is not None else qty_default
+                except (TypeError, ValueError):
+                    q = qty_default
+                out.append({"item": str(x["item"]).strip()[:80], "qty": q, "note": str(x.get("note") or "").strip()[:60]})
+        return out
+
+    table = raw.get("table")
+    try:
+        table = int(table) if table not in (None, "", False) else None
+    except (TypeError, ValueError):
+        table = None
+    return {"table": table, "add": lst("add", 1), "remove": lst("remove", 1), "set": lst("set", 1), "bill": raw.get("bill") is True}
+
+
+class RestaurantAgent:
+    def __init__(self, claude, model: str, store: RestaurantStore, http: httpx.AsyncClient) -> None:
+        self.claude, self.model, self.store, self.http = claude, model, store, http
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    def _options(self, system: str):
+        from pathlib import Path
+        from claude_agent_sdk import ClaudeAgentOptions
+        scratch = Path(os.getenv("TMPDIR") or "/tmp") / "pr-assistant-calls"
+        scratch.mkdir(parents=True, exist_ok=True)
+        return ClaudeAgentOptions(
+            model=self.model or None, cwd=str(scratch), permission_mode="dontAsk", strict_mcp_config=True, setting_sources=[], system_prompt=system,
+            tools=[], allowed_tools=[], max_turns=3, env={"ANTHROPIC_API_KEY": "", "ANTHROPIC_AUTH_TOKEN": ""},
+            disallowed_tools=["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch", "NotebookEdit", "Task", "TodoWrite"],
+        )
+
+    async def _stt(self, wav: bytes, menu: list[dict[str, Any]]) -> str:
+        """One short piece of audio to words. Returns "" for silence, noise and the phrases Whisper invents on quiet audio."""
+        from . import speech_groq
+        key = speech_groq.api_key()
+        if not key:
+            raise RestaurantError("GROQ_API_KEY is not set on the server, so voice cannot be read.", 503)
+        prompt = ("Table 5. Two butter naan, one paneer tikka. Bill please. " + ", ".join(i["name"] for i in menu[:60]))[:500]
+        data = {"model": speech_groq.model(), "response_format": "verbose_json", "temperature": "0", "prompt": prompt}
+        lang = os.getenv("RESTAURANT_LANGUAGE", "").strip()
+        if lang:
+            data["language"] = lang
+        last = ""
+        for attempt in range(3):
+            try:
+                res = await self.http.post(speech_groq.URL, headers={"Authorization": f"Bearer {key}"}, data=data, files={"file": ("order.wav", wav, "audio/wav")}, timeout=60)
+            except (httpx.TimeoutException, httpx.TransportError) as exc:
+                last = str(exc)
+            else:
+                if res.status_code == 200:
+                    result = res.json()
+                    segs = [s for s in result.get("segments") or [] if s.get("no_speech_prob", 0) <= 0.6 and s.get("avg_logprob", 0) >= -1.3]
+                    text = " ".join(s.get("text", "").strip() for s in segs).strip() if result.get("segments") else str(result.get("text") or "").strip()
+                    if speech_groq.echoes_hint(text, prompt, run=4) or norm(text) in NOT_SPEECH or len(norm(text).split()) < 2 and not re.search(r"\d|table|bill", text, re.I):
+                        return ""
+                    return text
+                last = f"HTTP {res.status_code}"
+                if res.status_code in (401, 403):
+                    raise RestaurantError("Groq refused the API key.", 503)
+                if res.status_code < 500 and res.status_code != 429:
+                    raise RestaurantError("The audio could not be read.", 422)
+            await asyncio.sleep(1.5 * (attempt + 1))
+        raise RestaurantError("Speech reading is busy. " + last, 503)
+
+    async def _ops(self, text: str, menu: list[dict[str, Any]], user_id: str) -> dict[str, Any]:
+        state = self.store.state(user_id)
+        cur = next((o for o in state["open"] if o["id"] == state["current"]), None)
+        now = (f"table {cur['table'] or 'not named yet'}; on the bill: " + (", ".join(f"{i['qty']} x {i['name']}" for i in cur["items"]) or "nothing yet")) if cur else "no table is open"
+        names = ", ".join(i["name"] + (f" / {i['alt']}" if i.get("alt") else "") for i in relevant_menu(menu, text))[:6000] or "(the menu is empty)"
+        answer = await self.claude.run_custom(f"What was just said: {text}", self._options(OPS_SYSTEM.format(menu=names, now=now)), timeout=60)
+        m = re.search(r"\{.*\}", answer, re.S)
+        try:
+            return clean_ops(json.loads(m.group(0)) if m else {})
+        except ValueError:
+            return {}
+
+    async def say(self, user_id: str, text: str) -> dict[str, Any]:
+        """Words (spoken or typed) in, changes to the orders out."""
+        text = " ".join(text.split())[:600]
+        if not text:
+            return {"heard": "", "changes": [], "state": self.store.state(user_id)}
+        async with self._locks.setdefault(user_id, asyncio.Lock()):  # one piece at a time per restaurant, so the order stays in order
+            ops = await self._ops(text, self.store.menu(user_id), user_id)
+            changes = self.store.apply(user_id, ops)
+        return {"heard": text if changes else "", "changes": changes, "state": self.store.state(user_id)}
+
+    async def listen(self, user_id: str, wav: bytes) -> dict[str, Any]:
+        text = await self._stt(wav, self.store.menu(user_id))
+        if not text:
+            return {"heard": "", "changes": [], "state": self.store.state(user_id)}
+        return await self.say(user_id, text)

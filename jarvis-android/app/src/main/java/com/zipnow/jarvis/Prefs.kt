@@ -23,6 +23,16 @@ object Prefs {
     fun setAutoSave(c: Context, on: Boolean) = sp(c).edit().putBoolean("autoSave", on).apply()
 
     /** Watch for new call recordings. Off until the person finishes setup, and they can turn it off any time. */
+    /** Waiter mode: is a shift on (the phone listens for orders), what it heard last, and the Bluetooth printer. */
+    fun shift(c: Context): Boolean = sp(c).getBoolean("shift", false)
+    fun setShift(c: Context, on: Boolean) = sp(c).edit().putBoolean("shift", on).apply()
+    fun shiftLast(c: Context): String = sp(c).getString("shiftLast", "") ?: ""
+    fun shiftLastAt(c: Context): Long = sp(c).getLong("shiftLastAt", 0L)
+    fun setShiftLast(c: Context, text: String) = sp(c).edit().putString("shiftLast", text).putLong("shiftLastAt", System.currentTimeMillis()).apply()
+    fun printerName(c: Context): String = sp(c).getString("printerName", "") ?: ""
+    fun printerAddress(c: Context): String = sp(c).getString("printerAddress", "") ?: ""
+    fun setPrinter(c: Context, name: String, address: String) = sp(c).edit().putString("printerName", name).putString("printerAddress", address).apply()
+
     /** Sharing location with the people the owner connected with (each person can also be paused one by one). */
     fun sharing(c: Context): Boolean = sp(c).getBoolean("sharing", false)
     fun setSharing(c: Context, on: Boolean) = sp(c).edit().putBoolean("sharing", on).apply()

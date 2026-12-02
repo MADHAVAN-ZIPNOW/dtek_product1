@@ -20,12 +20,13 @@ from .auth.microsoft_auth import MicrosoftAuth
 from .azure_devops.client import AzureDevOpsError
 from .claude.claude_code_service import ClaudeCodeService
 from .config import Settings, get_settings
-from .routes import circle_routes, app_routes, auth_routes, az_routes, azure_routes, claude_routes, jarvis_llm, jarvis_proxy, meeting_routes, web_phone
+from .routes import restaurant_routes, circle_routes, app_routes, auth_routes, az_routes, azure_routes, claude_routes, jarvis_llm, jarvis_proxy, meeting_routes, web_phone
 from .services.rate_limit import RateLimiter
 from .services.session_store import PendingFlowStore, SessionStore
 from .services.app_users import UserStore
 from .services.call_agent import CallAgent, CallStore
 from .services.circle import CircleStore
+from .services.restaurant import RestaurantAgent, RestaurantStore
 from .services.storage import make_storage
 from .services.claude_switcher import AccountSwitcher
 from .services.claude_usage import ClaudeUsage, LimitsCache
@@ -102,6 +103,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.claude_usage.attach(storage)  # the admin's choices and the usage counters survive restarts and deploys
     app.state.users = UserStore(storage, settings.session_secret)
     app.state.circle = CircleStore(storage, settings.session_secret)
+    app.state.restaurant = RestaurantStore(storage, settings.session_secret)  # the waiter's side: menu, tables, orders, bills
+    app.state.restaurant_agent = RestaurantAgent(app.state.claude, settings.meeting_agent_model, app.state.restaurant, app.state.http)
     app.state.calls = CallAgent(
         app.state.claude, settings.meeting_agent_model, CallStore(storage, settings.session_secret), app.state.http,
         os.getenv("JARVIS_URL") or "http://127.0.0.1:8010", os.getenv("JM_OWNER_KEY", ""), os.getenv("DEFAULT_COUNTRY_CODE", "91") or "91",
@@ -199,6 +202,7 @@ def create_app() -> FastAPI:
     app.include_router(app_routes.public)  # /get (install page) and /download/DTEK.apk
     app.include_router(web_phone.public)  # /m/: DTEK in a browser (iPhone), the same screens as the Android app
     app.include_router(circle_routes.public)  # /people-map
+    app.include_router(restaurant_routes.router)  # waiter mode: voice orders per table, menu Excel, bill
     app.include_router(circle_routes.router)  # the phone app's People: OTP connect, location, chat, media, calls
     app.include_router(app_routes.router)  # the phone app: sign up / sign in, calls, files, WhatsApp message
     app.include_router(claude_routes.router)

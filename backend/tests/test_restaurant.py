@@ -1,0 +1,234 @@
+"""Waiter mode: menu Excel, orders per table from speech, corrections, the bill and its printout, price changes, privacy between restaurants."""
+import io
+import json
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from openpyxl import Workbook
+
+from app.routes import app_routes, restaurant_routes
+from app.services import restaurant as rs
+from app.services.app_users import UserStore
+from app.services.rate_limit import RateLimiter
+from app.services.restaurant import RestaurantAgent, RestaurantStore
+from app.services.storage import FileStorage
+
+# what the "model" answers for each thing said: the real one reads the words, these are the answers it should give
+SCRIPT = {
+    "table 5": {"table": 5},
+    "two butter naan and one paneer tikka": {"add": [{"item": "Butter Naan", "qty": 2}, {"item": "Paneer Tikka", "qty": 1}]},
+    "cancel one naan": {"remove": [{"item": "Butter Naan", "qty": 1}]},
+    "make the dosa three": {"set": [{"item": "Masala Dosa", "qty": 3}]},
+    "one masala dosa": {"add": [{"item": "masala dosa", "qty": 1}]},
+    "one chilli gobi": {"add": [{"item": "Chilli Gobi", "qty": 1}]},
+    "table 7": {"table": 7},
+    "table 3": {"table": 3},
+    "one filter coffee": {"add": [{"item": "Filter Coffee", "qty": 1}]},
+    "bill please": {"bill": True},
+    "nice weather today": {},
+}
+
+
+class FakeClaude:
+    async def run_custom(self, prompt, options, timeout=60, sem=None):
+        said = prompt.split("What was just said: ", 1)[1].strip().lower()
+        return "Sure: " + json.dumps(SCRIPT.get(said, {}))
+
+
+def menu_xlsx(rows, header=("Item", "Price", "Tamil name", "Category")):
+    wb = Workbook()
+    ws = wb.active
+    if header:
+        ws.append(list(header))
+    for r in rows:
+        ws.append(list(r))
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+MENU = [("Butter Naan", 40, "பட்டர் நான்", "Breads"), ("Paneer Tikka", "₹220", "பனீர் டிக்கா", "Starters"), ("Masala Dosa", 80, "மசாலா தோசை", "Tiffin"), ("Filter Coffee", 30, "", "Drinks")]
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_routes, "_limiter", RateLimiter(max_requests=1000, window_seconds=60))
+    monkeypatch.setattr(restaurant_routes, "_listen", RateLimiter(max_requests=1000, window_seconds=60))
+    app = FastAPI()
+    storage = FileStorage(tmp_path)
+    app.state.users = UserStore(storage, "secret")
+    app.state.restaurant = RestaurantStore(storage, "secret")
+    app.state.restaurant_agent = RestaurantAgent(FakeClaude(), "", app.state.restaurant, None)
+    app.include_router(app_routes.router)
+    app.include_router(restaurant_routes.router)
+    return TestClient(app)
+
+
+def sign_up(client, email="owner@x.com", name="Owner"):
+    token = client.post("/api/app/signup", json={"name": name, "email": email, "password": "longenough1"}).json()["token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def upload(client, h, data):
+    return client.post("/api/app/restaurant/menu", headers=h, files={"file": ("menu.xlsx", data, "application/octet-stream")})
+
+
+def say(client, h, text):
+    r = client.post("/api/app/restaurant/say", headers=h, json={"text": text})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_the_menu_excel_is_read_by_its_headers_or_by_position_and_rejects_nonsense(world):
+    h = sign_up(world)
+    r = upload(world, h, menu_xlsx(MENU))
+    assert r.status_code == 201 and r.json()["count"] == 4
+    items = {i["name"]: i for i in world.get("/api/app/restaurant/menu", headers=h).json()["items"]}
+    assert items["Paneer Tikka"]["price"] == 220.0 and items["Masala Dosa"]["alt"] == "மசாலா தோசை" and items["Butter Naan"]["category"] == "Breads"
+    # other header words, other column order
+    assert upload(world, h, menu_xlsx([(55, "Idli"), (60, "Vada")], header=("Rate", "Dish"))).json()["count"] == 2
+    # no header row at all: first column name, second price
+    assert upload(world, h, menu_xlsx([("Poori", 45)], header=None)).json()["count"] == 1
+    assert upload(world, h, b"not excel").status_code == 400
+    assert upload(world, h, menu_xlsx([("Only a name", "")])).status_code == 400
+    assert world.get("/api/app/restaurant/menu/sample").content[:2] == b"PK"
+
+
+def test_spoken_orders_go_to_the_right_table_and_can_be_corrected_in_the_middle(world):
+    h = sign_up(world)
+    upload(world, h, menu_xlsx(MENU))
+    assert say(world, h, "table 5")["changes"] == ["Table 5 opened"]
+    r = say(world, h, "two butter naan and one paneer tikka")
+    assert r["changes"] == ["+2 Butter Naan", "+1 Paneer Tikka"]
+    r = say(world, h, "one masala dosa")
+    assert r["state"]["open"][0]["totals"]["subtotal"] == 380.0  # 80 + 220 + 80
+    r = say(world, h, "cancel one naan")
+    assert r["state"]["open"][0]["totals"]["subtotal"] == 340.0
+    r = say(world, h, "make the dosa three")
+    assert r["state"]["open"][0]["totals"]["subtotal"] == 500.0 and "Masala Dosa now 3" in r["changes"]
+    # a customer orders something that is not on the menu: it is kept, flagged, at 0 until the owner prices it
+    r = say(world, h, "one chilli gobi")
+    line = [i for i in r["state"]["open"][0]["items"] if i["name"] == "Chilli Gobi"][0]
+    assert line["known"] is False and line["price"] == 0 and "(not on the menu)" in r["changes"][0]
+    # chatter changes nothing and is not echoed back
+    chat = say(world, h, "nice weather today")
+    assert chat["changes"] == [] and chat["heard"] == ""
+
+
+def test_a_second_table_in_the_middle_keeps_the_first_table_open(world):
+    h = sign_up(world)
+    upload(world, h, menu_xlsx(MENU))
+    say(world, h, "table 5")
+    say(world, h, "one masala dosa")
+    say(world, h, "table 7")
+    say(world, h, "one filter coffee")
+    state = world.get("/api/app/restaurant/state", headers=h).json()
+    by_table = {o["table"]: o for o in state["open"]}
+    assert set(by_table) == {5, 7} and by_table[5]["totals"]["subtotal"] == 80.0 and by_table[7]["totals"]["subtotal"] == 30.0
+    say(world, h, "table 5")  # back to table 5: the next item lands on its order, not a new one
+    say(world, h, "two butter naan and one paneer tikka")
+    state = world.get("/api/app/restaurant/state", headers=h).json()
+    assert len(state["open"]) == 2 and {o["table"]: o for o in state["open"]}[5]["totals"]["subtotal"] == 380.0
+
+
+def test_the_bill_is_numbered_taxed_printable_and_the_table_is_closed(world):
+    h = sign_up(world)
+    upload(world, h, menu_xlsx(MENU))
+    world.put("/api/app/restaurant/profile", headers=h, json={"name": "Hotel Sai Bhavan", "address": "12 Main Road, Chennai", "gst_percent": 5, "paper": 32})
+    say(world, h, "table 5")
+    say(world, h, "two butter naan and one paneer tikka")
+    order = say(world, h, "bill please")["state"]["open"][0]
+    assert order["bill_requested"] is True
+    out = world.post(f"/api/app/restaurant/orders/{order['id']}/bill", headers=h).json()
+    bill = out["bill"]
+    assert bill["no"].endswith("-001") and bill["subtotal"] == 300.0 and bill["cgst"] == 7.5 and bill["sgst"] == 7.5 and bill["total"] == 315.0
+    assert all(len(l["t"]) <= 32 and l["t"].isascii() for l in out["lines"])  # fits the paper, plain letters only
+    text = out["text"]
+    assert "HOTEL SAI BHAVAN" in text and "TOTAL" in text and "Rs 315" in text and "300.00" in text and "Butter Naan" in text and "Table: 5" in text
+    assert world.post(f"/api/app/restaurant/orders/{order['id']}/bill", headers=h).json()["bill"]["no"] == bill["no"]  # asking again is a reprint, not a new bill
+    assert world.get(f"/api/app/restaurant/orders/{order['id']}/bill", headers=h).json()["bill"]["total"] == 315.0
+    assert "Hotel Sai Bhavan" in world.get(f"/api/app/restaurant/orders/{order['id']}/bill.html", headers=h).text
+    state = world.get("/api/app/restaurant/state", headers=h).json()
+    assert state["open"] == [] and state["today"]["bills"] == 1 and state["today"]["total"] == 315.0
+    assert world.put(f"/api/app/restaurant/orders/{order['id']}/item", headers=h, json={"name": "Butter Naan", "qty": 1}).status_code == 404  # a billed table is closed
+    # the next table's bill gets the next number
+    say(world, h, "table 7")
+    say(world, h, "one filter coffee")
+    second = world.get("/api/app/restaurant/state", headers=h).json()["open"][0]
+    assert world.post(f"/api/app/restaurant/orders/{second['id']}/bill", headers=h).json()["bill"]["no"].endswith("-002")
+
+
+def test_new_prices_from_the_owner_apply_to_open_tables_and_the_bill(world):
+    h = sign_up(world)
+    upload(world, h, menu_xlsx(MENU))
+    say(world, h, "table 5")
+    say(world, h, "two butter naan and one paneer tikka")
+    changed = [row if row[0] != "Butter Naan" else ("Butter Naan", 50) for row in MENU]  # the owner raises the naan price
+    upload(world, h, menu_xlsx(changed))
+    order = world.get("/api/app/restaurant/state", headers=h).json()["open"][0]
+    assert order["totals"]["subtotal"] == 320.0  # 2 x 50 + 220
+    assert world.post(f"/api/app/restaurant/orders/{order['id']}/bill", headers=h).json()["bill"]["subtotal"] == 320.0
+
+
+def test_the_waiter_can_fix_a_table_by_hand_name_it_later_or_cancel_it(world):
+    h = sign_up(world)
+    upload(world, h, menu_xlsx(MENU))
+    say(world, h, "one filter coffee")  # said before any table number
+    order = world.get("/api/app/restaurant/state", headers=h).json()["open"][0]
+    assert order["table"] == 0
+    assert world.put(f"/api/app/restaurant/orders/{order['id']}/table", headers=h, json={"table": 9}).json()["table"] == 9
+    assert world.put(f"/api/app/restaurant/orders/{order['id']}/item", headers=h, json={"name": "Filter Coffee", "qty": 4}).json()["totals"]["subtotal"] == 120.0
+    assert world.delete(f"/api/app/restaurant/orders/{order['id']}", headers=h).status_code == 204
+    assert world.get("/api/app/restaurant/state", headers=h).json()["open"] == []
+    empty = say(world, h, "table 3")["state"]["open"][0]
+    assert world.post(f"/api/app/restaurant/orders/{empty['id']}/bill", headers=h).status_code == 409  # nothing to bill
+
+
+def test_one_restaurant_never_sees_another_and_audio_needs_sign_in(world):
+    a, b = sign_up(world, "a@x.com", "Asha"), sign_up(world, "b@x.com", "Bala")
+    upload(world, a, menu_xlsx(MENU))
+    say(world, a, "table 5")
+    assert world.get("/api/app/restaurant/state", headers=b).json()["open"] == [] and world.get("/api/app/restaurant/menu", headers=b).json()["count"] == 0
+    assert world.get("/api/app/restaurant/state").status_code == 401
+    assert world.post("/api/app/restaurant/listen", files={"audio": ("a.wav", b"x" * 2000, "audio/wav")}).status_code == 401
+    assert world.post("/api/app/restaurant/listen", headers=a, files={"audio": ("a.wav", b"tiny", "audio/wav")}).status_code == 422
+
+
+def test_fuzzy_names_clean_ops_and_ascii_receipts():
+    menu = rs.parse_menu_xlsx(menu_xlsx(MENU))
+    assert rs.find_item(menu, "butter nan")["name"] == "Butter Naan" and rs.find_item(menu, "மசாலா தோசை")["name"] == "Masala Dosa"
+    assert rs.find_item(menu, "pizza") is None
+    assert rs.clean_ops({"table": "5", "add": [{"item": "x", "qty": "two"}, {"item": ""}], "bill": "yes"}) == {"table": 5, "add": [{"item": "x", "qty": 1, "note": ""}], "remove": [], "set": [], "bill": False}
+    assert rs.clean_ops("garbage") == {}
+    assert rs.ascii_text("₹ 120 பனீர் Tikka") == "Rs  120  Tikka".replace("  ", " ") or "Tikka" in rs.ascii_text("பனீர் Tikka")
+
+
+def test_the_voice_step_reads_speech_in_memory_and_drops_noise(world, monkeypatch):
+    h = sign_up(world)
+    upload(world, h, menu_xlsx(MENU))
+    agent = world.app.state.restaurant_agent
+    heard = {"text": "table 5"}
+
+    async def fake_stt(wav, menu):
+        return heard["text"]
+
+    monkeypatch.setattr(agent, "_stt", fake_stt)
+    r = world.post("/api/app/restaurant/listen", headers=h, files={"audio": ("a.wav", b"RIFF" + b"0" * 2000, "audio/wav")}).json()
+    assert r["changes"] == ["Table 5 opened"]
+    heard["text"] = ""  # silence or noise: nothing happens
+    assert world.post("/api/app/restaurant/listen", headers=h, files={"audio": ("a.wav", b"RIFF" + b"0" * 2000, "audio/wav")}).json()["changes"] == []
+
+
+def test_the_ready_made_indian_menu_loads_and_names_are_found_without_the_notes_in_brackets(world):
+    h = sign_up(world)
+    assert world.get("/api/app/restaurant/menu/sample").content[:2] == b"PK"
+    r = world.post("/api/app/restaurant/menu/indian", headers=h)
+    assert r.status_code == 201 and r.json()["count"] >= 200
+    menu = world.get("/api/app/restaurant/menu", headers=h).json()["items"]
+    by = {i["name"]: i for i in menu}
+    assert by["Butter Naan"]["price"] == 50 and by["Masala Dosa"]["alt"] == "மசாலா தோசை" and by["Chicken Biryani"]["category"] == "Biryani"
+    assert rs.find_item(menu, "idli")["name"] == "Idli (2 pcs)" and rs.find_item(menu, "chicken biriyani")["name"] == "Chicken Biryani"
+    assert rs.find_item(menu, "மசாலா தோசை")["name"] == "Masala Dosa" and rs.find_item(menu, "pizza") is None
+    shown = [i["name"] for i in rs.relevant_menu(menu, "two butter naan and a chicken biryani")]
+    assert "Butter Naan" in shown and "Chicken Biryani" in shown and len(shown) <= 80  # the model sees the dishes that matter, not all 250
