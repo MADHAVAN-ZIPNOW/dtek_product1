@@ -145,7 +145,7 @@ def test_every_call_adds_rows_to_the_same_excel_but_gets_its_own_word_and_powerp
     first, second = (client.get(f"/api/app/calls/{i}/file/xlsx", headers=h) for i in ids)
     assert first.content == second.content  # asked from either call, it is the same single file
     assert load_workbook(io.BytesIO(second.content))["Call Log"].max_row == 7  # header + 3 rows per call, nothing overwritten
-    assert load_workbook(io.BytesIO(second.content)).sheetnames == ["Call Log"]
+    assert load_workbook(io.BytesIO(second.content)).sheetnames[0] == "Call Log"  # plus a Conversation sheet in the same file
     for i in ids:  # each call still has its own Word and PowerPoint
         assert client.get(f"/api/app/calls/{i}/file/docx", headers=h).content[:2] == b"PK"
         assert client.get(f"/api/app/calls/{i}/file/pptx", headers=h).content[:2] == b"PK"
@@ -350,7 +350,7 @@ def test_the_powerpoint_is_colourful_and_has_the_conversation(world):
     fills = {str(sh.fill.fore_color.rgb) for sl in deck.slides for sh in sl.shapes if sh.shape_type == 1 and sh.fill.type == 1}
     assert {"8B5CF6", "2FBF55", "FF8A00", "2F7DFF"} <= fills  # a different colour for ideas, decisions, actions and key points
     words = " ".join(sh.text_frame.text for sl in deck.slides for sh in sl.shapes if sh.has_text_frame)
-    assert "Quote and budget" in words and "Send the quote" in words and "Ravi: Yes, budget approved." in words
+    assert "Quote and budget" in words and "Send the quote" in words and "Ravi  Yes, budget approved." in words  # the speaker, then what they said
 
 
 def test_the_word_file_names_who_said_what(world):
@@ -358,8 +358,10 @@ def test_the_word_file_names_who_said_what(world):
 
     call = {"title": "T", "summary": "S", "contact_name": "Ravi", "owner_name": "Madhavan", "started_at": "2026-11-28T10:00:00", "rows": [],
             "dialogue": [{"speaker": "Madhavan", "text": "Hello Ravi"}, {"speaker": "Ravi", "text": "Hello"}]}
-    text = "\n".join(p.text for p in Document(io.BytesIO(call_files.build_docx(call))).paragraphs)
-    assert "Between Madhavan and Ravi" in text and "Madhavan: Hello Ravi" in text and "Ravi: Hello" in text
+    doc = Document(io.BytesIO(call_files.build_docx(call)))
+    assert "Between Madhavan and Ravi" in "\n".join(p.text for p in doc.paragraphs)
+    rows = [[c.text for c in r.cells] for t in doc.tables for r in t.rows]
+    assert ["Madhavan", "Hello Ravi"] in rows and ["Ravi", "Hello"] in rows  # the conversation table: who, then what was said
 
 
 def test_the_conversation_step_keeps_english_words_english_and_names_the_speakers(world):
@@ -396,10 +398,11 @@ def test_a_speaker_split_that_drops_words_keeps_what_was_said(world):
 
     from docx import Document
 
-    text = "\n".join(p.text for p in Document(io.BytesIO(call_files.build_docx(
+    doc = Document(io.BytesIO(call_files.build_docx(
         {"title": "T", "summary": "S", "contact_name": "Ravi", "owner_name": "M", "started_at": "2026-11-28T10:00:00", "rows": [],
-         "dialogue": [{"speaker": "M", "text": "Hi"}, {"speaker": "", "text": said}]}))).paragraphs)
-    assert ": " + said not in text and said in text  # a turn without a name has no stray "name:" in front
+         "dialogue": [{"speaker": "M", "text": "Hi"}, {"speaker": "", "text": said}]})))
+    rows = [[c.text for c in r.cells] for t in doc.tables for r in t.rows]
+    assert ["-", said] in rows  # a turn without a name keeps every word, with a dash instead of a name
 
 
 def test_each_person_gets_their_own_excel_and_the_same_person_never_gets_a_second_one(world):
@@ -461,3 +464,37 @@ def test_saying_who_a_whatsapp_voice_message_was_with_moves_it_to_that_persons_e
     assert "WhatsApp audio" in {appa.cell(r, 14).value for r in range(2, appa.max_row + 1)}
     assert appa.cell(1, 15).value == "ID" and appa.column_dimensions["O"].hidden
     assert client.get("/api/app/calls", headers=h).json()[0]["contact_name"] in ("Appa",)
+
+
+def _talk(n=40):
+    return [{"speaker": "Madhavan" if i % 2 == 0 else "Appa", "text": f"Turn {i}: " + "this is what was said in the call, word for word. " * (1 + i % 4)} for i in range(n)]
+
+
+def test_word_powerpoint_and_excel_all_carry_the_whole_conversation_with_who_said_what():
+    from app.services import call_files
+    from docx import Document
+    from pptx import Presentation
+    call = {"id": "abc", "owner_name": "Madhavan", "contact_name": "Appa", "phone": "+919626051422", "started_at": "2026-11-30T14:30:00+00:00", "duration": 125,
+            "title": "Alarm system", "summary": "S", "rows": [], "dialogue": _talk(), "lines": [{"text": "x"}]}
+    doc = Document(io.BytesIO(call_files.build_docx(call)))
+    text = " ".join(c.text for t in doc.tables for r in t.rows for c in r.cells)
+    assert "Turn 0:" in text and "Turn 39:" in text and "Madhavan" in text and "Appa" in text  # every turn, with the speaker
+    assert any(p.text.startswith("Conversation (40 turns)") for p in doc.paragraphs)
+    deck = Presentation(io.BytesIO(call_files.build_pptx(call)))
+    words = " ".join(sh.text_frame.text for sl in deck.slides for sh in sl.shapes if sh.has_text_frame)
+    assert "Turn 0:" in words and "Turn 39:" in words and len(deck.slides) > 5  # all turns, spread over several slides
+    wb = load_workbook(io.BytesIO(call_files.append_to_log(None, call)))
+    cs = wb["Conversation"]
+    assert cs.max_row == 41 and cs.cell(2, 5).value == "Madhavan" and cs.cell(3, 5).value == "Appa" and "Turn 39:" in cs.cell(41, 6).value
+    assert wb["Call Log"].max_row == 2
+    assert load_workbook(io.BytesIO(call_files.remove_call(call_files.append_to_log(None, call), "abc")))["Conversation"].max_row == 1  # a moved call takes its conversation along
+
+
+def test_a_call_whose_speakers_could_not_be_told_apart_still_shows_every_word():
+    from app.services import call_files
+    from docx import Document
+    call = {"id": "z", "owner_name": "Me", "started_at": "2026-11-30T14:30:00+00:00", "title": "T", "summary": "S", "rows": [],
+            "dialogue": [{"speaker": "", "text": "first part"}, {"speaker": "", "text": "second part"}], "lines": []}
+    doc = Document(io.BytesIO(call_files.build_docx(call)))
+    assert "second part" in " ".join(c.text for t in doc.tables for r in t.rows for c in r.cells)
+    assert load_workbook(io.BytesIO(call_files.append_to_log(None, call)))["Conversation"].max_row == 3

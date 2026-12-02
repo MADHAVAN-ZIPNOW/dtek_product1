@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import quote
 
 from docx import Document
-from docx.shared import Pt, RGBColor
+from docx.shared import Inches, Pt, RGBColor
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from pptx import Presentation
@@ -119,6 +119,22 @@ LOG_WIDTHS = (12, 8, 22, 16, 34, 60, 14, 10, 34, 34, 16, 14, 14, 16)
 
 
 ID_COL = 15
+CONV_SHEET = "Conversation"
+CONV_HEADERS = ["Date", "Time", "Contact", "Via", "Speaker", "Said", "ID"]
+CONV_WIDTHS = (12, 8, 22, 16, 22, 100, 4)
+
+
+def turns_of(call: dict[str, Any]) -> list[tuple[str, str]]:
+    """The whole conversation as (speaker, words), in order. When the speakers could not be told apart the words are still all there, with no name."""
+    dialogue = [(str(t.get("speaker") or ""), str(t.get("text") or "").strip()) for t in (call.get("dialogue") or [])]
+    if not any(text for _, text in dialogue):
+        dialogue = [("", str(ln.get("text") or "").strip()) for ln in (call.get("lines") or [])]
+    return [(sp, text) for sp, text in dialogue if text]
+
+
+def _speaker_kind(call: dict[str, Any], speaker: str) -> str:
+    me = (call.get("owner_name") or "Me").strip().lower()
+    return "" if not speaker else ("me" if speaker.strip().lower() in (me, "me") else "them")
 
 
 def remove_call(existing: bytes, call_id: str) -> bytes:
@@ -128,6 +144,11 @@ def remove_call(existing: bytes, call_id: str) -> bytes:
     for i in range(ws.max_row, 1, -1):
         if call_id and ws.cell(i, ID_COL).value == call_id:
             ws.delete_rows(i)
+    if CONV_SHEET in wb.sheetnames:
+        cs = wb[CONV_SHEET]
+        for i in range(cs.max_row, 1, -1):
+            if call_id and cs.cell(i, 7).value == call_id:
+                cs.delete_rows(i)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -169,6 +190,26 @@ def append_to_log(existing: bytes | None, call: dict[str, Any]) -> bytes:
         ws.cell(ws.max_row, ID_COL, call.get("id") or "")
         for c in ws[ws.max_row]:
             c.alignment, c.font = Alignment(wrap_text=True, vertical="top"), Font(name=FONT)
+    turns = turns_of(call)
+    if turns:  # every word of the conversation, one row per turn, on its own sheet of the same file
+        if CONV_SHEET in wb.sheetnames:
+            cs = wb[CONV_SHEET]
+        else:
+            cs = wb.create_sheet(CONV_SHEET)
+            cs.append(CONV_HEADERS)
+            for c in cs[1]:
+                c.font, c.fill = Font(bold=True, color="FFFFFF", name=FONT), PatternFill("solid", fgColor=BLUE)
+                c.alignment = Alignment(vertical="center", wrap_text=True)
+            for col, width in zip("ABCDEFG", CONV_WIDTHS):
+                cs.column_dimensions[col].width = width
+            cs.column_dimensions["G"].hidden = True
+            cs.freeze_panes = "A2"
+        tint = {"me": "E6F1FD", "them": "F1ECFD", "": "F3F3F3"}
+        for speaker, words in turns:
+            cs.append([date, clock, contact or phone, via_text(call), speaker or "(not told apart)", words, call.get("id") or ""])
+            fill = PatternFill("solid", fgColor=tint[_speaker_kind(call, speaker)])
+            for c in cs[cs.max_row]:
+                c.alignment, c.font, c.fill = Alignment(wrap_text=True, vertical="top"), Font(name=FONT, bold=(c.column == 5)), fill
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -179,19 +220,74 @@ def _style(doc: Document) -> None:
     st.font.name, st.font.size = FONT, Pt(11)
 
 
+def _shade(cell, fill: str) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    pr = cell._tc.get_or_add_tcPr()
+    shd = OxmlElement("w:shd")
+    shd.set(qn("w:val"), "clear")
+    shd.set(qn("w:color"), "auto")
+    shd.set(qn("w:fill"), fill)
+    pr.append(shd)
+
+
+def _length(seconds: int) -> str:
+    seconds = int(seconds or 0)
+    return f"{seconds // 60} min {seconds % 60:02d} s" if seconds >= 60 else (f"{seconds} s" if seconds else "")
+
+
+def _conversation_docx(doc: Document, call: dict[str, Any]) -> None:
+    """Every turn of the conversation in a two-column table: who, and what they said. Rows are tinted per person."""
+    turns = turns_of(call)
+    doc.add_heading(f"Conversation ({len(turns)} turns)" if turns else "Conversation", 1)
+    if not turns:
+        doc.add_paragraph("No speech could be read from this recording.").runs[0].italic = True
+        return
+    if not any(sp for sp, _ in turns):
+        note = "The speakers could not be told apart, so the words are shown in order."
+    else:
+        note = "Who said what is worked out from the words, because the recording is a single channel. A few turns may be attributed to the wrong person."
+    doc.add_paragraph(note).runs[0].italic = True
+    table = doc.add_table(rows=0, cols=2)
+    table.style = "Table Grid"
+    table.autofit = False
+    tint = {"me": "E6F1FD", "them": "F1ECFD", "": "F3F3F3"}
+    for sp, words in turns:
+        a, b = table.add_row().cells
+        a.width, b.width = Inches(1.45), Inches(5.35)
+        a.text, b.text = "", ""
+        ra = a.paragraphs[0].add_run(sp or "-")
+        ra.bold, ra.font.name = True, FONT
+        rb = b.paragraphs[0].add_run(words)
+        rb.font.name = FONT
+        fill = tint[_speaker_kind(call, sp)]
+        _shade(a, fill)
+        _shade(b, fill)
+
+
 def build_docx(call: dict[str, Any]) -> bytes:
     doc = Document()
     _style(doc)
     h = doc.add_heading(_title(call), 0)
     for r in h.runs:
         r.font.name, r.font.color.rgb = FONT, RGBColor(0x00, 0x78, 0xD4)
-    meta = doc.add_paragraph(f"With: {_who(call)}    Date: {' '.join(when_text(call)).strip()}    "
-                             f"Via: {via_text(call)}    Direction: {call.get('direction', '')}")
-    meta.runs[0].italic = True
+    date_text, clock_text = when_text(call)
+    facts = [("With", _who(call)), ("Date", date_text), ("Time", clock_text), ("Via", via_text(call)), ("Direction", call.get("direction") or ""), ("Length", _length(call.get("duration")))]
+    facts = [(k, v) for k, v in facts if v]
+    meta = doc.add_table(rows=2, cols=len(facts))
+    meta.style = "Table Grid"
+    for i, (k, v) in enumerate(facts):
+        top, bottom = meta.rows[0].cells[i], meta.rows[1].cells[i]
+        top.text, bottom.text = "", ""
+        r = top.paragraphs[0].add_run(k)
+        r.bold, r.font.color.rgb, r.font.size, r.font.name = True, RGBColor(0xFF, 0xFF, 0xFF), Pt(9), FONT
+        _shade(top, BLUE)
+        bottom.paragraphs[0].add_run(v).font.name = FONT
     doc.add_heading("Summary", 1)
     doc.add_paragraph(call.get("summary") or "")
     me, them = call.get("owner_name") or "Me", call.get("contact_name") or call.get("phone") or "The other person"
     doc.add_paragraph(f"Between {me} and {them}.").runs[0].italic = True
+    _conversation_docx(doc, call)  # the conversation comes right after the summary
     sec = sections(call.get("rows") or [])
     for key, name in (("ideas", "Ideas"), ("decisions", "Decisions")):
         if sec[key]:
@@ -220,16 +316,6 @@ def build_docx(call: dict[str, Any]) -> bytes:
     if unread >= 20:  # be honest about what the notes are built on
         gap = doc.add_paragraph(f"Note: about {unread} seconds of the recording had no readable speech (silence, noise or unclear audio), so something said then may be missing.")
         gap.runs[0].italic = True
-    dialogue = call.get("dialogue") or []
-    if dialogue and any(t.get("speaker") for t in dialogue):
-        doc.add_heading("Conversation", 1)
-        note = doc.add_paragraph("Who said what is worked out from the words, because the recording is a single channel. A few turns may be attributed to the wrong person.")
-        note.runs[0].italic = True
-        for t in dialogue:
-            p = doc.add_paragraph()
-            if t.get("speaker"):
-                p.add_run(f"{t.get('speaker')}: ").bold = True
-            p.add_run(t.get("text", ""))
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
@@ -339,18 +425,56 @@ def build_pptx(call: dict[str, Any]) -> bytes:
                        " | ".join(x for x in (r.get("owner"), ("by " + r["due_date"]) if r.get("due_date") else "", r.get("priority")) if x)) for r in sec["actions"]])
     cards("points", [(r.get("topic") or "", r.get("summary") or "") for r in sec["points"]])
 
-    # 4. the conversation as chat bubbles (who said what)
-    dialogue = [t for t in (call.get("dialogue") or []) if t.get("speaker")]
-    if dialogue:
-        for page in range(0, min(len(dialogue), 18), 6):
+    # 4. the whole conversation as chat bubbles (who said what), as many slides as it needs
+    turns = turns_of(call)
+    if turns:
+        per_line = 74  # characters that fit on one line of a bubble
+        pieces: list[tuple[str, str]] = []
+        for sp, words in turns:  # a very long turn is cut at word ends so it can run over to the next slide
+            words = " ".join(words.split())
+            while len(words) > 520:
+                cut = words.rfind(" ", 0, 520)
+                cut = cut if cut > 200 else 520
+                pieces.append((sp, words[:cut]))
+                words = words[cut:].strip()
+            pieces.append((sp, words))
+        pages: list[list[tuple[str, str, float]]] = [[]]
+        used = 0.0
+        for sp, words in pieces:
+            lines = max(1, -(-len(words) // per_line))
+            h = 0.5 + 0.23 * lines
+            if used + h > 5.55 and pages[-1]:
+                pages.append([])
+                used = 0.0
+            pages[-1].append((sp, words, h))
+            used += h + 0.1
+        for n, page in enumerate(pages[:30], 1):
             sl = slide("EEF2FF")
-            box(sl, 0, 0, 13.333, 1.35, "22D3EE", shape=MSO_SHAPE.RECTANGLE)
-            text(sl, 0.6, 0.25, 12, 0.9, "Conversation", 36, "0A1536", True, anchor=MSO_ANCHOR.MIDDLE)
-            for i, t in enumerate(dialogue[page:page + 6]):
-                mine_turn = t["speaker"] == me
-                x, y = (6.0 if mine_turn else 0.6), 1.6 + i * 0.93
-                box(sl, x, y, 6.7, 0.82, "2F7DFF" if mine_turn else "8B5CF6")
-                text(sl, x + 0.1, y, 6.5, 0.82, f"{t['speaker']}: {clip(t['text'], 110)}", 13, "FFFFFF", False, anchor=MSO_ANCHOR.MIDDLE)
+            box(sl, 0, 0, 13.333, 1.2, "22D3EE", shape=MSO_SHAPE.RECTANGLE)
+            text(sl, 0.6, 0.15, 12, 0.9, "Conversation" + (f"  ({n}/{len(pages)})" if len(pages) > 1 else ""), 34, "0A1536", True, anchor=MSO_ANCHOR.MIDDLE)
+            y = 1.4
+            for sp, words, h in page:
+                kind = _speaker_kind(call, sp)
+                x, w, fill = (6.2, 6.5, "2F7DFF") if kind == "me" else (0.6, 6.5, "8B5CF6") if kind == "them" else (0.6, 12.1, "5B6B8C")
+                box(sl, x, y, w, h, fill)
+                tb = sl.shapes.add_textbox(Inches(x + 0.1), Inches(y), Inches(w - 0.2), Inches(h))
+                tf = tb.text_frame
+                tf.word_wrap = True
+                tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+                p = tf.paragraphs[0]
+                if sp:
+                    r1 = p.add_run()
+                    r1.text = sp + "  "
+                    r1.font.name, r1.font.size, r1.font.bold = FONT, PPt(12), True
+                    r1.font.color.rgb = _rgb("DCEBFF")
+                r2 = p.add_run()
+                r2.text = words
+                r2.font.name, r2.font.size = FONT, PPt(14)
+                r2.font.color.rgb = _rgb("FFFFFF")
+                y += h + 0.1
+        if len(pages) > 30:
+            sl = slide("EEF2FF")
+            text(sl, 0.6, 3.0, 12, 1.2, "The rest of the conversation is in the Word file.", 28, INK, True, PP_ALIGN.CENTER)
 
     # 5. closing
     s_end = slide(NAVY)
