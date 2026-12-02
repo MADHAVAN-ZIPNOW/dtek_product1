@@ -256,7 +256,11 @@ class MainActivity : Activity() {
                 Prefs.setWatching(this, on); Jobs.schedule(this); return "{}"
             }
             "setAutoSave" -> { Prefs.setAutoSave(this, a.getBoolean("on")); return "{}" }
-            "syncNow" -> return JSONObject().put("message", Uploader.run(this, true)).toString()
+            "syncNow" -> {
+                val msg = Uploader.run(this, true)
+                val wa = try { FolderWatcher.pollOnce(this) } catch (e: Exception) { 0 }
+                return JSONObject().put("message", msg + if (wa > 0) " Sent $wa WhatsApp voice message${if (wa == 1) "" else "s"}." else "").toString()
+            }
             "pickFolder" -> {
                 val result = startForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
@@ -343,7 +347,7 @@ class MainActivity : Activity() {
                 }
                 return "{}"
             }
-            "diagnose" -> return Uploader.diagnose(this).toString()
+            "diagnose" -> return Uploader.diagnose(this).put("wa", FolderWatcher.waDiagnose(this)).toString()
             "setAllAudio" -> { Prefs.setAllAudio(this, a.getBoolean("on")); return "{}" }
             "checkUpdate" -> return Updater.check(this).toString()
             "installUpdate" -> {

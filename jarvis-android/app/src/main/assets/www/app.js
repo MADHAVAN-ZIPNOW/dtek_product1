@@ -504,9 +504,15 @@ async function troubleshoot() {
   if (d.files.length && !newCall && newOther) tips.push("Your phone saved a new recording, but its name or folder does not look like a call recording. Turn on \"Treat every new voice recording as a call\" below, then make another call.");
   if (d.files.length && !d.files.some((f) => f.newer)) tips.push("No audio file has been saved since you started. Make a call, wait for it to end, then press Check now. If nothing appears, your call recorder is not switched on.");
   if (d.callsSinceStart === 0 && d.hasCallLog) tips.push("DTEK sees no calls since you started. Make a test call of 20 seconds or more.");
+  const wa = d.wa || {};
+  if (!wa.allowed) tips.push("WhatsApp voice messages: DTEK is not allowed to see WhatsApp's folder yet. In Settings tap Allow under 'WhatsApp voice messages: automatic' and switch on 'manage all files'.");
+  else if (!wa.count) tips.push(wa.whatsappMedia ? "WhatsApp voice messages: allowed, but no voice message file was found in WhatsApp's folders. Send a voice message, then press Check now." : "WhatsApp voice messages: allowed, but this phone has no WhatsApp media folder where DTEK looks. Send me the report below.");
+  else if (!(wa.newest || []).some((f) => f.newer)) tips.push("WhatsApp voice messages: only voice messages from after you allowed it are used. Send a new one, wait 10 seconds, then press Check now.");
   if (!tips.length && d.pending) tips.push("Your notes are being made. This takes a minute or two.");
   if (!tips.length) tips.push("Everything looks fine. If a call was recorded, press Check now.");
-  const report = `DTEK ${cfg.brand} ${cfg.model} Android ${d.sdk}\nwatching=${d.watching} allAudio=${d.allAudio} audioPerm=${d.hasAudioPermission} callLog=${d.hasCallLog}\nuploaded=${d.uploaded} pending=${d.pending} callsSinceStart=${d.callsSinceStart}\nlast check: ${d.lastRun}\n` + d.files.map((f) => `${f.path}/${f.name} ${f.size}B ${ago(f.added)} call=${f.call} new=${f.newer}`).join("\n");
+  const waAge = (s) => (s < 90 ? s + " s" : s < 5400 ? Math.round(s / 60) + " min" : Math.round(s / 3600) + " h") + " ago";
+  const waLines = (wa.checked || []).map((p) => `${p.found ? "found" : "missing"}: ${p.path}`).join("\n") + "\n" + (wa.newest || []).map((f) => `${f.name} ${f.size}B ${waAge(f.age)} sent=${f.sent} new=${f.newer} uploaded=${f.uploaded}`).join("\n");
+  const report = `WhatsApp: allowed=${wa.allowed} files=${wa.count} baselineSet=${!!wa.baseline}\n${waLines}\n` + `DTEK ${cfg.brand} ${cfg.model} Android ${d.sdk}\nwatching=${d.watching} allAudio=${d.allAudio} audioPerm=${d.hasAudioPermission} callLog=${d.hasCallLog}\nuploaded=${d.uploaded} pending=${d.pending} callsSinceStart=${d.callsSinceStart}\nlast check: ${d.lastRun}\n` + d.files.map((f) => `${f.path}/${f.name} ${f.size}B ${ago(f.added)} call=${f.call} new=${f.newer}`).join("\n");
   const s = document.createElement("div");
   s.className = "sheet";
   s.innerHTML = `<div class="panel"><div class="grab"></div><h2>Why is nothing showing?</h2>
@@ -515,6 +521,9 @@ async function troubleshoot() {
       <div class="item">Permissions<small>${d.hasAudioPermission ? "✓" : "✗"} audio files · ${d.hasCallLog ? "✓" : "✗"} call log</small></div>
       <div class="item">Notes are ${d.watching ? "on" : "off"}<small>Last check: ${esc(d.lastRun || "not yet")}</small></div>
       <div class="item">Calls since you started: ${d.callsSinceStart}<small>Recordings sent: ${d.uploaded} · being made: ${d.pending}</small></div></div>
+    <div class="sec"><h3>WhatsApp voice messages</h3>
+      <div class="item">${wa.allowed ? "✓ allowed" : "✗ not allowed"} · ${wa.count || 0} voice message file${wa.count === 1 ? "" : "s"} found<small>${(wa.checked || []).filter((p) => p.found).length} of ${(wa.checked || []).length} WhatsApp folders exist on this phone</small></div>
+      ${(wa.newest || []).map((f) => `<div class="item">${esc(f.name)}<small>${waAge(f.age)} · ${f.sent ? "sent" : "received"} · ${f.uploaded ? "✓ sent for notes" : f.newer ? "waiting to be sent" : "older than when you allowed it"}</small></div>`).join("")}</div>
     <div class="sec"><h3>Newest audio on your phone</h3>${d.files.length ? d.files.map((f) => `<div class="item">${esc(f.name)}<small>${esc(f.path)} · ${ago(f.added)} · ${f.call ? "✓ matches a call" : "not matched to a call"}${f.newer ? "" : " · older than your start"}</small></div>`).join("") : `<div class="item faint">None.</div>`}</div>
     <div class="sec"><div class="setrow"><div class="t"><b>Treat every new voice recording as a call</b><small>Use this if your recorder saves under an unusual name. It will also send other voice recordings you make.</small></div><button class="switch ${d.allAudio ? "on" : ""}" id="tAll" aria-label="Treat every new recording as a call"></button></div></div>
     <div class="row" style="margin-top:12px"><button class="btn" id="dgSync">Check now</button><button class="btn ghost" id="dgCopy">Copy report</button></div></div>`;

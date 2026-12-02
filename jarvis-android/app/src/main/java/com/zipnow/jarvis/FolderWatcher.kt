@@ -122,12 +122,33 @@ object FolderWatcher {
     fun waAutoAllowed(c: Context): Boolean =
         if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager() else c.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
+    private val WA_PATHS = listOf(
+        "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes", "Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Voice Notes",
+        "WhatsApp/Media/WhatsApp Voice Notes", "WhatsApp Business/Media/WhatsApp Business Voice Notes",
+    )
+
     private fun waRoots(): List<File> {
         val base = Environment.getExternalStorageDirectory()
-        return listOf(
-            "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes", "Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Voice Notes",
-            "WhatsApp/Media/WhatsApp Voice Notes", "WhatsApp Business/Media/WhatsApp Business Voice Notes",
-        ).map { File(base, it) }.filter { it.isDirectory }
+        return WA_PATHS.map { File(base, it) }.filter { it.isDirectory }
+    }
+
+    /** What the automatic WhatsApp pick-up can see, for the "Why is nothing showing?" screen. */
+    fun waDiagnose(c: Context): JSONObject {
+        val base = Environment.getExternalStorageDirectory()
+        val o = JSONObject().put("allowed", waAutoAllowed(c)).put("baseline", Prefs.waAutoBaseline(c))
+            .put("whatsappMedia", File(base, "Android/media/com.whatsapp").isDirectory || File(base, "WhatsApp").isDirectory)
+        val checked = org.json.JSONArray()
+        WA_PATHS.forEach { checked.put(JSONObject().put("path", it).put("found", File(base, it).isDirectory)) }
+        o.put("checked", checked)
+        val files = ArrayList<Pair<File, Boolean>>()
+        try { waRoots().forEach { walkFiles(it, 0, false, files) } } catch (e: Exception) { /* listed below as none */ }
+        val done = Prefs.uploadedDocs(c)
+        val newest = org.json.JSONArray()
+        files.sortedByDescending { it.first.lastModified() }.take(5).forEach { (f, sent) ->
+            newest.put(JSONObject().put("name", f.name).put("age", System.currentTimeMillis() / 1000 - f.lastModified() / 1000).put("size", f.length()).put("sent", sent)
+                .put("newer", f.lastModified() / 1000 > Prefs.waAutoBaseline(c)).put("uploaded", done.contains(f.path + "|" + f.lastModified())))
+        }
+        return o.put("count", files.size).put("newest", newest)
     }
 
     private fun walkFiles(dir: File, depth: Int, sent: Boolean, out: MutableList<Pair<File, Boolean>>) {
