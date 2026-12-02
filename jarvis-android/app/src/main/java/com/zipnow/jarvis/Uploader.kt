@@ -269,7 +269,7 @@ object Uploader {
         return finished
     }
 
-    /** Word and PowerPoint: a new file for every call, named with its date, time and the person. Excel: the one log file, replaced with the newest copy. */
+    /** Word and PowerPoint: a new file for every call, named with its date, time and the person. Excel: one file per person ("DTEK Call Log - Name"), replaced with its newest copy. */
     fun saveFiles(c: Context, callId: String, title: String, startedAt: String, who: String) {
         val stamp = try {
             java.time.ZonedDateTime.parse(startedAt).withZoneSameInstant(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HHmm"))
@@ -281,7 +281,7 @@ object Uploader {
             "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         )) {
             val bytes = Api.download(c, "/api/app/calls/$callId/file/$kind") ?: continue
-            if (kind == "xlsx") Files.save(c, "${Files.LOG_NAME}.xlsx", mime, bytes, replace = true) else Files.save(c, "$base.$kind", mime, bytes)
+            if (kind == "xlsx") Files.save(c, Files.readable("${Files.LOG_NAME} - ${who.ifEmpty { "Unknown contact" }}") + ".xlsx", mime, bytes, replace = true) else Files.save(c, "$base.$kind", mime, bytes)
         }
     }
 

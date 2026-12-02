@@ -156,7 +156,7 @@ def test_a_whatsapp_voice_message_goes_into_the_same_excel_with_via_and_date(wor
     h = sign_up(client)
     first = client.post("/api/app/calls", headers=h, files=audio(), data={"contact_name": "Ravi", "started_at": "2026-11-28T10:00:00"}).json()["id"]
     wait_done(client, h, first)
-    second = client.post("/api/app/calls", headers=h, files=audio("voice.opus", b"x"), data={"source": "whatsapp", "direction": "received", "started_at": "2026-11-29T08:00:00"}).json()["id"]
+    second = client.post("/api/app/calls", headers=h, files=audio("voice.opus", b"x"), data={"source": "whatsapp", "direction": "received", "contact_name": "Ravi", "started_at": "2026-11-29T08:00:00"}).json()["id"]
     done = wait_done(client, h, second)
     assert done["source"] == "whatsapp"
     ws = load_workbook(io.BytesIO(client.get(f"/api/app/calls/{second}/file/xlsx", headers=h).content))["Call Log"]
@@ -400,3 +400,41 @@ def test_a_speaker_split_that_drops_words_keeps_what_was_said(world):
         {"title": "T", "summary": "S", "contact_name": "Ravi", "owner_name": "M", "started_at": "2026-11-28T10:00:00", "rows": [],
          "dialogue": [{"speaker": "M", "text": "Hi"}, {"speaker": "", "text": said}]}))).paragraphs)
     assert ": " + said not in text and said in text  # a turn without a name has no stray "name:" in front
+
+
+def test_each_person_gets_their_own_excel_and_the_same_person_never_gets_a_second_one(world):
+    client, _, _ = world
+    h = sign_up(client)
+    ids = {}
+    for who, phone in (("Appa", "+91 96260 51422"), ("Akka", ""), ("Appa 💙", "096260 51422")):  # the third is Appa again: same number, other spelling
+        r = client.post("/api/app/calls", headers=h, files=audio(), data={"contact_name": who, "phone": phone, "started_at": "2026-11-28T10:00:00"}).json()["id"]
+        wait_done(client, h, r)
+        ids[who] = r
+
+    def sheet(cid):
+        r = client.get(f"/api/app/calls/{cid}/file/xlsx", headers=h)
+        return load_workbook(io.BytesIO(r.content))["Call Log"], r.headers["content-disposition"]
+
+    appa, name = sheet(ids["Appa"])
+    akka, akka_name = sheet(ids["Akka"])
+    assert "Appa" in name and "Akka" in akka_name
+    assert appa.max_row == 7 and akka.max_row == 4  # Appa: header + 2 calls x 3 rows; Akka: header + 1 call
+    assert {appa.cell(r, 3).value for r in range(2, appa.max_row + 1)} == {"Appa", "Appa 💙"} or all("Appa" in str(appa.cell(r, 3).value) for r in range(2, appa.max_row + 1))
+    assert all(akka.cell(r, 3).value == "Akka" for r in range(2, akka.max_row + 1))
+
+
+def test_a_person_starts_with_their_rows_from_the_old_single_file():
+    from app.services import call_files
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Call Log"
+    ws.append(call_files.LOG_HEADERS[:-1])
+    ws.append(["2026-11-01", "10:00", "Appa", "+919626051422", "Old topic"])
+    ws.append(["2026-11-02", "11:00", "Akka", "+919943056350", "Other person"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    seeded = call_files.seed_from_master(buf.getvalue(), {"contact_name": "Appa", "phone": "9626051422"})
+    out = load_workbook(io.BytesIO(seeded))["Call Log"]
+    assert out.max_row == 2 and out.cell(2, 5).value == "Old topic"  # only Appa's row came over
+    assert call_files.seed_from_master(buf.getvalue(), {"contact_name": "Someone new"}) is None

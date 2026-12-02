@@ -162,22 +162,32 @@ class CallStore:
                 n += 1
         return n
 
-    def append_to_log(self, user_id: str, call: dict[str, Any]) -> None:
-        """Adds this call's rows to the person's one Excel file (made the first time)."""
-        key = f"{self._prefix(user_id)}call-log.xlsx.enc"
-        raw = self._storage.get(key)
+    def _read(self, key: str) -> bytes | None:
         try:
-            current = self._fernet.decrypt(raw) if raw else None
-        except InvalidToken:
-            current = None
-        self._storage.put(key, self._fernet.encrypt(call_files.append_to_log(current, call)))
-
-    def get_log(self, user_id: str) -> bytes | None:
-        try:
-            raw = self._storage.get(f"{self._prefix(user_id)}call-log.xlsx.enc")
+            raw = self._storage.get(key)
             return self._fernet.decrypt(raw) if raw else None
         except InvalidToken:
             return None
+
+    def _log_key(self, user_id: str, call: dict[str, Any]) -> str:
+        return f"{self._prefix(user_id)}log/{call_files.contact_key(call)}.xlsx.enc"
+
+    def append_to_log(self, user_id: str, call: dict[str, Any]) -> None:
+        """Adds this call's rows to the Excel file of the person it was with (made the first time; never a new file for the same person)."""
+        key = self._log_key(user_id, call)
+        current = self._read(key)
+        if current is None:  # first time for this person: start from their rows in the old single file, if they are there
+            old = self._read(f"{self._prefix(user_id)}call-log.xlsx.enc")
+            current = call_files.seed_from_master(old, call) if old else None
+        self._storage.put(key, self._fernet.encrypt(call_files.append_to_log(current, call)))
+
+    def get_log(self, user_id: str, call: dict[str, Any] | None = None) -> bytes | None:
+        """The Excel file of the person this call was with."""
+        if call is not None:
+            data = self._read(self._log_key(user_id, call))
+            if data is not None:
+                return data
+        return self._read(f"{self._prefix(user_id)}call-log.xlsx.enc")
 
     def save_file(self, user_id: str, call_id: str, kind: str, data: bytes) -> None:
         self._storage.put(self._key(user_id, call_id, kind), self._fernet.encrypt(data))

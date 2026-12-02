@@ -1,1 +1,1 @@
-{"versionCode": 22, "versionName": "1.0.21", "notes": "Check now answers at once; WhatsApp voice messages are sent on the first look; the Calls list refreshes by itself.", "mandatory": false}
+{"versionCode": 23, "versionName": "1.0.22", "notes": "One Excel per person you talk to (DTEK Call Log - Name), kept and added to for the same person. Phone calls and WhatsApp audio both go in with a Via column.", "mandatory": false}

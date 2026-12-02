@@ -76,6 +76,43 @@ def when_text(call: dict[str, Any]) -> tuple[str, str]:
     return (dt.strftime("%Y-%m-%d"), dt.strftime("%H:%M")) if dt else ((call.get("started_at") or "")[:10], "")
 
 
+def contact_key(call: dict[str, Any]) -> str:
+    """Who this conversation was with, as a short stable key: the phone number if there is one (the same person under two names is still one person),
+    otherwise the name without emoji and spacing, otherwise "unknown"."""
+    digits = re.sub(r"\D", "", call.get("phone") or "")
+    if len(digits) >= 7:
+        return "p" + digits[-10:]
+    name = re.sub(r"[^\w]+", "", (call.get("contact_name") or "").lower(), flags=re.UNICODE)
+    return "n" + name[:40] if name else "unknown"
+
+
+def contact_label(call: dict[str, Any]) -> str:
+    """The person's name for the Excel file name: no emoji or characters Windows does not allow."""
+    name = re.sub(r"[^\w .\-]+", "", call.get("contact_name") or "", flags=re.UNICODE).strip()
+    return name[:40] or (call.get("phone") or "").strip()[:20] or "Unknown contact"
+
+
+def seed_from_master(master: bytes, call: dict[str, Any]) -> bytes | None:
+    """The old single file had everyone in it. When a person gets their own file for the first time, start it with that person's old rows (the old file is left as it is)."""
+    try:
+        wb = load_workbook(io.BytesIO(master))
+        ws = wb[LOG_SHEET] if LOG_SHEET in wb.sheetnames else wb.active
+        mine = 0
+        for i in range(ws.max_row, 1, -1):
+            who = {"contact_name": ws.cell(i, 3).value or "", "phone": str(ws.cell(i, 4).value or "")}
+            if contact_key(who) == contact_key(call):
+                mine += 1
+            else:
+                ws.delete_rows(i)
+        if not mine:
+            return None
+        buf = io.BytesIO()
+        wb.save(buf)
+        return buf.getvalue()
+    except Exception:  # noqa: BLE001 - a damaged old file must never stop new notes
+        return None
+
+
 LOG_SHEET = "Call Log"
 LOG_HEADERS = ["Date", "Time", "Contact", "Phone", "Topic", "Discussion", "Type", "Priority", "Decision", "Next action", "Owner", "Due", "Status", "Via"]
 LOG_WIDTHS = (12, 8, 22, 16, 34, 60, 14, 10, 34, 34, 16, 14, 14, 16)
@@ -87,7 +124,7 @@ def via_text(call: dict[str, Any]) -> str:
 
 
 def append_to_log(existing: bytes | None, call: dict[str, Any]) -> bytes:
-    """The ONE Excel file of a person: every call adds its rows (with date and time) to the end of it. Nothing already in the file is changed."""
+    """One Excel file PER PERSON the owner talks to: every call or voice message with that person adds its rows (date, time, Via) to the end of it. Nothing already in the file is changed."""
     wb = load_workbook(io.BytesIO(existing)) if existing else Workbook()
     if LOG_SHEET in wb.sheetnames:
         ws = wb[LOG_SHEET]

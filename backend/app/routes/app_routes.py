@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
 
 from ..config import Settings, get_settings
+from ..services import call_files
 from ..services.app_users import AccountError
 from ..services.call_agent import FILE_KINDS, TONES
 from ..services.rate_limit import RateLimiter
@@ -196,10 +197,10 @@ def call_sections(call: dict) -> dict:
 async def download(call_id: str, kind: str, request: Request, user: User) -> Response:
     if kind not in FILE_KINDS:
         raise HTTPException(status_code=404, detail="Unknown file.")
-    await _get(request, user, call_id)
+    call = await _get(request, user, call_id)
     store = request.app.state.calls.store
-    if kind == "xlsx":  # one Excel per person, with every call as rows; the same file whichever call it is asked from
-        data, name = await asyncio.to_thread(store.get_log, user["id"]), "DTEK Call Log.xlsx"
+    if kind == "xlsx":  # one Excel per person the owner talks to, with every call or voice message with that person as rows
+        data, name = await asyncio.to_thread(store.get_log, user["id"], call), f"DTEK Call Log - {call_files.contact_label(call)}.xlsx"
     else:
         data, name = await asyncio.to_thread(store.get_file, user["id"], call_id, kind), f"call-{call_id[:6]}.{kind}"
     if data is None:
