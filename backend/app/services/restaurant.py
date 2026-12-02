@@ -697,12 +697,12 @@ class RestaurantAgent:
         raise RestaurantError("Speech reading is busy. " + last, 503)
 
     async def _groq_answer(self, system: str, text: str) -> str | None:
-        """The same question to a text model on Groq (RESTAURANT_GROQ_MODEL, default llama-3.3-70b-versatile). None when Groq is not set up or does not answer."""
+        """The same question to a text model on Groq (RESTAURANT_GROQ_MODEL, default openai/gpt-oss-120b: about 0.8 s). None when Groq is not set up or does not answer."""
         from . import speech_groq
         key = speech_groq.api_key()
         if not key or self.http is None:
             return None
-        body = {"model": os.getenv("RESTAURANT_GROQ_MODEL", "llama-3.3-70b-versatile"), "temperature": 0, "response_format": {"type": "json_object"},
+        body = {"model": os.getenv("RESTAURANT_GROQ_MODEL", "openai/gpt-oss-120b"), "temperature": 0, "response_format": {"type": "json_object"}, "reasoning_effort": "low",
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": "What was just said: " + text}]}
         try:
             res = await self.http.post("https://api.groq.com/openai/v1/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"}, timeout=20)

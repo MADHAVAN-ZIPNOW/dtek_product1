@@ -153,10 +153,18 @@ async function billSheet(id, reprint) {
 
 // "bill" was said and auto print is on: finish the table and print without a tap
 async function autoPrint(st) {
-  if (!st.profile.auto_print || document.querySelector(".sheet")) return;
+  if (document.querySelector(".sheet")) return;
   const o = st.open.find((x) => x.bill_requested && x.items.length && !autoPrinted.has(x.id));
   if (!o) return;
   autoPrinted.add(o.id);
+  if (!st.profile.auto_print) {  // the bill was asked for by voice: say so on the screen, and let the waiter finish it with one tap
+    const s = sheetOf(`<h2>${o.table ? "Table " + o.table : "A table"} asked for the bill</h2><p class="muted" style="margin:6px 0 4px">${o.items.length} item${o.items.length === 1 ? "" : "s"} · ${rupee(o.totals.total)}</p>
+      <div class="row" style="margin-top:12px"><button class="btn primary" id="askYes">Bill and print</button><button class="btn ghost" id="askNo">Not yet</button></div>`);
+    $("#askYes", s).onclick = () => { s.__close(); billSheet(o.id); };
+    $("#askNo", s).onclick = () => s.__close();
+    native("ring", { on: false }).catch(() => {});
+    return;
+  }
   try {
     const out = await api("POST", `/api/app/restaurant/orders/${o.id}/bill`);
     await native("printBill", { lines: out.lines });

@@ -314,3 +314,37 @@ def test_quick_split_reads_plain_parts_and_hands_over_the_rest():
     assert rs.quick_split("cancel one naan", menu) == (None, "cancel one naan")
     assert rs.quick_split("table twelve", menu)[0]["table"] == 12
     assert rs.quick_split("hello everyone", menu)[0] is None
+
+
+def test_the_fast_groq_step_uses_a_model_that_exists_and_falls_back_to_claude_when_groq_does_not_answer(world, monkeypatch):
+    import asyncio
+    from app.services import speech_groq
+    monkeypatch.setattr(speech_groq, "api_key", lambda: "test-key")
+    seen = {}
+
+    class Reply:
+        def __init__(self, code, data=None):
+            self.status_code, self._d = code, data or {}
+
+        def json(self):
+            return self._d
+
+    class Http:
+        mode = "ok"
+
+        async def post(self, url, json=None, headers=None, timeout=None):
+            seen["body"] = json
+            if self.mode == "404":
+                return Reply(404)
+            return Reply(200, {"choices": [{"message": {"content": '{"add": [{"item": "Masala Dosa", "qty": 2}]}'}}]})
+
+    http = Http()
+    agent = RestaurantAgent(FakeClaude(), "", world.app.state.restaurant, http)
+    h = sign_up(world)
+    world.post("/api/app/restaurant/menu/indian", headers=h)
+    uid = world.get("/api/app/me", headers=h).json()["id"]
+    ops = asyncio.run(agent._ops("two masala dosa please", world.app.state.restaurant.menu(uid), uid))
+    assert ops["add"][0]["item"] == "Masala Dosa" and seen["body"]["model"] == "openai/gpt-oss-120b" and seen["body"]["reasoning_effort"] == "low"
+    http.mode, FakeClaude.calls = "404", 0  # Groq does not know the model: Claude answers instead
+    SCRIPT["two masala dosa please"] = {"add": [{"item": "Masala Dosa", "qty": 2}]}
+    assert asyncio.run(agent._ops("two masala dosa please", world.app.state.restaurant.menu(uid), uid))["add"][0]["qty"] == 2 and FakeClaude.calls == 1
