@@ -272,18 +272,36 @@ async def signal_read(link_id: str, cid: str, request: Request, user: User, afte
 
 CALL_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>DTEK call</title><style>
-*{box-sizing:border-box}html,body{margin:0;height:100%;background:#05060A;color:#fff;font-family:system-ui,sans-serif;overflow:hidden}
-#remote{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#0b0f1d}
-#local{position:fixed;right:14px;top:14px;width:96px;height:140px;object-fit:cover;border-radius:14px;background:#111;border:2px solid #fff3;z-index:3;transform:scaleX(-1)}
-#who{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;z-index:2;pointer-events:none;text-shadow:0 2px 12px #000}
-#av{width:110px;height:110px;border-radius:55px;background:#2F7DFF;display:flex;align-items:center;justify-content:center;font-size:48px;font-weight:700}
-#nm{font-size:26px;font-weight:700}#st{font-size:16px;opacity:.85}
-#bar{position:fixed;left:0;right:0;bottom:0;padding:18px 0 calc(26px + env(safe-area-inset-bottom));display:flex;justify-content:center;gap:22px;z-index:4;background:linear-gradient(transparent,#000a)}
-.b{width:62px;height:62px;border-radius:31px;border:0;background:#ffffff26;color:#fff;font-size:26px}.b.off{background:#fff;color:#111}.end{background:#E5484D}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;color:#fff;font-family:"Segoe UI",system-ui,sans-serif;overflow:hidden;background:#0A1124}
+body{background:radial-gradient(120% 80% at 50% 15%,#16306b 0%,#0A1124 62%,#05070F 100%)}
+#remote{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#05070F;opacity:0;pointer-events:none;transition:opacity .4s}
+#remote.on{opacity:1}
+#local{position:fixed;right:16px;top:calc(16px + env(safe-area-inset-top));width:104px;height:150px;object-fit:cover;border-radius:18px;background:#0b1226;border:1.5px solid #ffffff40;z-index:3;transform:scaleX(-1);box-shadow:0 8px 24px #0008}
+#who{position:fixed;left:0;right:0;top:0;bottom:150px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;z-index:2;pointer-events:none;text-shadow:0 2px 14px #000a}
+#who.video{justify-content:flex-start;padding-top:calc(60px + env(safe-area-inset-top));align-items:flex-start;padding-left:20px}
+#avwrap{position:relative;width:132px;height:132px;display:flex;align-items:center;justify-content:center;margin-bottom:10px}
+#avwrap i{position:absolute;inset:0;border-radius:50%;border:2px solid #4c9bff;opacity:0;animation:ring 2.4s ease-out infinite}
+#avwrap i:nth-child(2){animation-delay:.8s}#avwrap i:nth-child(3){animation-delay:1.6s}
+#av{position:relative;width:104px;height:104px;border-radius:50%;background:linear-gradient(145deg,#4c9bff,#1f5fe0);display:flex;align-items:center;justify-content:center;font-size:44px;font-weight:700;box-shadow:0 10px 30px #1f5fe055}
+@keyframes ring{0%{transform:scale(.8);opacity:.7}100%{transform:scale(1.5);opacity:0}}
+.live #avwrap i{animation:none}
+#nm{font-size:27px;font-weight:700;letter-spacing:.2px}#st{font-size:16px;opacity:.8}
+#who.video #avwrap{display:none}#who.video #nm{font-size:22px}#who.video #st{font-size:14px}
+#bar{position:fixed;left:0;right:0;bottom:0;padding:18px 20px calc(30px + env(safe-area-inset-bottom));display:flex;justify-content:center;align-items:flex-start;gap:30px;z-index:4;background:linear-gradient(transparent,#000b 70%)}
+.k{display:flex;flex-direction:column;align-items:center;gap:8px;font-size:12px;opacity:.95}
+.b{width:68px;height:68px;border-radius:50%;border:0;background:#ffffff24;color:#fff;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px);transition:background .15s,transform .1s}
+.b:active{transform:scale(.94)}.b svg{width:30px;height:30px}
+.b.off{background:#fff;color:#0A1124}.b.end{background:#E5484D;box-shadow:0 8px 22px #e5484d66}
+.b .x{display:none}.b.off .x{display:block}
 </style></head><body>
 <video id="remote" autoplay playsinline></video><video id="local" autoplay playsinline muted></video>
-<div id="who"><div id="av"></div><div id="nm"></div><div id="st">Calling…</div></div>
-<div id="bar"><button class="b" id="mic" aria-label="Mute">🎤</button><button class="b" id="cam" aria-label="Camera">🎥</button><button class="b end" id="end" aria-label="End">✕</button></div>
+<div id="who"><div id="avwrap"><i></i><i></i><i></i><div id="av"></div></div><div id="nm"></div><div id="st">Calling…</div></div>
+<div id="bar">
+<div class="k"><button class="b" id="mic" aria-label="Mute"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5"/><path class="x" d="M3 3l18 18"/></svg></button><span>Mute</span></div>
+<div class="k" id="camk"><button class="b" id="cam" aria-label="Camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="M15.5 10.5l6-3.5v10l-6-3.5"/><path class="x" d="M3 3l18 18"/></svg></button><span>Camera</span></div>
+<div class="k"><button class="b end" id="end" aria-label="End the call"><svg viewBox="0 0 24 24" fill="currentColor" style="transform:rotate(135deg)"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.6a1 1 0 0 1-.25 1z"/></svg></button><span>End</span></div>
+</div>
 <script>
 var P = new URLSearchParams(location.hash.slice(1));
 var TOKEN = P.get("t"), LINK = P.get("l"), CID = P.get("c"), ROLE = P.get("r"), VIDEO = P.get("m") !== "voice", NAME = P.get("n") || "";
@@ -304,19 +322,19 @@ function leave(why){
 }
 function hang(){ api("POST", base + "/end").catch(function(){}); leave("Call ended"); }
 document.getElementById("end").onclick = hang;
-document.getElementById("mic").onclick = function(e){ var t = local && local.getAudioTracks()[0]; if(t){ t.enabled = !t.enabled; e.target.classList.toggle("off", !t.enabled); } };
-document.getElementById("cam").onclick = function(e){ var t = local && local.getVideoTracks()[0]; if(t){ t.enabled = !t.enabled; e.target.classList.toggle("off", !t.enabled); } };
-if (!VIDEO) { document.getElementById("cam").style.display = "none"; document.getElementById("local").style.display = "none"; }
+document.getElementById("mic").onclick = function(e){ var t = local && local.getAudioTracks()[0]; if(t){ t.enabled = !t.enabled; e.currentTarget.classList.toggle("off", !t.enabled); } };
+document.getElementById("cam").onclick = function(e){ var t = local && local.getVideoTracks()[0]; if(t){ t.enabled = !t.enabled; e.currentTarget.classList.toggle("off", !t.enabled); } };
+if (!VIDEO) { document.getElementById("camk").style.display = "none"; document.getElementById("local").style.display = "none"; }
 
 function connect(){
   pc = new RTCPeerConnection({iceServers: [
     {urls: "stun:stun.l.google.com:19302"}, {urls: "stun:stun1.l.google.com:19302"},
     {urls: ["turn:openrelay.metered.ca:80", "turn:openrelay.metered.ca:443", "turn:openrelay.metered.ca:443?transport=tcp"], username: "openrelayproject", credential: "openrelayproject"}]});
   local.getTracks().forEach(function(t){ pc.addTrack(t, local); });
-  pc.ontrack = function(e){ var v = document.getElementById("remote"); if (v.srcObject !== e.streams[0]) v.srcObject = e.streams[0]; };
+  pc.ontrack = function(e){ var v = document.getElementById("remote"); if (v.srcObject !== e.streams[0]) v.srcObject = e.streams[0]; if (e.track.kind === "video") { v.classList.add("on"); document.getElementById("who").classList.add("video"); } var p = v.play && v.play(); if (p && p.catch) p.catch(function(){}); };
   pc.onicecandidate = function(e){ if (e.candidate) send({c: e.candidate}); };
   pc.onconnectionstatechange = function(){
-    if (pc.connectionState === "connected") { started = Date.now(); if (VIDEO) document.getElementById("who").style.display = "none"; st("Connected"); }
+    if (pc.connectionState === "connected") { started = Date.now(); document.body.classList.add("live"); st("Connected"); }
     if (pc.connectionState === "failed") { st("Connection lost. Trying again…"); try { pc.restartIce(); } catch(e){} }
   };
 }

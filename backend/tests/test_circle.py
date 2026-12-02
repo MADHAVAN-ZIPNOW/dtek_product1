@@ -158,3 +158,12 @@ def test_the_map_page_uses_the_key_from_settings_and_falls_back_to_the_free_map(
     assert 'var KEY = "TESTKEY123"' in page and "tile.openstreetmap.org" in page  # Google first, OpenStreetMap as the fallback
     monkeypatch.setenv("GOOGLE_MAPS_API_KEY", "")
     assert 'var KEY = ""' in client.get("/people-map").text
+
+
+def test_the_call_screen_is_served_with_its_buttons_and_no_empty_video_box(world):
+    client, _ = world
+    client.app.include_router(circle_routes.public)
+    page = client.get("/call-ui")
+    assert page.status_code == 200 and page.headers["cache-control"] == "no-store"
+    for needle in ('id="mic"', 'id="end"', "#remote{", "opacity:0", 'classList.add("on")'):
+        assert needle in page.text  # the picture box stays hidden until a real video arrives
