@@ -52,6 +52,10 @@ class Dish(BaseModel):
     category: str = Field(default="", max_length=40)
 
 
+class Link(BaseModel):
+    url: str = Field(min_length=8, max_length=800)
+
+
 class Table(BaseModel):
     table: int = Field(ge=1, le=999)
 
@@ -80,7 +84,9 @@ async def _agent(request: Request, coro):
 
 @router.get("/state")
 async def state(request: Request, user: User) -> dict:
-    return await asyncio.to_thread(_store(request).state, user["id"])
+    agent = request.app.state.restaurant_agent
+    await agent.refresh_menu(user["id"])  # a price saved in the owner's online Excel shows up within a minute
+    return await asyncio.to_thread(agent.full_state, user["id"])
 
 
 @router.put("/profile")
@@ -102,7 +108,20 @@ async def upload_menu(request: Request, user: User, file: UploadFile = File(...)
         raise HTTPException(status_code=413, detail="That menu file is too big.")
     items = await _do(rs.parse_menu_xlsx, data)
     await asyncio.to_thread(_store(request).set_menu, user["id"], items)
+    await asyncio.to_thread(_store(request).clear_menu_link, user["id"])  # a file from the phone replaces any online link
     return {"count": len(items), "items": items[:8]}
+
+
+@router.put("/menu/link")
+async def connect_menu_link(body: Link, request: Request, user: User) -> dict:
+    """Connect the owner's Excel in OneDrive, SharePoint or Google Sheets (shared as 'Anyone with the link can view'). Prices saved there reach the app within a minute."""
+    return await _agent(request, request.app.state.restaurant_agent.connect_link(user["id"], body.url))
+
+
+@router.delete("/menu/link", status_code=204)
+async def disconnect_menu_link(request: Request, user: User) -> Response:
+    await asyncio.to_thread(_store(request).clear_menu_link, user["id"])
+    return Response(status_code=204)
 
 
 @router.put("/menu/item")
@@ -122,6 +141,7 @@ async def use_indian_menu(request: Request, user: User) -> dict:
     """Loads the ready-made Indian menu (about 300 dishes) as this restaurant's menu: a quick start; the owner then uploads their own prices."""
     items = await _do(rs.parse_menu_xlsx, rs.sample_menu_xlsx())
     await asyncio.to_thread(_store(request).set_menu, user["id"], items)
+    await asyncio.to_thread(_store(request).clear_menu_link, user["id"])
     return {"count": len(items), "items": items[:8]}
 
 
@@ -179,6 +199,7 @@ async def _bill_out(request: Request, user: dict, bill: dict) -> dict:
 @router.post("/orders/{order_id}/bill")
 async def make_bill(order_id: str, request: Request, user: User) -> dict:
     """Finishes the table and returns the bill, ready to print (styled lines for the thermal printer) and to read."""
+    await request.app.state.restaurant_agent.refresh_menu(user["id"], max_age=15)  # the bill uses the newest prices in the owner's online Excel
     return await _bill_out(request, user, await _do(_store(request).make_bill, user["id"], order_id))
 
 

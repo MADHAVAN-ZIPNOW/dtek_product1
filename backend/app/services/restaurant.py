@@ -22,6 +22,7 @@ import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -132,6 +133,64 @@ def find_item(menu: list[dict[str, Any]], text: str, cutoff: float = 0.74) -> di
     return keys[close[0]] if close else None
 
 
+# ------------------------------------------------------------------ the owner's Excel online (OneDrive, SharePoint, Google Sheets)
+ALLOWED_HOSTS = ("google.com", "googleusercontent.com", "sharepoint.com", "live.com", "1drv.ms", "1drv.com", "microsoft.com", "onedrive.com", "office.com")
+MAX_MENU_BYTES = 5 * 1024 * 1024
+
+
+def link_ok(url: str) -> bool:
+    """Only https links to the Excel services the owner uses: the server never fetches any other address."""
+    u = urlparse(url or "")
+    host = (u.hostname or "").lower()
+    return u.scheme == "https" and any(host == h or host.endswith("." + h) for h in ALLOWED_HOSTS)
+
+
+def direct_url(link: str) -> str:
+    """The address that gives the .xlsx file itself, from the link the owner copied in Excel online."""
+    link = (link or "").strip()
+    u = urlparse(link)
+    host = (u.hostname or "").lower()
+    if host.endswith("docs.google.com"):
+        m = re.search(r"/spreadsheets/d/([\w-]+)", u.path)
+        if m:
+            return f"https://docs.google.com/spreadsheets/d/{m.group(1)}/export?format=xlsx"
+    if host.endswith("sharepoint.com"):
+        q = dict(parse_qsl(u.query))
+        q["download"] = "1"
+        return urlunparse(u._replace(query=urlencode(q)))
+    if host.endswith("1drv.ms") or host == "onedrive.live.com":
+        enc = base64.urlsafe_b64encode(link.encode()).decode().rstrip("=")
+        return f"https://api.onedrive.com/v1.0/shares/u!{enc}/root/content"
+    return link
+
+
+async def fetch_menu_xlsx(http, link: str) -> bytes:
+    """Downloads the owner's menu Excel from the shared link. Needs a link that anyone with it can view."""
+    if http is None:
+        raise RestaurantError("The server cannot reach the link right now.", 503)
+    url = direct_url(link)
+    res = None
+    for _ in range(6):
+        if not link_ok(url):
+            raise RestaurantError("That link is not a OneDrive, SharePoint or Google Sheets link.", 422)
+        try:
+            res = await http.get(url, follow_redirects=False, timeout=30)
+        except Exception as exc:  # noqa: BLE001
+            raise RestaurantError("The link could not be reached just now. Try again in a minute.", 503) from exc
+        if res.status_code in (301, 302, 303, 307, 308) and res.headers.get("location"):
+            url = urljoin(url, res.headers["location"])
+            continue
+        break
+    if res is None or res.status_code != 200:
+        raise RestaurantError(f"The link could not be opened (error {getattr(res, 'status_code', 0)}). Share the Excel with 'Anyone with the link can view'.", 400)
+    data = res.content
+    if len(data) > MAX_MENU_BYTES:
+        raise RestaurantError("That menu file is too big.", 413)
+    if not data.startswith(b"PK"):
+        raise RestaurantError("The link opens a web page, not the Excel file. In Excel online choose Share, then 'Anyone with the link can view' (not 'specific people').", 400)
+    return data
+
+
 # ------------------------------------------------------------------ the store
 class RestaurantStore:
     def __init__(self, storage, secret: str) -> None:
@@ -176,6 +235,15 @@ class RestaurantStore:
 
     def set_menu(self, user_id: str, items: list[dict[str, Any]]) -> None:
         self._write(user_id, "menu", {"items": items, "updated": time.time()})
+
+    def menu_link(self, user_id: str) -> dict[str, Any]:
+        return self._read(user_id, "menulink", {})
+
+    def set_menu_link(self, user_id: str, url: str, ok: bool, error: str, count: int) -> None:
+        self._write(user_id, "menulink", {"url": url, "ok": ok, "error": error[:200], "count": count, "checked": time.time()})
+
+    def clear_menu_link(self, user_id: str) -> None:
+        self._write(user_id, "menulink", {})
 
     def save_menu_item(self, user_id: str, original: str, name: str, price: float, alt: str = "", category: str = "") -> dict[str, Any]:
         """Change one dish (its price, name, second name, category) or add a new one (original = ""). Open tables and new bills follow the new price at once."""
@@ -258,7 +326,9 @@ class RestaurantStore:
         doc, prof, prices = self._doc(user_id), self.profile(user_id), self._prices(user_id)
         today = _now().strftime("%Y-%m-%d")
         done = [o for o in doc["orders"] if o["status"] == "billed" and o.get("bill", {}).get("date_iso") == today]
+        link = self.menu_link(user_id)
         return {"profile": prof, "menuCount": len(self.menu(user_id)), "current": doc["current"],
+                "menuLink": {"set": bool(link.get("url")), "ok": link.get("ok", True), "error": link.get("error", ""), "checked": link.get("checked", 0)},
                 "open": [self.view(o, prof, prices) for o in sorted(doc["orders"], key=lambda o: -o["updated"]) if o["status"] == "open"],
                 "today": {"bills": len(done), "total": sum(o["bill"]["total"] for o in done),
                           "recent": [{"id": o["id"], "table": o["table"], "no": o["bill"]["no"], "total": o["bill"]["total"], "time": o["bill"]["time"]} for o in done[-8:][::-1]]}}
@@ -682,6 +752,8 @@ class RestaurantAgent:
     def __init__(self, claude, model: str, store: RestaurantStore, http: httpx.AsyncClient) -> None:
         self.claude, self.model, self.store, self.http = claude, model, store, http
         self._locks: dict[str, asyncio.Lock] = {}
+        self._heard: dict[str, list[dict[str, Any]]] = {}  # in memory only: the last few order-like lines per restaurant, so the waiter can see what was understood
+        self._refreshing: set[str] = set()
 
     def _options(self, system: str):
         from pathlib import Path
@@ -728,22 +800,27 @@ class RestaurantAgent:
         raise RestaurantError("Speech reading is busy. " + last, 503)
 
     async def _groq_answer(self, system: str, text: str) -> str | None:
-        """The same question to a text model on Groq (RESTAURANT_GROQ_MODEL, default openai/gpt-oss-120b: about 0.8 s). None when Groq is not set up or does not answer."""
+        """The same question to text models on Groq, in turn (RESTAURANT_GROQ_MODEL, default openai/gpt-oss-120b then openai/gpt-oss-20b: about 0.8 s each).
+        None when Groq is not set up or none of them answers: then Claude is asked."""
         from . import speech_groq
         key = speech_groq.api_key()
         if not key or self.http is None:
             return None
-        body = {"model": os.getenv("RESTAURANT_GROQ_MODEL", "openai/gpt-oss-120b"), "temperature": 0, "response_format": {"type": "json_object"}, "reasoning_effort": "low",
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": "What was just said: " + text}]}
-        try:
-            res = await self.http.post("https://api.groq.com/openai/v1/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"}, timeout=20)
-            if res.status_code != 200:
-                logger.warning("Groq order step answered HTTP %s; asking Claude instead", res.status_code)
-                return None
-            return str(res.json()["choices"][0]["message"]["content"] or "")
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Groq order step failed (%s); asking Claude instead", type(exc).__name__)
-            return None
+        for model in [m.strip() for m in os.getenv("RESTAURANT_GROQ_MODEL", "openai/gpt-oss-120b,openai/gpt-oss-20b").split(",") if m.strip()]:
+            body = {"model": model, "temperature": 0, "response_format": {"type": "json_object"}, "reasoning_effort": "low",
+                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": "What was just said: " + text}]}
+            try:
+                res = await self.http.post("https://api.groq.com/openai/v1/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"}, timeout=20)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Groq order step (%s) failed (%s)", model, type(exc).__name__)
+                continue
+            if res.status_code == 200:
+                try:
+                    return str(res.json()["choices"][0]["message"]["content"] or "")
+                except Exception:  # noqa: BLE001
+                    continue
+            logger.warning("Groq order step (%s) answered HTTP %s", model, res.status_code)
+        return None
 
     async def _ops(self, text: str, menu: list[dict[str, Any]], user_id: str) -> dict[str, Any]:
         state = self.store.state(user_id)
@@ -762,12 +839,50 @@ class RestaurantAgent:
         except ValueError:
             return {}
 
+    def _note(self, user_id: str, text: str, changes: list[str], status: str) -> dict[str, Any]:
+        entry = {"text": text[:200], "changes": list(changes), "status": status, "at": time.time()}
+        log = self._heard.setdefault(user_id, [])
+        log.insert(0, entry)
+        del log[5:]
+        return entry
+
+    def full_state(self, user_id: str) -> dict[str, Any]:
+        st = self.store.state(user_id)
+        st["heard"] = [dict(e) for e in self._heard.get(user_id, [])]
+        return st
+
+    async def refresh_menu(self, user_id: str, max_age: float = 60.0) -> None:
+        """If the owner connected an online Excel, read it again (at most once per max_age seconds): a price changed and saved there shows up here."""
+        link = self.store.menu_link(user_id)
+        if not link.get("url") or time.time() - link.get("checked", 0) < max_age or user_id in self._refreshing:
+            return
+        self._refreshing.add(user_id)
+        try:
+            items = parse_menu_xlsx(await fetch_menu_xlsx(self.http, link["url"]))
+            self.store.set_menu(user_id, items)
+            self.store.set_menu_link(user_id, link["url"], True, "", len(items))
+        except RestaurantError as exc:
+            self.store.set_menu_link(user_id, link["url"], False, exc.message, link.get("count", 0))  # the old menu stays in use
+        except Exception:  # noqa: BLE001
+            self.store.set_menu_link(user_id, link["url"], False, "The link could not be read just now.", link.get("count", 0))
+        finally:
+            self._refreshing.discard(user_id)
+
+    async def connect_link(self, user_id: str, url: str) -> dict[str, Any]:
+        url = (url or "").strip()
+        if not link_ok(direct_url(url)):
+            raise RestaurantError("That link is not a OneDrive, SharePoint or Google Sheets link.", 422)
+        items = parse_menu_xlsx(await fetch_menu_xlsx(self.http, url))
+        self.store.set_menu(user_id, items)
+        self.store.set_menu_link(user_id, url, True, "", len(items))
+        return {"count": len(items)}
+
     async def say(self, user_id: str, text: str, wait: bool = True) -> dict[str, Any]:
         """Words (spoken or typed) in, changes to the orders out. What is plain is understood and saved at once. For an odd word or a correction the model is
         asked: typed lines wait for it (the screen shows the result); spoken lines let it finish in the background, because nobody waits for the voice."""
         text = " ".join(text.split())[:600]
         if not text:
-            return {"heard": "", "changes": [], "state": self.store.state(user_id)}
+            return {"heard": "", "changes": [], "state": self.full_state(user_id)}
         lock = self._locks.setdefault(user_id, asyncio.Lock())
         await lock.acquire()  # one piece at a time per restaurant, so the order stays in order
         background = False
@@ -775,26 +890,40 @@ class RestaurantAgent:
             menu = self.store.menu(user_id)
             ops, rest = quick_split(text, menu)
             changes = self.store.apply(user_id, ops) if ops else []
-            if rest and seems_order_talk(rest, menu):
+            needs_model = bool(rest) and seems_order_talk(rest, menu)
+            entry = None
+            if changes or needs_model or seems_order_talk(text, menu):  # chatter is never remembered
+                entry = self._note(user_id, text, changes, "working" if needs_model else ("done" if changes else "missed"))
+            if needs_model:
                 if wait:
-                    changes = changes + self.store.apply(user_id, await self._ops(rest, menu, user_id))
+                    try:
+                        changes = changes + self.store.apply(user_id, await self._ops(rest, menu, user_id))
+                    except Exception:
+                        entry["status"] = "failed"
+                        raise
+                    entry.update(changes=list(changes), status="done" if changes else "missed")
                 else:
-                    task = asyncio.create_task(self._finish(user_id, rest, menu))
+                    task = asyncio.create_task(self._finish(user_id, rest, menu, entry))
                     task.add_done_callback(lambda _t: lock.release())
                     background = True
         finally:
             if not background:
                 lock.release()
-        return {"heard": text if changes else "", "changes": changes, "state": self.store.state(user_id)}
+        return {"heard": text if changes else "", "changes": changes, "state": self.full_state(user_id)}
 
-    async def _finish(self, user_id: str, rest: str, menu: list[dict[str, Any]]) -> None:
+    async def _finish(self, user_id: str, rest: str, menu: list[dict[str, Any]], entry: dict[str, Any] | None) -> None:
         try:
-            self.store.apply(user_id, await self._ops(rest, menu, user_id))
+            more = self.store.apply(user_id, await self._ops(rest, menu, user_id))
+            if entry is not None:
+                entry["changes"] = list(entry["changes"]) + more
+                entry["status"] = "done" if entry["changes"] else "missed"
         except Exception as exc:  # noqa: BLE001 - the plain part is already saved; the waiter can fix the rest by hand
             logger.warning("order step failed: %s", type(exc).__name__)
+            if entry is not None:
+                entry["status"] = "failed"
 
     async def listen(self, user_id: str, wav: bytes) -> dict[str, Any]:
         text = await self._stt(wav, self.store.menu(user_id))
         if not text:
-            return {"heard": "", "changes": [], "state": self.store.state(user_id)}
+            return {"heard": "", "changes": [], "state": self.full_state(user_id)}
         return await self.say(user_id, text, wait=False)

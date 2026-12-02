@@ -2,7 +2,7 @@
 ICON.orders = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h16v18l-3-2-3 2-3-2-3 2-4-2z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>';
 
 const rupee = (n) => "₹" + Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-let ordersBusy = false, lastState = null, autoPrinted = new Set();
+let ordersBusy = false, lastState = null, autoPrinted = new Set(), menuPromptShown = false;
 
 async function renderOrders() {
   const c = $("#content");
@@ -18,7 +18,9 @@ async function renderOrders() {
     $("#typeText").value = "";
     try { const r = await api("POST", "/api/app/restaurant/say", { text: t }); toast(r.changes.length ? r.changes.join(", ") : "Nothing to add from that."); lastState = r.state; drawTables(); } catch (err) { toast(err.message); }
   };
+  menuPromptShown = false;
   await drawOrders();
+  if (lastState && !lastState.menuCount) menuPrompt();  // no menu yet: ask for one straight away
   pollTimer = setInterval(() => { if (tab === "orders" && !sheetOpen) drawOrders(); }, 1500);
 }
 
@@ -41,11 +43,13 @@ function drawShift(sh) {
   const ago = sh.lastAt ? Math.round((Date.now() - sh.lastAt) / 1000) : 0;
   $("#shift").innerHTML = `<div class="shift"><div class="t"><b>${sh.on ? '<span class="pulse"></span>Listening for orders' : "Waiter mode is off"}</b>
       <small>${sh.on ? "Keep the phone in your pocket, even locked. Say <b>table 5</b>, then the order. Say <b>bill</b> when they finish." : "Tap Start shift. The phone then listens for table numbers and orders."}</small>
-      ${sh.last ? `<small style="margin-top:6px">Last: ${esc(sh.last)}${sh.lastAt ? " · " + (ago < 60 ? "just now" : Math.round(ago / 60) + " min ago") : ""}</small>` : ""}</div>
+      ${sh.last ? `<small style="margin-top:6px">Last: ${esc(sh.last)}${sh.lastAt ? " · " + (ago < 60 ? "just now" : Math.round(ago / 60) + " min ago") : ""}</small>` : ""}
+      ${heardList()}</div>
     <button class="switch ${sh.on ? "on" : ""}" id="shiftSw" aria-label="Shift"></button></div>`;
   $("#shiftSw").onclick = async () => {
     try {
       if (!sh.on) {
+        if (lastState && !lastState.menuCount) { menuPrompt(); return; }  // the app needs a menu to know the dishes and prices
         const p = await native("restPerms");
         if (!p.mic) { toast("The microphone must be allowed."); return; }
         await native("shiftStart");
@@ -94,25 +98,14 @@ function drawTables() {
 
 function drawSetup(st, sh) {
   $("#setup").innerHTML = `<b>Setup</b>
-    <div class="setrow"><div class="t"><b>Menu and prices</b><small>${st.menuCount ? st.menuCount + " items. Upload a new Excel to change prices; every bill follows it." : "Not set yet. Use the ready Indian menu (about 250 dishes), or upload your own Excel (columns: Item, Price)."}</small></div><button class="btn small" id="upMenu">Upload</button></div>
-    <div class="row" style="padding:0 0 12px;flex-wrap:wrap"><button class="btn small primary" id="editMenu">Edit menu</button><button class="btn small ghost" id="indianMenu">Use the Indian menu</button><button class="btn small ghost" id="sampleMenu">Get the menu Excel</button></div>
+    <div class="setrow"><div class="t"><b>Menu and prices</b><small>${menuLine(st)}</small></div></div>
+    <div class="row" style="padding:0 0 12px;flex-wrap:wrap"><button class="btn small primary" id="indianMenu">Use the Indian menu</button><button class="btn small" id="upMenu">Upload</button></div>
     <div class="setrow"><div class="t"><b>Bill printer</b><small>${sh.printerSet ? "Printing to: " + esc(sh.printer) : "No printer chosen. Pair it in Bluetooth settings first, then choose it here."}</small></div><button class="btn small" id="pickPrinter">Choose</button></div>
     <div class="setrow"><div class="t"><b>Print the bill by itself</b><small>When someone says "bill", the bill prints at once.</small></div><button class="switch ${st.profile.auto_print ? "on" : ""}" id="autoSw" aria-label="Print the bill by itself"></button></div>
     <div class="setrow"><div class="t"><b>Restaurant on the bill</b><small>${esc(st.profile.name)} · GST ${st.profile.gst_percent}% · ${st.profile.paper === 32 ? "58 mm" : "80 mm"} paper</small></div><button class="btn small" id="editProfile">Edit</button></div>
     <p class="faint" style="margin-top:8px">Customers' voices are not saved: only the orders are. Please tell your customers the phone listens for orders.</p>`;
-  $("#upMenu").onclick = async () => {
-    try {
-      const r = await native("pickMenu");
-      if (r.count >= 0) toast("Menu loaded: " + r.count + " items.");
-    } catch (e) { toast(e.message); }
-    ordersBusy = false; drawOrders();
-  };
-  $("#editMenu").onclick = menuSheet;
-  $("#indianMenu").onclick = async () => {
-    try { const r = await api("POST", "/api/app/restaurant/menu/indian"); toast("Indian menu loaded: " + r.count + " dishes. Edit prices in the Excel and upload it."); } catch (e) { toast(e.message); }
-    ordersBusy = false; drawOrders();
-  };
-  $("#sampleMenu").onclick = () => native("openUrl", { url: cfg.server + "/api/app/restaurant/menu/sample" });  // opens in the browser to save, edit prices, then upload here
+  $("#upMenu").onclick = uploadSheet;
+  $("#indianMenu").onclick = useIndianMenu;
   $("#pickPrinter").onclick = printerSheet;
   $("#autoSw").onclick = async () => { try { await api("PUT", "/api/app/restaurant/profile", { auto_print: !st.profile.auto_print }); } catch (e) { toast(e.message); } ordersBusy = false; drawOrders(); };
   $("#editProfile").onclick = () => profileSheet(st.profile);
@@ -214,7 +207,7 @@ function profileSheet(p) {
 // the dish was heard wrongly ("roll" instead of "grill"): pick the right one from the menu, the quantity stays
 let menuCache = null;
 async function fixSheet(orderId, name) {
-  if (!menuCache) { try { menuCache = (await api("GET", "/api/app/restaurant/menu")).items; } catch (e) { toast(e.message); return; } }
+  try { menuCache = (await api("GET", "/api/app/restaurant/menu")).items; } catch (e) { toast(e.message); return; }  // always the newest menu
   const s = sheetOf(`<h2>Change "${esc(name)}"</h2><p class="muted" style="margin:6px 0 10px">Type part of the right dish and tap it.</p>
     <input class="input" id="fxQ" placeholder="Search the menu" autocomplete="off" /><div id="fxList"></div>
     <div class="row" style="margin-top:10px"><button class="btn small ghost" id="fxOwn">Use what I typed</button></div>`, true);
@@ -233,41 +226,58 @@ async function fixSheet(orderId, name) {
   show();
 }
 
-// Edit menu: search every dish, change its price or name, add a dish, delete a dish. Open tables and new bills follow the new price at once.
-async function menuSheet() {
-  let items;
-  try { items = (await api("GET", "/api/app/restaurant/menu")).items; } catch (e) { toast(e.message); return; }
-  const s = sheetOf(`<div class="row" style="align-items:center"><h2 class="grow" style="margin:0">Menu (<span id="mnCount">${items.length}</span> dishes)</h2><button class="btn small primary" id="mnAdd">+ Add dish</button></div>
-    <input class="input" id="mnQ" placeholder="Search the menu" autocomplete="off" style="margin-top:10px" /><div id="mnList"></div>`, true);
-  const show = () => {
-    const q = $("#mnQ", s).value.trim().toLowerCase();
-    const hits = (q ? items.filter((i) => (i.name + " " + (i.alt || "") + " " + (i.category || "")).toLowerCase().includes(q)) : items).slice(0, 60);
-    $("#mnCount", s).textContent = items.length;
-    $("#mnList", s).innerHTML = hits.map((i, n) => `<button class="glass call" data-n="${n}" style="margin-top:8px;display:flex;align-items:center;gap:10px"><div style="flex:1;min-width:0;text-align:left"><div class="title">${esc(i.name)}</div><div class="faint">${esc([i.category, i.alt].filter(Boolean).join(" · "))}</div></div><b>${rupee(i.price)}</b></button>`).join("") || `<div class="empty">No dish like that.</div>`;
-    s.querySelectorAll("[data-n]").forEach((b) => (b.onclick = () => dishForm(hits[Number(b.dataset.n)])));
+function menuLine(st) {
+  const l = st.menuLink || {};
+  if (l.set) return l.ok ? `Linked to your Excel online (${st.menuCount} dishes). Change a price there and save: it shows here within a minute.` : `Your online Excel link has a problem: ${esc(l.error || "it could not be read")}. The last menu is still in use.`;
+  return st.menuCount ? `${st.menuCount} dishes.` : "No menu yet.";
+}
+
+// what the phone understood from the last few things said (kept only in memory, only order talk)
+function heardList() {
+  const h = (lastState && lastState.heard) || [];
+  if (!h.length) return "";
+  return `<div style="margin-top:8px">${h.slice(0, 3).map((x) => {
+    const what = x.status === "working" ? "reading it…" : x.changes.length ? esc(x.changes.join(", ")) : x.status === "failed" ? "could not be understood: say it again" : "not understood: say it again, or type it";
+    return `<small style="display:block;margin-top:3px">“${esc(x.text)}” → <b style="color:${x.changes.length ? "#6EE08A" : x.status === "working" ? "inherit" : "#FF8A8E"}">${what}</b></small>`;
+  }).join("")}</div>`;
+}
+
+async function useIndianMenu() {
+  try { const r = await api("POST", "/api/app/restaurant/menu/indian"); toast("Indian menu loaded: " + r.count + " dishes."); } catch (e) { toast(e.message); }
+  document.querySelectorAll(".sheet").forEach((x) => x.__close && x.__close());
+  ordersBusy = false; drawOrders();
+}
+
+// Upload: a file from the phone, or (best) the link of the owner's Excel online, so a price changed and saved on the laptop reaches the app by itself
+function uploadSheet() {
+  const s = sheetOf(`<h2>Upload your menu Excel</h2>
+    <p class="muted" style="margin:6px 0 10px">The Excel needs two columns: <b>Item</b> and <b>Price</b>.</p>
+    <b>Best: keep it online</b><p class="muted" style="margin:4px 0 8px">Save your Excel in OneDrive, SharePoint or Google Sheets, choose Share, "Anyone with the link can view", and paste the link here. Change a price on your laptop and save: the app takes it within a minute.</p>
+    <input class="input" id="ulLink" placeholder="Paste the Excel link" autocapitalize="off" autocomplete="off" />
+    <div class="row" style="margin-top:8px"><button class="btn primary" id="ulConnect">Connect</button></div>
+    <p class="muted" style="margin:14px 0 8px"><b>Or</b> pick an Excel file from this phone (changing a price later means uploading again).</p>
+    <div class="row"><button class="btn" id="ulFile">Pick a file</button></div>`, true);
+  $("#ulConnect", s).onclick = async () => {
+    const url = $("#ulLink", s).value.trim();
+    if (!url) { toast("Paste the link first."); return; }
+    const b = $("#ulConnect", s); b.disabled = true;
+    try { const r = await api("PUT", "/api/app/restaurant/menu/link", { url }); toast("Connected: " + r.count + " dishes."); s.__close(); } catch (e) { toast(e.message); b.disabled = false; }
+    ordersBusy = false; drawOrders();
   };
-  const dishForm = (dish) => {
-    const d = sheetOf(`<h2>${dish ? "Change dish" : "Add a dish"}</h2>
-      <input class="input" id="dsName" placeholder="Dish name" value="${esc(dish ? dish.name : "")}" style="margin-top:10px" />
-      <input class="input" id="dsPrice" placeholder="Price (₹)" inputmode="decimal" value="${dish ? esc(dish.price) : ""}" style="margin-top:8px" />
-      <input class="input" id="dsAlt" placeholder="Second name, e.g. Tamil (optional)" value="${esc(dish ? dish.alt || "" : "")}" style="margin-top:8px" />
-      <input class="input" id="dsCat" placeholder="Category (optional)" value="${esc(dish ? dish.category || "" : "")}" style="margin-top:8px" />
-      <div class="row" style="margin-top:12px"><button class="btn primary" id="dsSave">Save</button>${dish ? '<button class="btn ghost" id="dsDel" style="color:#FF8A8E">Delete</button>' : ""}</div>`, true);
-    const done = async () => { items = (await api("GET", "/api/app/restaurant/menu")).items; d.__close(); show(); ordersBusy = false; drawOrders(); };
-    $("#dsSave", d).onclick = async () => {
-      const price = parseFloat($("#dsPrice", d).value);
-      if (isNaN(price)) { toast("Type the price."); return; }
-      try {
-        await api("PUT", "/api/app/restaurant/menu/item", { original: dish ? dish.name : "", name: $("#dsName", d).value, price, alt: $("#dsAlt", d).value, category: $("#dsCat", d).value });
-        menuCache = null; toast("Saved. Bills use the new price now."); await done();
-      } catch (e) { toast(e.message); }
-    };
-    if (dish) $("#dsDel", d).onclick = async (e) => {
-      if (!e.target.dataset.sure) { e.target.dataset.sure = "1"; e.target.textContent = "Tap again to delete"; setTimeout(() => { delete e.target.dataset.sure; e.target.textContent = "Delete"; }, 3000); return; }
-      try { await api("DELETE", "/api/app/restaurant/menu/item?name=" + encodeURIComponent(dish.name)); menuCache = null; toast("Deleted."); await done(); } catch (er) { toast(er.message); }
-    };
+  $("#ulFile", s).onclick = async () => {
+    try { const r = await native("pickMenu"); if (r.count >= 0) { toast("Menu loaded: " + r.count + " dishes."); s.__close(); } } catch (e) { toast(e.message); }
+    ordersBusy = false; drawOrders();
   };
-  $("#mnQ", s).oninput = show;
-  $("#mnAdd", s).onclick = () => dishForm(null);
-  show();
+}
+
+// no menu yet: the app cannot know the dishes or prices, so it asks for one first
+function menuPrompt() {
+  if (menuPromptShown || document.querySelector(".sheet")) return;
+  menuPromptShown = true;
+  const s = sheetOf(`<h2>Load your menu first</h2>
+    <p class="muted" style="margin:6px 0 12px">Orders need a menu, so the app knows the dishes and the prices. To try it now, tap <b>Use the Indian menu</b>. To use your own prices, tap <b>Upload</b> and give your Excel.</p>
+    <div class="row"><button class="btn primary" id="mpIndian">Use the Indian menu</button></div>
+    <div class="row" style="margin-top:8px"><button class="btn" id="mpUpload">Upload</button></div>`);
+  $("#mpIndian", s).onclick = useIndianMenu;
+  $("#mpUpload", s).onclick = () => { s.__close(); uploadSheet(); };
 }

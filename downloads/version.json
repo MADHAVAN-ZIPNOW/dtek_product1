@@ -1,1 +1,1 @@
-{"versionCode": 29, "versionName": "1.0.28", "notes": "Waiter mode: Edit menu inside the app. Search dishes, change a price or name, add or delete a dish; open tables and bills follow the new price.", "mandatory": false}
+{"versionCode": 30, "versionName": "1.0.29", "notes": "Orders: only two menu buttons (Use the Indian menu, Upload). Upload can link your Excel online so a price saved on your laptop reaches the app within a minute. The app asks for a menu first, and shows what it heard.", "mandatory": false}

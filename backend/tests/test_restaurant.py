@@ -368,3 +368,82 @@ def test_the_owner_can_change_add_and_delete_dishes_one_by_one_and_bills_follow(
     assert world.delete("/api/app/restaurant/menu/item?name=Chicken%20Grill", headers=h).status_code == 404
     names = [i["name"] for i in world.get("/api/app/restaurant/menu", headers=h).json()["items"]]
     assert "Chicken Grill" not in names and len(names) == 256
+
+
+class FakeHttp:
+    """Stands in for the internet: answers GETs from a dict of address -> bytes (or a redirect)."""
+
+    def __init__(self):
+        self.files = {}
+
+    async def get(self, url, follow_redirects=False, timeout=None):
+        got = self.files.get(url)
+
+        class Reply:
+            status_code, headers, content = 404, {}, b""
+
+        r = Reply()
+        if isinstance(got, tuple):
+            r.status_code, r.headers = 302, {"location": got[1]}
+        elif got is not None:
+            r.status_code, r.content = 200, got
+        return r
+
+
+def test_the_owner_can_connect_an_online_excel_and_a_price_saved_there_reaches_the_app(world):
+    import asyncio
+    h = sign_up(world)
+    uid = world.get("/api/app/me", headers=h).json()["id"]
+    agent, http = world.app.state.restaurant_agent, FakeHttp()
+    agent.http = http
+    link = "https://docs.google.com/spreadsheets/d/ABC123/edit#gid=0"
+    direct = rs.direct_url(link)
+    assert direct == "https://docs.google.com/spreadsheets/d/ABC123/export?format=xlsx"
+    http.files[direct] = menu_xlsx([("Idli", 40), ("Vada", 30)], header=("Item", "Price"))
+    r = world.put("/api/app/restaurant/menu/link", headers=h, json={"url": link})
+    assert r.status_code == 200 and r.json()["count"] == 2
+    st = world.get("/api/app/restaurant/state", headers=h).json()
+    assert st["menuCount"] == 2 and st["menuLink"]["set"] is True and st["menuLink"]["ok"] is True
+    # the owner changes the price on the laptop and saves: the next refresh brings it in (the screen asks at most once a minute)
+    http.files[direct] = menu_xlsx([("Idli", 55), ("Vada", 30), ("Pongal", 70)], header=("Item", "Price"))
+    world.get("/api/app/restaurant/state", headers=h)  # too soon: not read again yet
+    assert {i["name"]: i["price"] for i in world.app.state.restaurant.menu(uid)}["Idli"] == 40
+    asyncio.run(agent.refresh_menu(uid, max_age=0))
+    menu = {i["name"]: i["price"] for i in world.app.state.restaurant.menu(uid)}
+    assert menu["Idli"] == 55 and "Pongal" in menu
+    # the link breaks (turns private): the old menu stays and the screen says why
+    http.files[direct] = b"<html>sign in</html>"
+    asyncio.run(agent.refresh_menu(uid, max_age=0))
+    st = world.get("/api/app/restaurant/state", headers=h).json()
+    assert st["menuCount"] == 3 and st["menuLink"]["ok"] is False and "Anyone with the link" in st["menuLink"]["error"]
+    # uploading a file from the phone ends the link
+    assert upload(world, h, menu_xlsx([("Poori", 45)])).status_code == 201
+    assert world.get("/api/app/restaurant/state", headers=h).json()["menuLink"]["set"] is False
+
+
+def test_menu_links_only_go_to_the_excel_services_and_are_checked(world):
+    h = sign_up(world)
+    http = FakeHttp()
+    world.app.state.restaurant_agent.http = http
+    for bad in ("https://evil.example.com/menu.xlsx", "http://docs.google.com/spreadsheets/d/ABC/edit", "https://127.0.0.1/x", "not a link at all"):
+        assert world.put("/api/app/restaurant/menu/link", headers=h, json={"url": bad}).status_code in (422, 400), bad
+    # a redirect to some other host is refused, a redirect inside the allowed hosts is followed
+    link = "https://1drv.ms/x/s!ABC"
+    http.files[rs.direct_url(link)] = ("302", "https://evil.example.com/steal")
+    assert world.put("/api/app/restaurant/menu/link", headers=h, json={"url": link}).status_code == 422
+    http.files[rs.direct_url(link)] = ("302", "https://abc.files.1drv.com/file")
+    http.files["https://abc.files.1drv.com/file"] = menu_xlsx([("Idli", 40)], header=("Item", "Price"))
+    assert world.put("/api/app/restaurant/menu/link", headers=h, json={"url": link}).json()["count"] == 1
+    assert rs.direct_url("https://dteksoftware-my.sharepoint.com/:x:/g/personal/a/Eb?e=xyz").endswith("e=xyz&download=1")
+    assert world.put("/api/app/restaurant/menu/link", headers=h, json={"url": "https://docs.google.com/spreadsheets/d/NOPE/edit"}).status_code == 400  # not found / private
+
+
+def test_the_screen_can_show_what_was_heard_and_whether_it_was_understood(world):
+    h = sign_up(world)
+    world.post("/api/app/restaurant/menu/indian", headers=h)
+    say(world, h, "table 20")
+    say(world, h, "two butter naan")
+    say(world, h, "nice weather today")  # chatter is not remembered
+    heard = world.get("/api/app/restaurant/state", headers=h).json()["heard"]
+    assert [x["text"] for x in heard] == ["two butter naan", "table 20"] and heard[0]["status"] == "done" and heard[0]["changes"] == ["+2 Butter Naan"]
+    assert say(world, h, "bill please")["state"]["heard"][0]["status"] == "done"
