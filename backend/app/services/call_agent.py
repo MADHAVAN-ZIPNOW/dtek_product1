@@ -283,7 +283,7 @@ class CallAgent:
             "id": secrets.token_hex(8), "user": user["id"], "status": "processing", "stage": "Waiting to start", "error": "",
             "contact_name": str(meta.get("contact_name") or "")[:80], "phone": str(meta.get("phone") or "")[:30],
             "direction": str(meta.get("direction") or "")[:20], "duration": int(meta.get("duration") or 0),
-            "source": "whatsapp" if str(meta.get("source") or "").lower() == "whatsapp" else "phone",
+            "source": (str(meta.get("source") or "").lower() if str(meta.get("source") or "").lower() in ("whatsapp", "shared") else "phone"),
             "started_at": str(meta.get("started_at") or datetime.now(timezone.utc).isoformat())[:32],
             "title": "", "summary": "", "whatsapp": "", "rows": [], "lines": [], "dialogue": [], "owner_name": str(user.get("name") or ""), "jarvis_id": "",
         }
@@ -339,7 +339,7 @@ class CallAgent:
 
             await self._stage(call, "Writing the summary and your WhatsApp message")
             answer = await self.claude.run_custom(
-                language_hint(transcript) + "\n\n" + SUMMARY_PROMPT.format(kind="a WhatsApp voice message" if call.get("source") == "whatsapp" else "a phone call", direction=call["direction"] or ("whatsapp" if call.get("source") == "whatsapp" else "phone"), date=call["started_at"][:16].replace("T", " "), who=who, transcript=transcript),
+                language_hint(transcript) + "\n\n" + SUMMARY_PROMPT.format(kind={"whatsapp": "a WhatsApp voice message", "shared": "an audio recording"}.get(call.get("source"), "a phone call"), direction=call["direction"] or {"whatsapp": "whatsapp", "shared": "shared audio"}.get(call.get("source"), "phone"), date=call["started_at"][:16].replace("T", " "), who=who, transcript=transcript),
                 self._options("You write short, accurate call notes. Answer with one JSON object only."), timeout=180)
             data = _json_object(answer)
             call["title"] = str(data.get("title") or "Phone call")[:120]

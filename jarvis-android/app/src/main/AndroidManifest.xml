@@ -69,6 +69,22 @@
         </service>
 
         <service android:name=".PlaceService" android:exported="false" android:foregroundServiceType="location" />
+        <!-- DTEK in the Share menu: share a WhatsApp voice message (or any audio) to DTEK and it gets notes -->
+        <activity android:name=".ShareActivity" android:label="DTEK notes" android:exported="true" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="application/ogg" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="application/ogg" />
+            </intent-filter>
+        </activity>
         <activity android:name=".CallActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" android:theme="@style/Theme.Jarvis" />
 
         <provider

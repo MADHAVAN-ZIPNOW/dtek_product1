@@ -1,1 +1,1 @@
-{"versionCode": 24, "versionName": "1.0.23", "notes": "WhatsApp voice messages: choose who it was with, and its notes move to that person Excel.", "mandatory": false}
+{"versionCode": 25, "versionName": "1.0.24", "notes": "Share audio to DTEK: in WhatsApp select one or many voice messages, tap Share, choose DTEK. They get notes like a call.", "mandatory": false}

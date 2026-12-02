@@ -498,3 +498,17 @@ def test_a_call_whose_speakers_could_not_be_told_apart_still_shows_every_word():
     doc = Document(io.BytesIO(call_files.build_docx(call)))
     assert "second part" in " ".join(c.text for t in doc.tables for r in t.rows for c in r.cells)
     assert load_workbook(io.BytesIO(call_files.append_to_log(None, call)))["Conversation"].max_row == 3
+
+
+
+
+def test_audio_shared_to_the_app_is_processed_and_labelled_shared_audio(world):
+    client, _, _ = world
+    h = sign_up(client)
+    cid = client.post("/api/app/calls", headers=h, files=audio("share.opus", b"x"), data={"source": "shared", "contact_name": "Ravi", "started_at": "2026-11-29T08:00:00"}).json()["id"]
+    done = wait_done(client, h, cid)
+    assert done["source"] == "shared"
+    ws = load_workbook(io.BytesIO(client.get(f"/api/app/calls/{cid}/file/xlsx", headers=h).content))["Call Log"]
+    assert "Shared audio" in {ws.cell(r, 14).value for r in range(2, ws.max_row + 1)}
+    odd = client.post("/api/app/calls", headers=h, files=audio("a.m4a", b"x"), data={"source": "nonsense"}).json()["id"]
+    assert wait_done(client, h, odd)["source"] == "phone"  # anything unknown counts as a phone call

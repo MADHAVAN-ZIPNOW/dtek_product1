@@ -156,7 +156,7 @@ def remove_call(existing: bytes, call_id: str) -> bytes:
 
 def via_text(call: dict[str, Any]) -> str:
     """How the conversation happened, for the Via column."""
-    return "WhatsApp audio" if call.get("source") == "whatsapp" else "Phone call"
+    return {"whatsapp": "WhatsApp audio", "shared": "Shared audio"}.get(call.get("source"), "Phone call")
 
 
 def append_to_log(existing: bytes | None, call: dict[str, Any]) -> bytes:
