@@ -512,3 +512,22 @@ def test_audio_shared_to_the_app_is_processed_and_labelled_shared_audio(world):
     assert "Shared audio" in {ws.cell(r, 14).value for r in range(2, ws.max_row + 1)}
     odd = client.post("/api/app/calls", headers=h, files=audio("a.m4a", b"x"), data={"source": "nonsense"}).json()["id"]
     assert wait_done(client, h, odd)["source"] == "phone"  # anything unknown counts as a phone call
+
+
+def test_a_voice_message_with_only_a_name_joins_the_excel_that_person_already_has(world):
+    client, _, _ = world
+    h = sign_up(client)
+    call = client.post("/api/app/calls", headers=h, files=audio(), data={"contact_name": "Appa", "phone": "+91 96260 51422", "started_at": "2026-11-28T10:00:00"}).json()["id"]
+    wait_done(client, h, call)
+    shared = client.post("/api/app/calls", headers=h, files=audio("v.opus", b"x"), data={"source": "whatsapp", "contact_name": "Appa", "started_at": "2026-11-29T08:00:00"}).json()["id"]
+    done = wait_done(client, h, shared)
+    assert done["phone"] == "+91 96260 51422"  # the number of the Appa the owner already talked to
+    one = client.get(f"/api/app/calls/{call}/file/xlsx", headers=h).content
+    two = client.get(f"/api/app/calls/{shared}/file/xlsx", headers=h).content
+    assert one == two and load_workbook(io.BytesIO(one))["Call Log"].max_row == 7  # one file for Appa: the call and the voice message
+
+    unknown = client.post("/api/app/calls", headers=h, files=audio("w.opus", b"x"), data={"source": "whatsapp", "started_at": "2026-11-30T08:00:00"}).json()["id"]
+    wait_done(client, h, unknown)
+    assert client.post(f"/api/app/calls/{unknown}/contact", headers=h, json={"contact_name": "appa"}).status_code == 200  # set later, other capitals
+    final = load_workbook(io.BytesIO(client.get(f"/api/app/calls/{unknown}/file/xlsx", headers=h).content))["Call Log"]
+    assert final.max_row == 10  # it moved into Appa's file as well
