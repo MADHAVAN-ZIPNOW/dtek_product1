@@ -48,6 +48,14 @@ object Prefs {
     /** Only files modified after this moment (seconds) are sent: recordings that were already there are never uploaded. */
     fun recBaseline(c: Context): Long = sp(c).getLong("recBaseline", 0L)
 
+    /** The folder where WhatsApp saves voice notes (received and sent). Chosen once by the person. */
+    fun waFolder(c: Context): String = sp(c).getString("waFolder", "") ?: ""
+    fun setWaFolder(c: Context, uri: String) = sp(c).edit().putString("waFolder", uri).putLong("waBaseline", System.currentTimeMillis() / 1000).apply()
+    /** Automatic WhatsApp pick-up (all-files access): only voice messages that arrive after this moment (seconds) are sent. */
+    fun waAutoBaseline(c: Context): Long = sp(c).getLong("waAutoBaseline", 0L)
+    fun setWaAutoBaseline(c: Context, sec: Long) = sp(c).edit().putLong("waAutoBaseline", sec).apply()
+    fun waBaseline(c: Context): Long = sp(c).getLong("waBaseline", 0L)
+
     /** Look at that folder every few seconds (a small always-on notification, and a little more battery). */
     fun recWatch(c: Context): Boolean = sp(c).getBoolean("recWatch", true)
     fun setRecWatch(c: Context, on: Boolean) = sp(c).edit().putBoolean("recWatch", on).apply()

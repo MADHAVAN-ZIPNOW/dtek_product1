@@ -120,6 +120,7 @@ async def upload_call(
     direction: str = Form(""),
     duration: int = Form(0),
     started_at: str = Form(""),
+    source: str = Form(""),  # "whatsapp" for a WhatsApp voice message; anything else is a phone call
 ) -> dict:
     """The phone sends one recorded call. Returns at once; the text, notes, files and WhatsApp message are made in the background."""
     ext = Path(audio.filename or "").suffix.lower()
@@ -146,7 +147,7 @@ async def upload_call(
     except BaseException:
         shutil.rmtree(workdir, ignore_errors=True)
         raise
-    call = await asyncio.to_thread(agent.new_call, user, {"contact_name": contact_name, "phone": phone, "direction": direction, "duration": duration, "started_at": started_at})
+    call = await asyncio.to_thread(agent.new_call, user, {"contact_name": contact_name, "phone": phone, "direction": direction, "duration": duration, "started_at": started_at, "source": source})
     asyncio.create_task(agent.process(call, str(path)))
     return {"id": call["id"], "status": call["status"]}
 

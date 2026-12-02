@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Finds the call recordings the phone's own recorder saves (audio files only; nothing else on the phone is read). -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <!-- WhatsApp keeps voice messages in a folder no app can see without this; allowed once by the person, so they are picked up on their own -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <!-- Tells which call a recording belongs to (who, how long) so the WhatsApp message goes to the right person. -->
     <uses-permission android:name="android.permission.READ_CALL_LOG" />

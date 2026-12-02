@@ -1,1 +1,1 @@
-{"versionCode": 18, "versionName": "1.0.17", "notes": "Calls rebuilt inside DTEK: the other phone rings with your name (answer or decline), and the call connects in DTEK, not on a website.", "mandatory": false}
+{"versionCode": 19, "versionName": "1.0.18", "notes": "WhatsApp voice messages (sent and received) are picked up automatically and get notes; the Excel log has a Via column (Phone call or WhatsApp audio).", "mandatory": false}

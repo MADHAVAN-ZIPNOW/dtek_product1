@@ -33,7 +33,7 @@ FILE_KINDS = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheet
               "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
               "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation"}
 
-SUMMARY_PROMPT = """This is the transcript of a phone call ({direction}) on {date} between the phone's owner ("me") and {who}.
+SUMMARY_PROMPT = """This is the transcript of {kind} ({direction}) on {date} between the phone's owner ("me") and {who}.
 It is speech-to-text, so words may be wrong, and it may mix Tamil and English. The two voices are not separated.
 
 LANGUAGE (very important): write ONLY in Tamil script (தமிழ்) and English. NEVER write Tanglish (Tamil spelled in English letters). Use the language
@@ -142,7 +142,7 @@ class CallStore:
                 c = json.loads(self._fernet.decrypt(raw))
             except (InvalidToken, ValueError):
                 continue
-            out.append({k: c.get(k) for k in ("id", "title", "summary", "contact_name", "phone", "started_at", "direction", "duration", "status", "stage", "error", "jarvis_id")}
+            out.append({k: c.get(k) for k in ("id", "title", "summary", "contact_name", "phone", "started_at", "direction", "duration", "source", "status", "stage", "error", "jarvis_id")}
                        | {"counts": {k: len(v) for k, v in call_files.sections(c.get("rows") or []).items()}})
         return sorted(out, key=lambda c: c.get("started_at") or "", reverse=True)
 
@@ -263,6 +263,7 @@ class CallAgent:
             "id": secrets.token_hex(8), "user": user["id"], "status": "processing", "stage": "Waiting to start", "error": "",
             "contact_name": str(meta.get("contact_name") or "")[:80], "phone": str(meta.get("phone") or "")[:30],
             "direction": str(meta.get("direction") or "")[:20], "duration": int(meta.get("duration") or 0),
+            "source": "whatsapp" if str(meta.get("source") or "").lower() == "whatsapp" else "phone",
             "started_at": str(meta.get("started_at") or datetime.now(timezone.utc).isoformat())[:32],
             "title": "", "summary": "", "whatsapp": "", "rows": [], "lines": [], "dialogue": [], "owner_name": str(user.get("name") or ""), "jarvis_id": "",
         }
@@ -318,7 +319,7 @@ class CallAgent:
 
             await self._stage(call, "Writing the summary and your WhatsApp message")
             answer = await self.claude.run_custom(
-                language_hint(transcript) + "\n\n" + SUMMARY_PROMPT.format(direction=call["direction"] or "phone", date=call["started_at"][:16].replace("T", " "), who=who, transcript=transcript),
+                language_hint(transcript) + "\n\n" + SUMMARY_PROMPT.format(kind="a WhatsApp voice message" if call.get("source") == "whatsapp" else "a phone call", direction=call["direction"] or ("whatsapp" if call.get("source") == "whatsapp" else "phone"), date=call["started_at"][:16].replace("T", " "), who=who, transcript=transcript),
                 self._options("You write short, accurate call notes. Answer with one JSON object only."), timeout=180)
             data = _json_object(answer)
             call["title"] = str(data.get("title") or "Phone call")[:120]

@@ -77,8 +77,13 @@ def when_text(call: dict[str, Any]) -> tuple[str, str]:
 
 
 LOG_SHEET = "Call Log"
-LOG_HEADERS = ["Date", "Time", "Contact", "Phone", "Topic", "Discussion", "Type", "Priority", "Decision", "Next action", "Owner", "Due", "Status"]
-LOG_WIDTHS = (12, 8, 22, 16, 34, 60, 14, 10, 34, 34, 16, 14, 14)
+LOG_HEADERS = ["Date", "Time", "Contact", "Phone", "Topic", "Discussion", "Type", "Priority", "Decision", "Next action", "Owner", "Due", "Status", "Via"]
+LOG_WIDTHS = (12, 8, 22, 16, 34, 60, 14, 10, 34, 34, 16, 14, 14, 16)
+
+
+def via_text(call: dict[str, Any]) -> str:
+    """How the conversation happened, for the Via column."""
+    return "WhatsApp audio" if call.get("source") == "whatsapp" else "Phone call"
 
 
 def append_to_log(existing: bytes | None, call: dict[str, Any]) -> bytes:
@@ -93,14 +98,19 @@ def append_to_log(existing: bytes | None, call: dict[str, Any]) -> bytes:
         for c in ws[1]:
             c.font, c.fill = Font(bold=True, color="FFFFFF", name=FONT), PatternFill("solid", fgColor=BLUE)
             c.alignment = Alignment(vertical="center", wrap_text=True)
-        for col, width in zip("ABCDEFGHIJKLM", LOG_WIDTHS):
+        for col, width in zip("ABCDEFGHIJKLMN", LOG_WIDTHS):
             ws.column_dimensions[col].width = width
         ws.freeze_panes = "A2"
+    if ws.cell(1, len(LOG_HEADERS)).value != "Via":  # a file made before this column existed: add it at the end, nothing else changes
+        head = ws.cell(1, len(LOG_HEADERS), "Via")
+        head.font, head.fill = Font(bold=True, color="FFFFFF", name=FONT), PatternFill("solid", fgColor=BLUE)
+        head.alignment = Alignment(vertical="center", wrap_text=True)
+        ws.column_dimensions["N"].width = LOG_WIDTHS[-1]
     date, clock = when_text(call)
     contact, phone = call.get("contact_name") or "", call.get("phone") or ""
     rows = call.get("rows") or [{"topic": _title(call), "summary": call.get("summary", "")}]  # a call with nothing to log still leaves one line
     for r in rows:
-        ws.append([date, clock, contact, phone] + [r.get(k, "") for k in ("topic", "summary", "type", "priority", "decision", "next_action", "owner", "due_date", "status")])
+        ws.append([date, clock, contact, phone] + [r.get(k, "") for k in ("topic", "summary", "type", "priority", "decision", "next_action", "owner", "due_date", "status")] + [via_text(call)])
         for c in ws[ws.max_row]:
             c.alignment, c.font = Alignment(wrap_text=True, vertical="top"), Font(name=FONT)
     buf = io.BytesIO()
@@ -120,7 +130,7 @@ def build_docx(call: dict[str, Any]) -> bytes:
     for r in h.runs:
         r.font.name, r.font.color.rgb = FONT, RGBColor(0x00, 0x78, 0xD4)
     meta = doc.add_paragraph(f"With: {_who(call)}    Date: {' '.join(when_text(call)).strip()}    "
-                             f"Direction: {call.get('direction', '')}")
+                             f"Via: {via_text(call)}    Direction: {call.get('direction', '')}")
     meta.runs[0].italic = True
     doc.add_heading("Summary", 1)
     doc.add_paragraph(call.get("summary") or "")

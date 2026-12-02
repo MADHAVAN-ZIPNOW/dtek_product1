@@ -450,6 +450,8 @@ async function renderSettings() {
       <div class="setrow"><div class="t"><b>Save files automatically</b><small>Excel, Word and PowerPoint go to your folder when notes are ready.</small></div><button class="switch ${cfg.autoSave ? "on" : ""}" id="tAuto" aria-label="Save files automatically"></button></div>
       <div class="setrow"><div class="t"><b>Where my files go</b><small id="fol">${cfg.folder ? esc(cfg.folder) : "Downloads/DTEK"}</small></div><button class="btn small" id="pick">Change</button></div>
       <div class="setrow"><div class="t"><b>Call recordings folder</b><small id="recf">${cfg.recFolder ? esc(cfg.recFolder) : "Not chosen (DTEK also looks for call recordings on its own)"}</small></div><button class="btn small" id="pickRec2">Change</button></div>
+      <div class="setrow"><div class="t"><b>WhatsApp voice messages: automatic</b><small id="waAutoT">Checking…</small></div><button class="btn small" id="waAutoB">Allow</button></div>
+      <div class="setrow"><div class="t"><b>WhatsApp voice messages: choose the folder yourself</b><small id="waf">${cfg.waFolder ? "Folder: " + esc(cfg.waFolder) + " · new voice messages (sent and received) get notes" : "Not set. Tap Choose, open Android › media › com.whatsapp › WhatsApp › Media › WhatsApp Voice Notes, then Use this folder."}</small></div><button class="btn small" id="pickWa">Choose</button></div>
       <div class="setrow"><div class="t"><b>Pick up recordings instantly</b><small>Reacts the moment a recording is saved and checks every 3 seconds. Shows a small notification and uses a little more battery.</small></div><button class="switch ${cfg.recWatch ? "on" : ""}" id="tRec" aria-label="Watch the recordings folder closely"></button></div>
       <div class="setrow"><div class="t"><b>Troubleshoot</b><small>See why a call is not showing up.</small></div><button class="btn small" id="trb">Open</button></div>
       <div class="setrow"><div class="t"><b>Call recorder help</b><small>Steps to turn on your phone's automatic call recording.</small></div><button class="btn small" id="rec">Show</button></div>
@@ -466,6 +468,11 @@ async function renderSettings() {
   $("#rec").onclick = () => renderSetup(2);
   $("#trb").onclick = troubleshoot;
   $("#pickRec2").onclick = async () => { try { const r = await native("pickRecFolder"); cfg.recFolder = r.folder; $("#recf").textContent = r.folder || "Not chosen"; } catch (e) { toast(e.message); } };
+  const waState = async () => { try { const r = await native("waAuto"); $("#waAutoT").textContent = r.on ? "On. Every new WhatsApp voice message you send or get is picked up and gets notes." : "Off. Tap Allow, switch on 'Allow access to manage all files' for DTEK, then come back."; $("#waAutoB").textContent = r.on ? "On" : "Allow"; $("#waAutoB").disabled = r.on; } catch (e) { $("#waAutoT").textContent = e.message; } };
+  waState();
+  $("#waAutoB").onclick = async () => { await native("openAllFiles"); toast("Switch it on for DTEK, then come back."); };
+  window.__resumeWa = waState;
+  $("#pickWa").onclick = async () => { try { const r = await native("pickWaFolder"); cfg.waFolder = r.folder; $("#waf").textContent = r.folder ? "Folder: " + r.folder + " · new voice messages (sent and received) get notes" : "Not set."; if (r.folder) toast("WhatsApp voice messages will get notes from now on."); } catch (e) { toast(e.message); } };
   $("#tRec").onclick = async (e) => { cfg.recWatch = !cfg.recWatch; await native("setRecWatch", { on: cfg.recWatch }); e.target.classList.toggle("on", cfg.recWatch); };
   if ($("#keep")) $("#keep").onclick = () => renderSetup(5);
   $("#perm").onclick = async () => { await native("requestPerms"); await native("batteryExempt").catch(() => {}); renderSettings(); };
@@ -564,7 +571,7 @@ window.__back = () => {
   if (user && tab !== "calls") { showTab("calls"); return true; }
   return false;
 };
-window.__resume = () => { if (user && tab === "calls") loadCalls(); checkUpdate(false); if (window.watchIncoming) watchIncoming(); };
+window.__resume = () => { if (user && tab === "calls") loadCalls(); checkUpdate(false); if (window.watchIncoming) watchIncoming(); if (window.__resumeWa && document.getElementById('waAutoT')) window.__resumeWa(); };
 window.__openCall = (id) => { if (user) { showTab("calls"); openCall(id); } };
 
 (async function init() {

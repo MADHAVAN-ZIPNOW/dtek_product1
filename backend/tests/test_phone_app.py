@@ -151,6 +151,35 @@ def test_every_call_adds_rows_to_the_same_excel_but_gets_its_own_word_and_powerp
         assert client.get(f"/api/app/calls/{i}/file/pptx", headers=h).content[:2] == b"PK"
 
 
+def test_a_whatsapp_voice_message_goes_into_the_same_excel_with_via_and_date(world):
+    client, _, _ = world
+    h = sign_up(client)
+    first = client.post("/api/app/calls", headers=h, files=audio(), data={"contact_name": "Ravi", "started_at": "2026-11-28T10:00:00"}).json()["id"]
+    wait_done(client, h, first)
+    second = client.post("/api/app/calls", headers=h, files=audio("voice.opus", b"x"), data={"source": "whatsapp", "direction": "received", "started_at": "2026-11-29T08:00:00"}).json()["id"]
+    done = wait_done(client, h, second)
+    assert done["source"] == "whatsapp"
+    ws = load_workbook(io.BytesIO(client.get(f"/api/app/calls/{second}/file/xlsx", headers=h).content))["Call Log"]
+    assert ws.cell(1, 14).value == "Via" and ws.cell(1, 1).value == "Date"
+    vias = [ws.cell(r, 14).value for r in range(2, ws.max_row + 1)]
+    assert "Phone call" in vias and "WhatsApp audio" in vias and ws.max_row == 7  # both in the one file: header + 3 rows each
+    assert [ws.cell(r, 1).value for r in range(2, ws.max_row + 1)][-1] == "2026-11-29"
+
+
+def test_an_old_excel_without_the_via_column_gets_it_added_and_keeps_its_rows():
+    from app.services import call_files
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Call Log"
+    ws.append(call_files.LOG_HEADERS[:-1])
+    ws.append(["2026-11-01", "10:00", "Old", "", "Old topic"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    out = load_workbook(io.BytesIO(call_files.append_to_log(buf.getvalue(), {"contact_name": "New", "source": "whatsapp", "started_at": "2026-11-30T05:00:00+00:00", "title": "T", "summary": "S"})))["Call Log"]
+    assert out.cell(1, 14).value == "Via" and out.cell(2, 5).value == "Old topic" and out.cell(3, 14).value == "WhatsApp audio"
+
+
 def test_people_never_see_each_others_calls(world):
     client, _, _ = world
     a, b = sign_up(client, "a@x.com", "Asha"), sign_up(client, "b@x.com", "Bala")

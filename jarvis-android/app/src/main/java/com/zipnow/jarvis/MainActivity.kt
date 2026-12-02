@@ -141,7 +141,7 @@ class MainActivity : Activity() {
             "config" -> return JSONObject()
                 .put("server", Prefs.server(this)).put("token", Prefs.token(this)).put("user", Prefs.user(this))
                 .put("brand", Build.MANUFACTURER).put("model", Build.MODEL).put("sdk", Build.VERSION.SDK_INT)
-                .put("folder", Files.folderName(this)).put("recFolder", FolderWatcher.folderName(this)).put("recWatch", Prefs.recWatch(this)).put("watching", Prefs.watching(this)).put("autoSave", Prefs.autoSave(this))
+                .put("folder", Files.folderName(this)).put("recFolder", FolderWatcher.folderName(this)).put("waFolder", FolderWatcher.waName(this)).put("recWatch", Prefs.recWatch(this)).put("watching", Prefs.watching(this)).put("autoSave", Prefs.autoSave(this))
                 .put("perms", permState()).put("launchCallId", launchCallId ?: JSONObject.NULL).also { launchCallId = null }.toString()
             "setServer" -> { Prefs.setServer(this, a.getString("url")); return "{}" }
             "setSession" -> { Prefs.setSession(this, a.getString("token"), a.getString("user")); return "{}" }
@@ -307,6 +307,27 @@ class MainActivity : Activity() {
                 RecorderService.sync(this)
                 return JSONObject().put("folder", FolderWatcher.folderName(this)).toString()
             }
+            "pickWaFolder" -> {
+                val i = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                try { i.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes")) } catch (e: Exception) { }
+                val result = startForResult(i)
+                val uri = result?.data ?: return JSONObject().put("folder", FolderWatcher.waName(this)).toString()
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                Prefs.setWaFolder(this, uri.toString())
+                RecorderService.sync(this)
+                return JSONObject().put("folder", FolderWatcher.waName(this)).toString()
+            }
+            "openAllFiles" -> {
+                runOnUiThread {
+                    try {
+                        if (Build.VERSION.SDK_INT >= 30) startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+                        else requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 93)
+                    } catch (e: Exception) { startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+                }
+                return "{}"
+            }
+            "waAuto" -> return JSONObject().put("on", FolderWatcher.waAutoAllowed(this)).toString()
+            "clearWaFolder" -> { Prefs.setWaFolder(this, ""); return "{}" }
             "clearRecFolder" -> { Prefs.setRecFolder(this, ""); RecorderService.sync(this); return "{}" }
             "setRecWatch" -> { Prefs.setRecWatch(this, a.getBoolean("on")); RecorderService.sync(this); return "{}" }
             "openFolder" -> {

@@ -1,5 +1,6 @@
 package com.zipnow.jarvis
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,7 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.IBinder
+import java.io.File
 import android.provider.DocumentsContract
 import org.json.JSONObject
 
@@ -17,13 +20,19 @@ import org.json.JSONObject
  * A recording is sent only after its size has stopped changing for a few seconds (the recorder has finished writing it).
  */
 object FolderWatcher {
-    class Doc(val id: String, val name: String, val mime: String, val modified: Long, val size: Long, val uri: Uri)
+    class Doc(val id: String, val name: String, val mime: String, val modified: Long, val size: Long, val uri: Uri, val sent: Boolean = false)
 
     private val sizes = HashMap<String, Pair<Long, Long>>()  // key -> (size, when this size was first seen)
     private val failedAt = HashMap<String, Long>()
     private val EXT = setOf("m4a", "mp3", "aac", "wav", "amr", "ogg", "opus", "3gp", "3gpp", "mp4", "flac", "awb")
 
     fun treeUri(c: Context): Uri? = Prefs.recFolder(c).takeIf { it.isNotEmpty() }?.let { Uri.parse(it) }
+    fun waTree(c: Context): Uri? = Prefs.waFolder(c).takeIf { it.isNotEmpty() }?.let { Uri.parse(it) }
+
+    fun waName(c: Context): String {
+        val tree = waTree(c) ?: return ""
+        return try { DocumentsContract.getTreeDocumentId(tree).substringAfterLast('/').ifEmpty { "WhatsApp" } } catch (e: Exception) { "Chosen folder" }
+    }
 
     fun folderName(c: Context): String {
         val tree = treeUri(c) ?: return ""
@@ -32,7 +41,7 @@ object FolderWatcher {
 
     private fun list(c: Context, tree: Uri): List<Doc> {
         val out = ArrayList<Doc>()
-        fun walk(parentId: String, depth: Int) {
+        fun walk(parentId: String, depth: Int, sent: Boolean) {
             val kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId)
             c.contentResolver.query(
                 kids,
@@ -43,23 +52,31 @@ object FolderWatcher {
                 while (cur.moveToNext()) {
                     val id = cur.getString(0)
                     val mime = cur.getString(2) ?: ""
-                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) { if (depth < 2) walk(id, depth + 1) }
-                    else out.add(Doc(id, cur.getString(1) ?: "", mime, cur.getLong(3), cur.getLong(4), DocumentsContract.buildDocumentUriUsingTree(tree, id)))
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) { if (depth < 3) walk(id, depth + 1, sent || (cur.getString(1) ?: "").equals("Sent", true)) }
+                    else out.add(Doc(id, cur.getString(1) ?: "", mime, cur.getLong(3), cur.getLong(4), DocumentsContract.buildDocumentUriUsingTree(tree, id), sent))
                 }
             }
         }
-        walk(DocumentsContract.getTreeDocumentId(tree), 0)
+        walk(DocumentsContract.getTreeDocumentId(tree), 0, false)
         return out
     }
 
     private fun isAudio(d: Doc) = d.mime.startsWith("audio/") || d.mime.startsWith("video/") || d.name.substringAfterLast('.', "").lowercase() in EXT
 
-    /** One look at the folder. Returns how many recordings were sent. */
+    /** One look at the folders (call recordings, and WhatsApp voice notes). Returns how many recordings were sent. */
     fun pollOnce(c: Context): Int {
-        val tree = treeUri(c) ?: return 0
         if (Prefs.token(c).isEmpty() || !Prefs.watching(c)) return 0
-        if (Prefs.recBaseline(c) == 0L) { Prefs.setRecFolder(c, Prefs.recFolder(c)); return 0 }  // sets the baseline to now: only NEW recordings
-        val baseline = Prefs.recBaseline(c)
+        var n = 0
+        treeUri(c)?.let { n += pollTree(c, it, false) }
+        if (waAutoAllowed(c)) n += pollWaAuto(c)
+        waTree(c)?.let { n += pollTree(c, it, true) }
+        return n
+    }
+
+    private fun pollTree(c: Context, tree: Uri, whatsapp: Boolean): Int {
+        if (!whatsapp && Prefs.recBaseline(c) == 0L) { Prefs.setRecFolder(c, Prefs.recFolder(c)); return 0 }  // sets the baseline to now: only NEW recordings
+        if (whatsapp && Prefs.waBaseline(c) == 0L) { Prefs.setWaFolder(c, Prefs.waFolder(c)); return 0 }
+        val baseline = if (whatsapp) Prefs.waBaseline(c) else Prefs.recBaseline(c)
         val done = Prefs.uploadedDocs(c)
         val now = System.currentTimeMillis()
         var sent = 0
@@ -72,12 +89,76 @@ object FolderWatcher {
             val seen = sizes[key]
             if (seen == null || seen.first != d.size) { sizes[key] = Pair(d.size, now); continue }  // new or still growing
             if (now - seen.second < 3_000) continue
-            if (send(c, d, key)) sent++ else failedAt[key] = now
+            if (send(c, d, key, whatsapp)) sent++ else failedAt[key] = now
         }
         return sent
     }
 
-    private fun send(c: Context, d: Doc, key: String): Boolean = synchronized(Uploader.LOCK) { sendLocked(c, d, key) }
+    private fun send(c: Context, d: Doc, key: String, whatsapp: Boolean): Boolean = synchronized(Uploader.LOCK) { if (whatsapp) sendWhatsApp(c, d, key) else sendLocked(c, d, key) }
+
+    /** A WhatsApp voice message (received, or sent by the person): the same notes, with Via = WhatsApp audio. WhatsApp does not say who it was with, so the contact stays empty. */
+    private fun sendWhatsApp(c: Context, d: Doc, key: String): Boolean =
+        uploadWhatsApp(c, d.name, d.mime, d.modified / 1000, d.sent, d.size, key) { c.contentResolver.openInputStream(d.uri) }
+
+    private fun uploadWhatsApp(c: Context, name: String, mime: String, modifiedSec: Long, sent: Boolean, size: Long, key: String, open: () -> java.io.InputStream?): Boolean {
+        val dupKey = "wa|" + name.lowercase() + "|" + size  // the same message seen through two routes is sent once
+        if (Prefs.sentNames(c).contains(dupKey)) { Prefs.addUploadedDoc(c, key); return false }
+        val fields = mapOf("source" to "whatsapp", "direction" to if (sent) "sent" else "received", "started_at" to java.time.Instant.ofEpochSecond(modifiedSec).toString())
+        val ext = name.substringAfterLast('.', "").lowercase().takeIf { it in EXT } ?: "opus"
+        val reply = open()?.use { Api.upload(c, "/api/app/calls", fields, it, "voice.$ext", mime.ifEmpty { "audio/ogg" }) } ?: return false
+        if (reply.status != 202) {
+            val why = try { JSONObject(reply.body).optString("detail") } catch (e: Exception) { "" }
+            Prefs.setLastRun(c, "WhatsApp upload refused (${reply.status}): $why")
+            return false
+        }
+        Prefs.addUploadedDoc(c, key)
+        Prefs.addSentName(c, dupKey)
+        Prefs.addPending(c, JSONObject(reply.body).getString("id"))
+        Prefs.setLastRun(c, "Sent a WhatsApp voice message")
+        return true
+    }
+
+    // ----- automatic: with "all files access" DTEK finds WhatsApp's voice-message folders itself (WhatsApp, WhatsApp Business, older phones) -----
+    fun waAutoAllowed(c: Context): Boolean =
+        if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager() else c.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    private fun waRoots(): List<File> {
+        val base = Environment.getExternalStorageDirectory()
+        return listOf(
+            "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes", "Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Voice Notes",
+            "WhatsApp/Media/WhatsApp Voice Notes", "WhatsApp Business/Media/WhatsApp Business Voice Notes",
+        ).map { File(base, it) }.filter { it.isDirectory }
+    }
+
+    private fun walkFiles(dir: File, depth: Int, sent: Boolean, out: MutableList<Pair<File, Boolean>>) {
+        for (f in dir.listFiles() ?: return) {
+            if (f.isDirectory) { if (depth < 3) walkFiles(f, depth + 1, sent || f.name.equals("Sent", true), out) }
+            else out.add(Pair(f, sent))
+        }
+    }
+
+    private fun pollWaAuto(c: Context): Int {
+        val roots = waRoots()
+        if (roots.isEmpty()) return 0
+        if (Prefs.waAutoBaseline(c) == 0L) { Prefs.setWaAutoBaseline(c, System.currentTimeMillis() / 1000); return 0 }  // only voice messages from NOW on
+        val baseline = Prefs.waAutoBaseline(c)
+        val done = Prefs.uploadedDocs(c)
+        val now = System.currentTimeMillis()
+        val files = ArrayList<Pair<File, Boolean>>()
+        try { roots.forEach { walkFiles(it, 0, false, files) } } catch (e: Exception) { return 0 }
+        var sent = 0
+        for ((f, wasSent) in files) {
+            if (f.extension.lowercase() !in EXT || f.length() <= 0 || f.lastModified() / 1000 <= baseline) continue
+            val key = f.path + "|" + f.lastModified()
+            if (done.contains(key) || (failedAt[key] ?: 0L) + 60_000 > now) continue
+            val seen = sizes[key]
+            if (seen == null || seen.first != f.length()) { sizes[key] = Pair(f.length(), now); continue }  // new or still being written
+            if (now - seen.second < 3_000) continue
+            val ok = synchronized(Uploader.LOCK) { uploadWhatsApp(c, f.name, "audio/ogg", f.lastModified() / 1000, wasSent, f.length(), key) { try { f.inputStream() } catch (e: Exception) { null } } }
+            if (ok) sent++ else failedAt[key] = now
+        }
+        return sent
+    }
 
     private fun sendLocked(c: Context, d: Doc, key: String): Boolean {
         val dupKey = d.name.lowercase() + "|" + d.size
