@@ -114,7 +114,7 @@ def sample_menu_xlsx() -> bytes:
     return build_xlsx()
 
 
-def find_item(menu: list[dict[str, Any]], text: str) -> dict[str, Any] | None:
+def find_item(menu: list[dict[str, Any]], text: str, cutoff: float = 0.74) -> dict[str, Any] | None:
     """The menu item a spoken or typed name means: exact first, then the closest spelling (speech-to-text is rarely exact)."""
     t = norm(text)
     if not t:
@@ -128,7 +128,7 @@ def find_item(menu: list[dict[str, Any]], text: str) -> dict[str, Any] | None:
                 keys.setdefault(norm(re.sub(r"\([^)]*\)", " ", label)), it)
     if t in keys:
         return keys[t]
-    close = difflib.get_close_matches(t, list(keys), n=1, cutoff=0.74)
+    close = difflib.get_close_matches(t, list(keys), n=1, cutoff=cutoff)
     return keys[close[0]] if close else None
 
 
@@ -478,6 +478,67 @@ Answer with ONE JSON object only: {{"table": null, "add": [{{"item": "", "qty": 
 """
 
 
+# ---- the fast path: simple lines are understood at once, without asking the model ----
+NUMBER_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+                "oru": 1, "ondru": 1, "rendu": 2, "irandu": 2, "moonu": 3, "munu": 3, "naalu": 4, "anju": 5, "aaru": 6, "ezhu": 7, "ettu": 8, "onbadhu": 9, "pathu": 10,
+                "ஒரு": 1, "ஒன்று": 1, "இரண்டு": 2, "ரெண்டு": 2, "மூன்று": 3, "மூணு": 3, "நான்கு": 4, "நாலு": 4, "ஐந்து": 5, "அஞ்சு": 5, "ஆறு": 6, "ஏழு": 7, "எட்டு": 8, "ஒன்பது": 9, "பத்து": 10}
+FILLER = {"please", "i", "we", "want", "would", "like", "give", "me", "us", "need", "also", "add", "get", "bring", "order", "then", "and", "plus", "the", "some"}
+TABLE_RE = re.compile(r"(?:\btable|டேபிள்)\s*(?:no\.?|number|நம்பர்)?\s*(\d{1,3})", re.I)
+BILL_RE = re.compile(r"^(?:\W|\b(?:the|a|please|ok|okay|and|that's|thats|that|is|all|for|us|me|can|we|i|get|give|bring)\b)*(?:bill|check|பில்)(?:\W|\b(?:please|now|kondu|vaanga|kudunga|கொடுங்க|கொண்டு|வாங்க))*$", re.I)
+SKIP_WORDS = {"cancel", "remove", "delete", "no", "not", "change", "instead", "make", "extra", "without", "less", "more", "reduce", "increase", "மாத்து", "வேண்டாம்"}
+
+
+def quick_ops(text: str, menu: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Understands the plain cases without the model: a table number, the word bill, and "two butter naan and one paneer tikka". Returns None for anything
+    else (corrections, odd words, a dish it cannot find with confidence), which then goes to the model."""
+    t = " ".join((text or "").split())
+    if not t:
+        return None
+    if BILL_RE.match(t):
+        return {"table": None, "add": [], "remove": [], "set": [], "bill": True}
+    ops: dict[str, Any] = {"table": None, "add": [], "remove": [], "set": [], "bill": False}
+    m = TABLE_RE.search(t)
+    if m:
+        ops["table"] = int(m.group(1))
+        t = (t[: m.start()] + " , " + t[m.end():]).strip()
+    words = norm(t).split()
+    if not words:
+        return ops if ops["table"] else None
+    if any(w in SKIP_WORDS for w in words):
+        return None
+    if re.search(r"\bbill\b|பில்", t, re.I):  # "that's all, bill please" mixed with items
+        return None
+    for seg in re.split(r"\s*(?:,|;|\band\b|&|\bplus\b|\bmattum\b|மற்றும்)\s*", t, flags=re.I):
+        w = [x for x in norm(seg).split() if x not in FILLER]
+        if not w:
+            continue
+        qty, rest = 1, w
+        if w[0].isdigit():
+            qty, rest = int(w[0]), w[1:]
+            if rest and rest[0] in ("x", "nos", "no"):
+                rest = rest[1:]
+        elif w[0] in NUMBER_WORDS:
+            qty, rest = NUMBER_WORDS[w[0]], w[1:]
+        if not rest or not 1 <= qty <= 50:
+            return None
+        item = find_item(menu, " ".join(rest), cutoff=0.85)
+        if item is None:
+            return None
+        ops["add"].append({"item": item["name"], "qty": qty, "note": ""})
+    return ops if (ops["table"] or ops["add"]) else None
+
+
+def seems_order_talk(text: str, menu: list[dict[str, Any]]) -> bool:
+    """False for chatter that has no number, no table or bill word and no dish word in it: nothing to ask the model about."""
+    t = norm(text)
+    if re.search(r"\d|table|bill|cancel|remove|டேபிள்|பில்|இட்லி|தோசை", t):
+        return True
+    toks = set(t.split())
+    if toks & set(NUMBER_WORDS):
+        return True
+    return bool(relevant_menu(menu, text, limit=3) and any(w in norm(" ".join(i["name"] + " " + (i.get("alt") or "") for i in menu)).split() for w in toks if len(w) >= 3))
+
+
 def relevant_menu(menu: list[dict[str, Any]], text: str, limit: int = 80) -> list[dict[str, Any]]:
     """The dishes worth showing the model for this piece of speech: those sharing a word with it (English or the second name), best first. A short
     piece with no match gets the start of the whole menu instead, so a dish said in Tamil can still be named."""
@@ -583,7 +644,11 @@ class RestaurantAgent:
         if not text:
             return {"heard": "", "changes": [], "state": self.store.state(user_id)}
         async with self._locks.setdefault(user_id, asyncio.Lock()):  # one piece at a time per restaurant, so the order stays in order
-            ops = await self._ops(text, self.store.menu(user_id), user_id)
+            menu = self.store.menu(user_id)
+            ops = quick_ops(text, menu)  # simple lines: understood at once
+            if ops is None and seems_order_talk(text, menu):
+                ops = await self._ops(text, menu, user_id)  # corrections and unusual words: the model
+            ops = ops or {}
             changes = self.store.apply(user_id, ops)
         return {"heard": text if changes else "", "changes": changes, "state": self.store.state(user_id)}
 

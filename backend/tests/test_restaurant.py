@@ -31,7 +31,10 @@ SCRIPT = {
 
 
 class FakeClaude:
+    calls = 0
+
     async def run_custom(self, prompt, options, timeout=60, sem=None):
+        FakeClaude.calls += 1
         said = prompt.split("What was just said: ", 1)[1].strip().lower()
         return "Sure: " + json.dumps(SCRIPT.get(said, {}))
 
@@ -232,3 +235,19 @@ def test_the_ready_made_indian_menu_loads_and_names_are_found_without_the_notes_
     assert rs.find_item(menu, "மசாலா தோசை")["name"] == "Masala Dosa" and rs.find_item(menu, "pizza") is None
     shown = [i["name"] for i in rs.relevant_menu(menu, "two butter naan and a chicken biryani")]
     assert "Butter Naan" in shown and "Chicken Biryani" in shown and len(shown) <= 80  # the model sees the dishes that matter, not all 250
+
+
+def test_plain_lines_are_understood_at_once_without_asking_the_model(world):
+    h = sign_up(world)
+    world.post("/api/app/restaurant/menu/indian", headers=h)
+    FakeClaude.calls = 0
+    assert say(world, h, "table 5")["changes"] == ["Table 5 opened"]
+    r = say(world, h, "give me two masala dosa and a filter coffee")
+    assert r["changes"] == ["+2 Masala Dosa", "+1 Filter Coffee"] and r["state"]["open"][0]["totals"]["subtotal"] == 2 * 90 + 25
+    assert say(world, h, "3 idli")["changes"] == ["+3 Idli (2 pcs)"]
+    assert say(world, h, "the weather is nice today")["changes"] == []  # chatter: nothing to do, nothing asked
+    assert say(world, h, "bill please")["state"]["open"][0]["bill_requested"] is True
+    assert FakeClaude.calls == 0  # none of these needed the model
+    assert say(world, h, "nice weather today")["changes"] == [] and FakeClaude.calls == 0
+    say(world, h, "cancel one naan")  # a correction does go to the model
+    assert FakeClaude.calls == 1
