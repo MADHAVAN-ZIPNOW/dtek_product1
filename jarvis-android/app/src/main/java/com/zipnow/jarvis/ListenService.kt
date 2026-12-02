@@ -53,7 +53,7 @@ class ListenService : Service() {
         return START_STICKY
     }
 
-    /** Reads the microphone and cuts it into pieces of speech: a piece starts when it gets louder than the room and ends after about a second of quiet. */
+    /** Reads the microphone and cuts it into pieces of speech: a piece starts when it gets louder than the room and ends after under a second of quiet. */
     private fun listen() {
         val rate = 16000
         val frame = rate / 50  // 20 ms
@@ -92,7 +92,7 @@ class ListenService : Service() {
                     write(piece, copy)
                     if (isLoud) { quiet = 0; voiced++ } else quiet++
                     val seconds = piece.size() / 32000.0
-                    if (quiet >= 55 || seconds >= 20) {  // about 1.1 s of quiet, or a very long piece: send it
+                    if (quiet >= 40 || seconds >= 20) {  // about 0.8 s of quiet, or a very long piece: send it
                         if (voiced >= 12) offer(wav(piece.toByteArray(), rate))  // at least ~0.25 s of real sound
                         inSpeech = false; loud = 0
                     }

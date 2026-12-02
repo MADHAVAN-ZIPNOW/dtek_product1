@@ -247,7 +247,7 @@ class RestaurantStore:
             doc["current"] = order["id"]
         else:
             order = next((o for o in doc["orders"] if o["id"] == doc["current"] and o["status"] == "open"), None)
-        wants = ops.get("add") or ops.get("remove") or ops.get("set") or ops.get("bill")
+        wants = ops.get("add") or ops.get("remove") or ops.get("set") or ops.get("bill") or ops.get("replace")
         if order is None and wants:
             order = self._open(doc, 0) or self._new_order(doc, 0)  # items said before any table number: kept under "no table" until the waiter names it
             doc["current"] = order["id"]
@@ -286,6 +286,29 @@ class RestaurantStore:
                 changes.append(f"{line['name']} now {line['qty']}")
                 if line["qty"] == 0:
                     order["items"].remove(line)
+        for rp in ops.get("replace") or []:
+            if not order["items"]:
+                break
+            src = str(rp.get("from") or "")
+            target = find_item(menu, str(rp["to"]))
+            new_name = target["name"] if target else str(rp["to"]).strip()
+            hit = None
+            if src.strip():
+                key = find_item(menu, src)
+                hit = next((l for l in order["items"] if norm(l["name"]) == norm(key["name"] if key else src)), None) or next(
+                    (l for l in order["items"] if norm(src) and norm(src) in norm(l["name"])), None)
+            else:
+                hit = order["items"][-1]  # "the last one is wrong": the dish added most recently
+            if hit is None:
+                continue
+            old = hit["name"]
+            other = next((l for l in order["items"] if l is not hit and norm(l["name"]) == norm(new_name) and l.get("note", "") == hit.get("note", "")), None)
+            if other:
+                other["qty"] = min(99, other["qty"] + hit["qty"])
+                order["items"].remove(hit)
+            else:
+                hit.update(name=new_name, price=target["price"] if target else 0.0, known=bool(target))
+            changes.append(f"{old} changed to {new_name}")
         if ops.get("bill") and order is not None and order["items"]:
             order["bill_requested"] = True
             changes.append("Bill requested")
@@ -306,6 +329,30 @@ class RestaurantStore:
         line["qty"] = max(0, min(99, qty))
         if line["qty"] == 0:
             order["items"].remove(line)
+        order["updated"] = time.time()
+        self._save(user_id, doc)
+        return self.view(order, self.profile(user_id), self._prices(user_id))
+
+    def replace_item(self, user_id: str, order_id: str, name: str, to: str) -> dict[str, Any]:
+        """The waiter fixes a dish that was heard wrongly ("roll" instead of "grill"): the line becomes the dish they pick, with the same quantity and note."""
+        doc, menu = self._doc(user_id), self.menu(user_id)
+        order = next((o for o in doc["orders"] if o["id"] == order_id and o["status"] == "open"), None)
+        if order is None:
+            raise RestaurantError("That table is not open.", 404)
+        line = next((l for l in order["items"] if l["name"] == name), None)
+        if line is None:
+            raise RestaurantError("That item is not on this table.", 404)
+        to = " ".join((to or "").split())[:80]
+        if not to:
+            raise RestaurantError("Type or choose the right dish.", 422)
+        item = find_item(menu, to)
+        new_name = item["name"] if item else to
+        other = next((l for l in order["items"] if l is not line and norm(l["name"]) == norm(new_name) and l.get("note", "") == line.get("note", "")), None)
+        if other:  # the right dish is already on the table: join the two lines
+            other["qty"] = min(99, other["qty"] + line["qty"])
+            order["items"].remove(line)
+        else:
+            line.update(name=new_name, price=item["price"] if item else 0.0, known=bool(item))
         order["updated"] = time.time()
         self._save(user_id, doc)
         return self.view(order, self.profile(user_id), self._prices(user_id))
@@ -468,13 +515,14 @@ RULES
 - The waiter names a table with a number: "table 5", "table no 12", "டேபிள் 3". Put it in "table".
 - Customers order food and drinks with a quantity: "two butter naan", "oru paneer tikka", "ரெண்டு தோசை". Put each in "add" with "qty" (1 when no number is said). Use the EXACT menu name when one fits; otherwise write what was said.
 - A change to an order ("cancel one naan", "make it three", "no onion in that dosa") goes in "remove", "set" (exact new quantity) or the item's "note".
+- A dish heard wrongly ("change roll to grill", "not the roll, the grill", "last one is wrong, tandoori chicken") goes in "replace": {{"from": the wrong dish as it is on the order ("" = the last one added), "to": the right dish}}.
 - "bill", "bill please", "that's all", "பில்" -> "bill": true.
 - IGNORE everything that is not an order, a table or the bill (talk between customers, the waiter chatting): answer with everything empty. Never invent an item or a quantity.
 
 MENU: {menu}
 RIGHT NOW: {now}
 
-Answer with ONE JSON object only: {{"table": null, "add": [{{"item": "", "qty": 1, "note": ""}}], "remove": [{{"item": "", "qty": 1}}], "set": [{{"item": "", "qty": 2}}], "bill": false}}
+Answer with ONE JSON object only: {{"table": null, "add": [{{"item": "", "qty": 1, "note": ""}}], "remove": [{{"item": "", "qty": 1}}], "set": [{{"item": "", "qty": 2}}], "replace": [{{"from": "", "to": ""}}], "bill": false}}
 """
 
 
@@ -483,31 +531,49 @@ NUMBER_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "fiv
                 "oru": 1, "ondru": 1, "rendu": 2, "irandu": 2, "moonu": 3, "munu": 3, "naalu": 4, "anju": 5, "aaru": 6, "ezhu": 7, "ettu": 8, "onbadhu": 9, "pathu": 10,
                 "ஒரு": 1, "ஒன்று": 1, "இரண்டு": 2, "ரெண்டு": 2, "மூன்று": 3, "மூணு": 3, "நான்கு": 4, "நாலு": 4, "ஐந்து": 5, "அஞ்சு": 5, "ஆறு": 6, "ஏழு": 7, "எட்டு": 8, "ஒன்பது": 9, "பத்து": 10}
 FILLER = {"please", "i", "we", "want", "would", "like", "give", "me", "us", "need", "also", "add", "get", "bring", "order", "then", "and", "plus", "the", "some"}
-TABLE_RE = re.compile(r"(?:\btable|டேபிள்)\s*(?:no\.?|number|நம்பர்)?\s*(\d{1,3})", re.I)
+TABLE_RE_OLD = re.compile(r"(?:\btable|டேபிள்)\s*(?:no\.?|number|நம்பர்)?\s*(\d{1,3})", re.I)
+TABLE_RE = re.compile(r"(?:\btable|டேபிள்)\s*(?:no\.?|number|நம்பர்)?\s*(\d{1,3}|" + "|".join(sorted((w for w in NUMBER_WORDS if w not in ("a", "an")), key=len, reverse=True)) + r")\b", re.I)
+REPLACE_RE = re.compile(r"^\W*(?:(?:please|ok|okay|sorry)\W+)*(?:change|replace|swap|correct)\s+(?:the\s+)?(?:last\s+(?:one|item|dish)\s+)?(.*?)\s*(?:to|with|into|as)\s+(.+?)\W*$", re.I)
+NOT_RE = re.compile(r"^\W*(?:not|no)\s+(.+?)\s*,?\s*(?:it'?s|its|it is|but|I said|we said|said)\s+(.+?)\W*$", re.I)
 BILL_RE = re.compile(r"^(?:\W|\b(?:the|a|please|ok|okay|and|that's|thats|that|is|all|for|us|me|can|we|i|get|give|bring)\b)*(?:bill|check|பில்)(?:\W|\b(?:please|now|kondu|vaanga|kudunga|கொடுங்க|கொண்டு|வாங்க))*$", re.I)
 SKIP_WORDS = {"cancel", "remove", "delete", "no", "not", "change", "instead", "make", "extra", "without", "less", "more", "reduce", "increase", "மாத்து", "வேண்டாம்"}
 
 
-def quick_ops(text: str, menu: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Understands the plain cases without the model: a table number, the word bill, and "two butter naan and one paneer tikka". Returns None for anything
-    else (corrections, odd words, a dish it cannot find with confidence), which then goes to the model."""
+def _table_number(raw: str) -> int | None:
+    raw = raw.strip().lower()
+    n = int(raw) if raw.isdigit() else NUMBER_WORDS.get(raw)
+    return n if n and 0 < n < 1000 else None
+
+
+def quick_split(text: str, menu: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, str]:
+    """Understands the plain parts without the model: a table number (digits or words), the word bill, "two butter naan and one paneer tikka" and
+    "change roll to grill". Returns (what was understood, the words it could not understand). The model is only asked about those words."""
     t = " ".join((text or "").split())
     if not t:
-        return None
+        return None, ""
     if BILL_RE.match(t):
-        return {"table": None, "add": [], "remove": [], "set": [], "bill": True}
-    ops: dict[str, Any] = {"table": None, "add": [], "remove": [], "set": [], "bill": False}
+        return {"table": None, "add": [], "remove": [], "set": [], "bill": True}, ""
+    ops: dict[str, Any] = {"table": None, "add": [], "remove": [], "set": [], "bill": False, "replace": []}
+    rm = REPLACE_RE.match(t) or NOT_RE.match(t)
+    if rm:  # "change roll to grill", "not roll, it's grill": fix a dish by voice
+        a, b = rm.group(1).strip(), rm.group(2).strip()
+        target = find_item(menu, b, cutoff=0.85)
+        if target is not None and (a or t.lower().find("last") >= 0):
+            ops["replace"].append({"from": a, "to": target["name"]})
+            return ops, ""
+        return None, t
     m = TABLE_RE.search(t)
     if m:
-        ops["table"] = int(m.group(1))
+        ops["table"] = _table_number(m.group(1))
         t = (t[: m.start()] + " , " + t[m.end():]).strip()
     words = norm(t).split()
     if not words:
-        return ops if ops["table"] else None
+        return (ops, "") if ops["table"] else (None, "")
     if any(w in SKIP_WORDS for w in words):
-        return None
+        return (ops if ops["table"] else None), t
     if re.search(r"\bbill\b|பில்", t, re.I):  # "that's all, bill please" mixed with items
-        return None
+        return (ops if ops["table"] else None), t
+    unknown: list[str] = []
     for seg in re.split(r"\s*(?:,|;|\band\b|&|\bplus\b|\bmattum\b|மற்றும்)\s*", t, flags=re.I):
         w = [x for x in norm(seg).split() if x not in FILLER]
         if not w:
@@ -520,12 +586,15 @@ def quick_ops(text: str, menu: list[dict[str, Any]]) -> dict[str, Any] | None:
         elif w[0] in NUMBER_WORDS:
             qty, rest = NUMBER_WORDS[w[0]], w[1:]
         if not rest or not 1 <= qty <= 50:
-            return None
+            unknown.append(seg)
+            continue
         item = find_item(menu, " ".join(rest), cutoff=0.85)
         if item is None:
-            return None
+            unknown.append(seg)
+            continue
         ops["add"].append({"item": item["name"], "qty": qty, "note": ""})
-    return ops if (ops["table"] or ops["add"]) else None
+    understood = ops if (ops["table"] or ops["add"]) else None
+    return understood, " , ".join(x for x in unknown if x.strip())
 
 
 def seems_order_talk(text: str, menu: list[dict[str, Any]]) -> bool:
@@ -569,12 +638,13 @@ def clean_ops(raw: Any) -> dict[str, Any]:
                 out.append({"item": str(x["item"]).strip()[:80], "qty": q, "note": str(x.get("note") or "").strip()[:60]})
         return out
 
+    replace = [{"from": str(x.get("from") or "").strip()[:80], "to": str(x["to"]).strip()[:80]} for x in (raw.get("replace") or []) if isinstance(x, dict) and str(x.get("to") or "").strip()]
     table = raw.get("table")
     try:
         table = int(table) if table not in (None, "", False) else None
     except (TypeError, ValueError):
         table = None
-    return {"table": table, "add": lst("add", 1), "remove": lst("remove", 1), "set": lst("set", 1), "bill": raw.get("bill") is True}
+    return {"table": table, "add": lst("add", 1), "remove": lst("remove", 1), "set": lst("set", 1), "replace": replace, "bill": raw.get("bill") is True}
 
 
 class RestaurantAgent:
@@ -626,34 +696,74 @@ class RestaurantAgent:
             await asyncio.sleep(1.5 * (attempt + 1))
         raise RestaurantError("Speech reading is busy. " + last, 503)
 
+    async def _groq_answer(self, system: str, text: str) -> str | None:
+        """The same question to a text model on Groq (RESTAURANT_GROQ_MODEL, default llama-3.3-70b-versatile). None when Groq is not set up or does not answer."""
+        from . import speech_groq
+        key = speech_groq.api_key()
+        if not key or self.http is None:
+            return None
+        body = {"model": os.getenv("RESTAURANT_GROQ_MODEL", "llama-3.3-70b-versatile"), "temperature": 0, "response_format": {"type": "json_object"},
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": "What was just said: " + text}]}
+        try:
+            res = await self.http.post("https://api.groq.com/openai/v1/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"}, timeout=20)
+            if res.status_code != 200:
+                logger.warning("Groq order step answered HTTP %s; asking Claude instead", res.status_code)
+                return None
+            return str(res.json()["choices"][0]["message"]["content"] or "")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Groq order step failed (%s); asking Claude instead", type(exc).__name__)
+            return None
+
     async def _ops(self, text: str, menu: list[dict[str, Any]], user_id: str) -> dict[str, Any]:
         state = self.store.state(user_id)
         cur = next((o for o in state["open"] if o["id"] == state["current"]), None)
         now = (f"table {cur['table'] or 'not named yet'}; on the bill: " + (", ".join(f"{i['qty']} x {i['name']}" for i in cur["items"]) or "nothing yet")) if cur else "no table is open"
         names = ", ".join(i["name"] + (f" / {i['alt']}" if i.get("alt") else "") for i in relevant_menu(menu, text))[:6000] or "(the menu is empty)"
-        answer = await self.claude.run_custom(f"What was just said: {text}", self._options(OPS_SYSTEM.format(menu=names, now=now)), timeout=60)
+        system = OPS_SYSTEM.format(menu=names, now=now)
+        answer = None
+        if os.getenv("RESTAURANT_AI", "groq").strip().lower() != "claude":
+            answer = await self._groq_answer(system, text)  # a fast text model on Groq: well under a second
+        if answer is None:
+            answer = await self.claude.run_custom(f"What was just said: {text}", self._options(system), timeout=60)  # the backup: slower, but works when Groq does not answer
         m = re.search(r"\{.*\}", answer, re.S)
         try:
             return clean_ops(json.loads(m.group(0)) if m else {})
         except ValueError:
             return {}
 
-    async def say(self, user_id: str, text: str) -> dict[str, Any]:
-        """Words (spoken or typed) in, changes to the orders out."""
+    async def say(self, user_id: str, text: str, wait: bool = True) -> dict[str, Any]:
+        """Words (spoken or typed) in, changes to the orders out. What is plain is understood and saved at once. For an odd word or a correction the model is
+        asked: typed lines wait for it (the screen shows the result); spoken lines let it finish in the background, because nobody waits for the voice."""
         text = " ".join(text.split())[:600]
         if not text:
             return {"heard": "", "changes": [], "state": self.store.state(user_id)}
-        async with self._locks.setdefault(user_id, asyncio.Lock()):  # one piece at a time per restaurant, so the order stays in order
+        lock = self._locks.setdefault(user_id, asyncio.Lock())
+        await lock.acquire()  # one piece at a time per restaurant, so the order stays in order
+        background = False
+        try:
             menu = self.store.menu(user_id)
-            ops = quick_ops(text, menu)  # simple lines: understood at once
-            if ops is None and seems_order_talk(text, menu):
-                ops = await self._ops(text, menu, user_id)  # corrections and unusual words: the model
-            ops = ops or {}
-            changes = self.store.apply(user_id, ops)
+            ops, rest = quick_split(text, menu)
+            changes = self.store.apply(user_id, ops) if ops else []
+            if rest and seems_order_talk(rest, menu):
+                if wait:
+                    changes = changes + self.store.apply(user_id, await self._ops(rest, menu, user_id))
+                else:
+                    task = asyncio.create_task(self._finish(user_id, rest, menu))
+                    task.add_done_callback(lambda _t: lock.release())
+                    background = True
+        finally:
+            if not background:
+                lock.release()
         return {"heard": text if changes else "", "changes": changes, "state": self.store.state(user_id)}
+
+    async def _finish(self, user_id: str, rest: str, menu: list[dict[str, Any]]) -> None:
+        try:
+            self.store.apply(user_id, await self._ops(rest, menu, user_id))
+        except Exception as exc:  # noqa: BLE001 - the plain part is already saved; the waiter can fix the rest by hand
+            logger.warning("order step failed: %s", type(exc).__name__)
 
     async def listen(self, user_id: str, wav: bytes) -> dict[str, Any]:
         text = await self._stt(wav, self.store.menu(user_id))
         if not text:
             return {"heard": "", "changes": [], "state": self.store.state(user_id)}
-        return await self.say(user_id, text)
+        return await self.say(user_id, text, wait=False)

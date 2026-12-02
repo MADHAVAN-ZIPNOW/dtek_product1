@@ -39,6 +39,11 @@ class Item(BaseModel):
     qty: int = Field(ge=0, le=99)
 
 
+class Replace(BaseModel):
+    name: str = Field(max_length=80)
+    to: str = Field(min_length=1, max_length=80)
+
+
 class Table(BaseModel):
     table: int = Field(ge=1, le=999)
 
@@ -127,6 +132,12 @@ async def say(body: Say, request: Request, user: User) -> dict:
 @router.put("/orders/{order_id}/item")
 async def edit_item(order_id: str, body: Item, request: Request, user: User) -> dict:
     return await _do(_store(request).edit_item, user["id"], order_id, body.name, body.qty)
+
+
+@router.put("/orders/{order_id}/replace")
+async def replace_item(order_id: str, body: Replace, request: Request, user: User) -> dict:
+    """Fix a dish that was heard wrongly: the line becomes the dish the waiter picks."""
+    return await _do(_store(request).replace_item, user["id"], order_id, body.name, body.to)
 
 
 @router.put("/orders/{order_id}/table")

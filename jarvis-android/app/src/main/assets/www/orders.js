@@ -19,7 +19,7 @@ async function renderOrders() {
     try { const r = await api("POST", "/api/app/restaurant/say", { text: t }); toast(r.changes.length ? r.changes.join(", ") : "Nothing to add from that."); lastState = r.state; drawTables(); } catch (err) { toast(err.message); }
   };
   await drawOrders();
-  pollTimer = setInterval(() => { if (tab === "orders" && !sheetOpen) drawOrders(); }, 2000);
+  pollTimer = setInterval(() => { if (tab === "orders" && !sheetOpen) drawOrders(); }, 1500);
 }
 
 async function drawOrders() {
@@ -63,7 +63,7 @@ function drawTables() {
   if (!open.length) { box.innerHTML = `<div class="glass empty" style="margin-top:12px"><p><b>No open tables.</b></p><p>Say "table 5" and then the order. Each table gets its own bill.</p></div>`; return; }
   box.innerHTML = open.map((o) => `<div class="glass pad table" data-id="${o.id}">
       <div class="head"><b>${o.table ? "Table " + o.table : "No table yet"}${lastState.current === o.id ? ' <span class="chip blue">listening here</span>' : ""}</b>${o.bill_requested ? '<span class="bill-req">Bill asked</span>' : ""}<span class="amt">${rupee(o.totals.total)}</span></div>
-      ${o.items.map((i) => `<div class="line"><div class="n">${esc(i.name)}${i.note ? `<small>${esc(i.note)}</small>` : ""}${i.known ? "" : `<small class="warn">Not on the menu: add it to the menu Excel</small>`}</div>
+      ${o.items.map((i) => `<div class="line"><div class="n"><a class="fix" data-fix="${esc(i.name)}">${esc(i.name)} ✎</a>${i.note ? `<small>${esc(i.note)}</small>` : ""}${i.known ? "" : `<small class="warn">Not on the menu: add it to the menu Excel</small>`}</div>
         <div class="qty"><button data-q="-1" data-n="${esc(i.name)}">−</button><span>${i.qty}</span><button data-q="1" data-n="${esc(i.name)}">+</button></div><div style="min-width:64px;text-align:right">${rupee(i.qty * i.price)}</div></div>`).join("") || `<div class="faint" style="padding:8px 0">Nothing ordered yet.</div>`}
       <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="btn small ${o.bill_requested ? "primary" : "green"}" data-bill="${o.id}">Bill and print</button>
         <button class="btn small ghost" data-name="${o.id}" data-t="${o.table}">Table no.</button><button class="btn small ghost" data-cancel="${o.id}" style="color:#FF8A8E">Cancel</button></div></div>`).join("");
@@ -73,6 +73,7 @@ function drawTables() {
     try { await api("PUT", `/api/app/restaurant/orders/${id}/item`, { name: line.name, qty: Math.max(0, line.qty + Number(b.dataset.q)) }); } catch (e) { toast(e.message); }
     ordersBusy = false; drawOrders();
   }));
+  box.querySelectorAll("[data-fix]").forEach((b) => (b.onclick = () => fixSheet(b.closest(".table").dataset.id, b.dataset.fix)));
   box.querySelectorAll("[data-bill]").forEach((b) => (b.onclick = () => billSheet(b.dataset.bill)));
   box.querySelectorAll("[data-name]").forEach((b) => (b.onclick = () => {
     const s = sheetOf(`<h2>Table number</h2><input class="input" id="tbNo" inputmode="numeric" maxlength="3" placeholder="5" value="${b.dataset.t !== "0" ? esc(b.dataset.t) : ""}" style="margin-top:10px;font-size:22px;text-align:center" />
@@ -199,4 +200,26 @@ function profileSheet(p) {
     } catch (e) { toast(e.message); }
     ordersBusy = false; drawOrders();
   };
+}
+
+// the dish was heard wrongly ("roll" instead of "grill"): pick the right one from the menu, the quantity stays
+let menuCache = null;
+async function fixSheet(orderId, name) {
+  if (!menuCache) { try { menuCache = (await api("GET", "/api/app/restaurant/menu")).items; } catch (e) { toast(e.message); return; } }
+  const s = sheetOf(`<h2>Change "${esc(name)}"</h2><p class="muted" style="margin:6px 0 10px">Type part of the right dish and tap it.</p>
+    <input class="input" id="fxQ" placeholder="Search the menu" autocomplete="off" /><div id="fxList"></div>
+    <div class="row" style="margin-top:10px"><button class="btn small ghost" id="fxOwn">Use what I typed</button></div>`, true);
+  const choose = async (to) => {
+    try { await api("PUT", `/api/app/restaurant/orders/${orderId}/replace`, { name, to }); s.__close(); toast("Changed."); } catch (e) { toast(e.message); }
+    ordersBusy = false; drawOrders();
+  };
+  const show = () => {
+    const q = $("#fxQ", s).value.trim().toLowerCase();
+    const hits = (q ? menuCache.filter((i) => (i.name + " " + (i.alt || "")).toLowerCase().includes(q)) : menuCache).slice(0, 14);
+    $("#fxList", s).innerHTML = hits.map((i, n) => `<button class="glass call" data-n="${n}" style="margin-top:8px"><div class="title">${esc(i.name)}</div><div class="faint">${rupee(i.price)}${i.category ? " · " + esc(i.category) : ""}</div></button>`).join("") || `<div class="empty">No dish like that on the menu.</div>`;
+    s.querySelectorAll("[data-n]").forEach((b) => (b.onclick = () => choose(hits[Number(b.dataset.n)].name)));
+  };
+  $("#fxQ", s).oninput = show;
+  $("#fxOwn", s).onclick = () => { const t = $("#fxQ", s).value.trim(); if (t) choose(t); else toast("Type the dish first."); };
+  show();
 }

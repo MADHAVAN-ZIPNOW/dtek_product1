@@ -27,6 +27,7 @@ SCRIPT = {
     "one filter coffee": {"add": [{"item": "Filter Coffee", "qty": 1}]},
     "bill please": {"bill": True},
     "nice weather today": {},
+    "one pizza xyz": {"add": [{"item": "Pizza XYZ", "qty": 1}]},
 }
 
 
@@ -202,7 +203,7 @@ def test_fuzzy_names_clean_ops_and_ascii_receipts():
     menu = rs.parse_menu_xlsx(menu_xlsx(MENU))
     assert rs.find_item(menu, "butter nan")["name"] == "Butter Naan" and rs.find_item(menu, "மசாலா தோசை")["name"] == "Masala Dosa"
     assert rs.find_item(menu, "pizza") is None
-    assert rs.clean_ops({"table": "5", "add": [{"item": "x", "qty": "two"}, {"item": ""}], "bill": "yes"}) == {"table": 5, "add": [{"item": "x", "qty": 1, "note": ""}], "remove": [], "set": [], "bill": False}
+    assert rs.clean_ops({"table": "5", "add": [{"item": "x", "qty": "two"}, {"item": ""}], "bill": "yes"}) == {"table": 5, "add": [{"item": "x", "qty": 1, "note": ""}], "remove": [], "set": [], "replace": [], "bill": False}
     assert rs.clean_ops("garbage") == {}
     assert rs.ascii_text("₹ 120 பனீர் Tikka") == "Rs  120  Tikka".replace("  ", " ") or "Tikka" in rs.ascii_text("பனீர் Tikka")
 
@@ -251,3 +252,65 @@ def test_plain_lines_are_understood_at_once_without_asking_the_model(world):
     assert say(world, h, "nice weather today")["changes"] == [] and FakeClaude.calls == 0
     say(world, h, "cancel one naan")  # a correction does go to the model
     assert FakeClaude.calls == 1
+
+
+def test_a_dish_heard_wrongly_can_be_replaced_from_the_menu_keeping_the_quantity(world):
+    h = sign_up(world)
+    world.post("/api/app/restaurant/menu/indian", headers=h)
+    say(world, h, "table 5")
+    say(world, h, "two chicken roll")  # heard wrongly: the customer asked for a grill
+    order = world.get("/api/app/restaurant/state", headers=h).json()["open"][0]
+    assert order["items"][0]["name"] == "Chicken Roll" and order["items"][0]["qty"] == 2
+    r = world.put(f"/api/app/restaurant/orders/{order['id']}/replace", headers=h, json={"name": "Chicken Roll", "to": "Tandoori Chicken (Half)"})
+    assert r.status_code == 200 and r.json()["items"][0]["name"] == "Tandoori Chicken (Half)" and r.json()["items"][0]["qty"] == 2 and r.json()["totals"]["subtotal"] == 520.0
+    # the right dish already on the table: the two lines join
+    say(world, h, "one chicken biryani")
+    r = world.put(f"/api/app/restaurant/orders/{order['id']}/replace", headers=h, json={"name": "Tandoori Chicken (Half)", "to": "Chicken Biryani"}).json()
+    assert [(i["name"], i["qty"]) for i in r["items"]] == [("Chicken Biryani", 3)]
+    # a name that is not on the menu is kept as typed, at 0
+    r = world.put(f"/api/app/restaurant/orders/{order['id']}/replace", headers=h, json={"name": "Chicken Biryani", "to": "Special Grill"}).json()
+    assert r["items"][0]["name"] == "Special Grill" and r["items"][0]["known"] is False
+    assert world.put(f"/api/app/restaurant/orders/{order['id']}/replace", headers=h, json={"name": "Nothing", "to": "x"}).status_code == 404
+
+
+def test_a_wrong_dish_is_fixed_by_voice_and_table_numbers_can_be_words(world):
+    h = sign_up(world)
+    world.post("/api/app/restaurant/menu/indian", headers=h)
+    FakeClaude.calls = 0
+    assert say(world, h, "table five")["changes"] == ["Table 5 opened"]
+    assert say(world, h, "two chicken roll")["changes"] == ["+2 Chicken Roll"]  # heard as roll, the customer wanted something else
+    r = say(world, h, "change chicken roll to tandoori chicken half")
+    assert r["changes"] == ["Chicken Roll changed to Tandoori Chicken (Half)"] and r["state"]["open"][0]["items"][0]["qty"] == 2
+    assert r["state"]["open"][0]["totals"]["subtotal"] == 520.0
+    r = say(world, h, "not the tandoori chicken, it's chicken biryani")
+    assert r["changes"] == ["Tandoori Chicken (Half) changed to Chicken Biryani"] and r["state"]["open"][0]["totals"]["subtotal"] == 400.0
+    assert FakeClaude.calls == 0  # all by the quick path
+
+
+def test_the_plain_part_shows_at_once_and_the_model_finishes_the_odd_word_in_the_background(world, monkeypatch):
+    import time
+    h = sign_up(world)
+    world.post("/api/app/restaurant/menu/indian", headers=h)
+    agent = world.app.state.restaurant_agent
+
+    async def fake_stt(wav, menu):
+        return "table 5, two butter naan and one pizza xyz"
+
+    monkeypatch.setattr(agent, "_stt", fake_stt)
+    r = world.post("/api/app/restaurant/listen", headers=h, files={"audio": ("a.wav", b"RIFF" + b"0" * 2000, "audio/wav")}).json()
+    assert r["changes"] == ["Table 5 opened", "+2 Butter Naan"]  # the answer did not wait for the model
+    for _ in range(40):  # the odd dish arrives a moment later
+        names = [i["name"] for i in world.get("/api/app/restaurant/state", headers=h).json()["open"][0]["items"]]
+        if "Pizza XYZ" in names:
+            break
+        time.sleep(0.1)
+    assert "Pizza XYZ" in names and "Butter Naan" in names
+
+
+def test_quick_split_reads_plain_parts_and_hands_over_the_rest():
+    menu = rs.parse_menu_xlsx(menu_xlsx(MENU))
+    ops, rest = rs.quick_split("table 5, two butter naan and one banana split", menu)
+    assert ops["table"] == 5 and [(a["item"], a["qty"]) for a in ops["add"]] == [("Butter Naan", 2)] and rest == "one banana split"
+    assert rs.quick_split("cancel one naan", menu) == (None, "cancel one naan")
+    assert rs.quick_split("table twelve", menu)[0]["table"] == 12
+    assert rs.quick_split("hello everyone", menu)[0] is None
