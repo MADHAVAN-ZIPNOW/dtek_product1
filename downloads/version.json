@@ -1,1 +1,1 @@
-{"versionCode": 19, "versionName": "1.0.18", "notes": "WhatsApp voice messages (sent and received) are picked up automatically and get notes; the Excel log has a Via column (Phone call or WhatsApp audio).", "mandatory": false}
+{"versionCode": 20, "versionName": "1.0.19", "notes": "After sign-in DTEK asks once to pick up WhatsApp voice messages automatically (also in Settings). Voice messages get notes and a Via column in the Excel.", "mandatory": false}

@@ -218,3 +218,19 @@ async function watchIncoming() {
   };
 }
 setInterval(watchIncoming, 3000);
+
+// ----- once after each sign-in: offer automatic pick-up of WhatsApp voice messages (it can also be switched on later in Settings) -----
+async function askWhatsApp() {
+  if (!user || (cfg && cfg.web) || document.querySelector(".sheet")) return;
+  try { if (localStorage.getItem("waAsked") === user.id) return; } catch (e) { /* storage unavailable: ask */ }
+  let r;
+  try { r = await native("waAuto"); } catch (e) { return; }
+  if (r.on) return;
+  try { localStorage.setItem("waAsked", user.id); } catch (e) { /* ignore */ }
+  const s = sheetOf(`<h2>WhatsApp voice messages</h2>
+    <p class="muted" style="margin:6px 0 12px">Let DTEK pick up the voice messages you send and receive on WhatsApp, and make notes, Word, PowerPoint and Excel rows for them, like it does for phone calls.</p>
+    <p class="muted" style="margin:0 0 12px">On the next screen switch on <b>Allow access to manage all files</b> for DTEK, then come back. Only voice messages from then on are used. You can change this any time in Settings.</p>
+    <div class="row"><button class="btn primary" id="waYes">Allow</button><button class="btn ghost" id="waNo">Not now</button></div>`);
+  $("#waNo", s).onclick = () => s.__close();
+  $("#waYes", s).onclick = async () => { s.__close(); try { await native("openAllFiles"); } catch (e) { toast(e.message); } };
+}

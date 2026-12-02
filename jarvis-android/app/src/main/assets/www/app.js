@@ -249,6 +249,7 @@ function renderSetup(step) {
 
 // ---------- home ----------
 function renderHome() {
+  setTimeout(() => { if (window.askWhatsApp) askWhatsApp(); }, 1200);  // once after each sign-in: offer to pick up WhatsApp voice messages automatically
   app.innerHTML = `<section class="screen">
     <div class="top"><div class="mini">${orb(44, "idle", "miniOrb")}</div><div class="grow"><b>Hi ${esc((user && user.name || "").split(" ")[0])}</b><div class="faint" id="subline"></div></div><span class="pill" id="watchPill"></span></div>
     <div class="content" id="content"></div>
@@ -483,6 +484,7 @@ async function renderSettings() {
 
 async function signOut(silent) {
   await native("signOut");
+  try { localStorage.removeItem("waAsked"); } catch (e) { /* ask again at the next sign-in */ }
   cfg.token = ""; user = null; calls = []; clearInterval(pollTimer);
   if (!silent) toast("Signed out.");
   renderAuth("in");
