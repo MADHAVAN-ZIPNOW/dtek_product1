@@ -390,7 +390,7 @@ async def client_page(key: str, request: Request, user: User) -> dict:
 @router.get("/clients/{key}/export")
 async def client_export(key: str, request: Request, user: User) -> Response:
     """Everything kept about one person, as a file they or you can keep."""
-    group = _clients(await asyncio.to_thread(_store(request).all_calls, user["id"])).get(key)
+    group = _clients(await asyncio.to_thread(_store(request).all_calls, user["id"], True)).get(key)  # full: the export includes the word-for-word text
     if not group:
         raise HTTPException(status_code=404, detail="Nothing is kept about this person.")
     import json as _json

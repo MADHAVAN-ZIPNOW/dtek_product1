@@ -8,6 +8,7 @@ Rules that keep it safe:
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import hmac
 import json
@@ -43,6 +44,7 @@ class CircleStore:
     def __init__(self, storage, secret: str) -> None:
         self._storage, self._secret = storage, secret.encode()
         self._fernet = Fernet(base64.urlsafe_b64encode(hashlib.sha256(("circle:" + secret).encode()).digest()))
+        self._links: dict[str, dict[str, Any]] | None = None
 
     # ---- encrypted documents ----
     def _read(self, key: str, default: Any) -> Any:
@@ -54,6 +56,8 @@ class CircleStore:
 
     def _write(self, key: str, value: Any) -> None:
         self._storage.put(key, self._fernet.encrypt(json.dumps(value, ensure_ascii=False).encode()))
+        if key.startswith("circle/link/") and self._links is not None and isinstance(value, dict) and value.get("id"):
+            self._links[value["id"]] = copy.deepcopy(value)
 
     @staticmethod
     def _uid(user_id: str) -> str:
@@ -63,19 +67,26 @@ class CircleStore:
         return hmac.new(self._secret, f"{link_id}:{code}".encode(), hashlib.sha256).hexdigest()
 
     # ---- links ----
+    def _loaded(self) -> dict[str, dict[str, Any]]:
+        """Every link, read and decrypted once, then kept in memory (links are small, and every change goes through _write below)."""
+        if self._links is None:
+            self._links = {}
+            for key, raw in self._storage.items("circle/link/"):
+                try:
+                    link = json.loads(self._fernet.decrypt(raw))
+                except (InvalidToken, ValueError):
+                    continue
+                self._links[link["id"]] = link
+        return self._links
+
     def _link(self, link_id: str) -> dict[str, Any] | None:
         if not ID_RE.match(link_id or ""):
             return None
-        return self._read(f"circle/link/{link_id}.enc", None)
+        link = self._loaded().get(link_id)
+        return copy.deepcopy(link) if link is not None else None  # a copy: a caller that changes it and then fails must not change what is kept
 
     def _all_links(self) -> list[dict[str, Any]]:
-        out = []
-        for key, raw in self._storage.items("circle/link/"):
-            try:
-                out.append(json.loads(self._fernet.decrypt(raw)))
-            except (InvalidToken, ValueError):
-                continue
-        return out
+        return list(self._loaded().values())  # read only
 
     @staticmethod
     def _mine(link: dict[str, Any], user: dict) -> bool:

@@ -12,6 +12,7 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -153,6 +154,11 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(title="Meetings Agent", version="0.1.0", lifespan=lifespan, docs_url=None, redoc_url=None)
 
+    app.add_middleware(
+        GZipMiddleware, minimum_size=1024, compresslevel=3,  # lists and call details are text: three to ten times smaller; level 3 keeps the small server fast
+        exclude_content_types=("application/zip", "application/gzip", "application/octet-stream", "application/vnd.android.package-archive", "application/vnd.openxmlformats-officedocument.*",
+                               "audio/*", "image/*", "video/*", "text/event-stream"),
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[settings.frontend_url],

@@ -179,12 +179,28 @@ class PlaceService : Service(), LocationListener, SensorEventListener {
             } else c.stopService(Intent(c, PlaceService::class.java))
         }
 
-        /** Sends where the owner is to everyone who is connected and has not been paused. Returns how many people got it. */
+        private var linksCache: JSONArray? = null
+        private var linksAt = 0L
+        private var lastLat = 0.0
+        private var lastLon = 0.0
+        private var lastSteps = -1
+        private var lastSent = 0L
+
+        /** Sends where the owner is to everyone who is connected and has not been paused. Returns how many people got it.
+         *  Nothing is sent when nothing changed (moved less than 15 m, same steps, under 45 s ago), and the list of people is asked for only every 30 s: less battery, less data, a calmer server. */
         fun shareOnce(c: Context, loc: Location?, steps: Int): Int {
             if (loc == null) return 0
-            val list = Api.request(c, "GET", "/api/app/circle")
-            if (list.status != 200) return 0
-            val links = JSONArray(list.body)
+            val now = System.currentTimeMillis()
+            val moved = FloatArray(1)
+            Location.distanceBetween(lastLat, lastLon, loc.latitude, loc.longitude, moved)
+            if (steps == lastSteps && moved[0] < 15f && now - lastSent < 45_000) return 0
+            if (linksCache == null || now - linksAt > 30_000) {
+                val list = Api.request(c, "GET", "/api/app/circle")
+                if (list.status != 200) return 0
+                linksCache = JSONArray(list.body)
+                linksAt = now
+            }
+            val links = linksCache ?: return 0
             var n = 0
             val body = JSONObject().put("lat", loc.latitude).put("lon", loc.longitude).put("accuracy", loc.accuracy.toDouble()).put("steps", steps)
                 .put("screen_min", maxOf(Sense.screenMinutes(c), 0)).put("day", Sense.day()).toString()
@@ -194,6 +210,7 @@ class PlaceService : Service(), LocationListener, SensorEventListener {
                     if (Api.request(c, "POST", "/api/app/circle/${l.getString("id")}/location", body).status == 200) n++
                 }
             }
+            lastLat = loc.latitude; lastLon = loc.longitude; lastSteps = steps; lastSent = now
             return n
         }
     }

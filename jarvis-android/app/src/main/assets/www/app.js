@@ -300,6 +300,9 @@ async function loadCalls() {
   const l = $("#callList");
   if (!l) return;
   const cf = $("#clearFailed"); if (cf) cf.style.display = calls.some((x) => x.status === "failed") ? "" : "none";
+  const sig = JSON.stringify(calls.map((x) => [x.id, x.status, x.stage, x.title, x.contact_name, x.phone, x.promises_open, x.quote_status, x.started_at]));
+  if (sig === window.__callsSig && l.childElementCount) return;  // nothing changed since the last look: do not redraw the list (saves battery and avoids flicker)
+  window.__callsSig = sig;
   const sub = $("#subline");
   if (sub) sub.textContent = calls.length ? calls.length + " call" + (calls.length === 1 ? "" : "s") + " noted" : "Ready for your first call";
   if (!calls.length) { l.innerHTML = `<div class="glass empty">${orb(90, "idle")}<p style="margin-top:12px"><b>No calls yet.</b></p><p>${cfg.web ? "Tap <b>Add a recording</b> and pick a call recording from your Files or Voice Memos." : "Make or take a call with call recording on. DTEK picks the recording up as soon as it is saved,"} Your notes, files and WhatsApp message appear here a minute or two later.</p><button class="btn small" id="trouble" style="margin-top:12px">Not showing? Troubleshoot</button></div>`;

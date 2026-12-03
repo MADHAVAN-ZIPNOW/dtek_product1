@@ -1,1 +1,1 @@
-{"versionCode": 32, "versionName": "1.0.31", "notes": "For US and UK users: tax name, currency and date formats; a recording notice; privacy screen with export and delete. A recap card appears over the call screen when someone you have talked to rings (Android).", "mandatory": false}
+{"versionCode": 33, "versionName": "1.0.32", "notes": "Faster: the Calls and People lists answer instantly, calls are ready sooner, and the phone sends less data in the background.", "mandatory": false}

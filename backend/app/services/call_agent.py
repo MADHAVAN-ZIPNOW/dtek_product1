@@ -115,6 +115,14 @@ class CallStore:
     def __init__(self, storage, secret: str) -> None:
         self._storage = storage
         self._fernet = Fernet(base64.urlsafe_b64encode(hashlib.sha256(("calls:" + secret).encode()).digest()))
+        self._index: dict[str, dict[str, dict[str, Any]]] = {}  # person -> call id -> the short summary the Calls tab shows (the phone asks for it every few seconds)
+        self._lite: dict[str, dict[str, dict[str, Any]]] = {}  # person -> call id -> the call without its word-for-word text (Clients, Weekly, the call pop-up and the exports use this)
+
+    @staticmethod
+    def _summary(c: dict[str, Any]) -> dict[str, Any]:
+        return ({k: c.get(k) for k in ("id", "title", "summary", "contact_name", "phone", "started_at", "direction", "duration", "source", "status", "stage", "error", "jarvis_id")}
+                | {"counts": {k: len(v) for k, v in call_files.sections(c.get("rows") or []).items()},
+                   "promises_open": sum(1 for p in c.get("promises") or [] if not p.get("done")), "quote_status": (c.get("quote") or {}).get("status", "")})
 
     @staticmethod
     def _prefix(user_id: str) -> str:
@@ -127,6 +135,12 @@ class CallStore:
 
     def save(self, call: dict[str, Any]) -> None:
         self._storage.put(self._key(call["user"], call["id"]), self._fernet.encrypt(json.dumps(call, ensure_ascii=False).encode()))
+        idx = self._index.get(call["user"])
+        if idx is not None:
+            idx[call["id"]] = self._summary(call)
+        lite = self._lite.get(call["user"])
+        if lite is not None:
+            lite[call["id"]] = {k: v for k, v in call.items() if k not in ("lines", "dialogue", "read")}
 
     def get(self, user_id: str, call_id: str) -> dict[str, Any] | None:
         try:
@@ -145,9 +159,15 @@ class CallStore:
                     continue
         return sorted(out, key=lambda c: c.get("started_at") or "", reverse=True)
 
-    def all_calls(self, user_id: str) -> list[dict[str, Any]]:
-        """Every finished call in full (newest first), for the weekly summary, the client memory and the CRM export."""
-        return [c for c in self._every(user_id) if c.get("status") == "done"]
+    def all_calls(self, user_id: str, full: bool = False) -> list[dict[str, Any]]:
+        """Every finished call (newest first), for the weekly summary, the client memory and the CRM export. Without the word-for-word text (kept in memory, fast) unless full=True."""
+        if full:
+            return [c for c in self._every(user_id) if c.get("status") == "done"]
+        lite = self._lite.get(user_id)
+        if lite is None:
+            lite = {c["id"]: {k: v for k, v in c.items() if k not in ("lines", "dialogue", "read")} for c in self._every(user_id)}
+            self._lite[user_id] = lite
+        return sorted((c for c in lite.values() if c.get("status") == "done"), key=lambda c: c.get("started_at") or "", reverse=True)
 
     def delete_client(self, user_id: str, key: str) -> int:
         """Everything about one person: their calls and files, their Excel, their recap, and their rows in the old shared Excel. Returns how many calls were deleted."""
@@ -169,6 +189,8 @@ class CallStore:
         n = len(self._every(user_id))
         for k in self._storage.keys(self._prefix(user_id)):
             self._storage.delete(k)
+        self._index.pop(user_id, None)
+        self._lite.pop(user_id, None)
         return n
 
     def _read_master(self, user_id: str) -> bytes | None:
@@ -190,20 +212,24 @@ class CallStore:
         self._storage.put(f"{self._prefix(user_id)}recap-{key}.rcp.enc", self._fernet.encrypt(json.dumps({"sig": sig, "recap": recap}, ensure_ascii=False).encode()))
 
     def list(self, user_id: str) -> list[dict[str, Any]]:
-        out = []
-        for key, raw in self._storage.items(self._prefix(user_id)):
-            if not key.endswith(".json.enc"):
-                continue
-            try:
-                c = json.loads(self._fernet.decrypt(raw))
-            except (InvalidToken, ValueError):
-                continue
-            out.append({k: c.get(k) for k in ("id", "title", "summary", "contact_name", "phone", "started_at", "direction", "duration", "source", "status", "stage", "error", "jarvis_id")}
-                       | {"counts": {k: len(v) for k, v in call_files.sections(c.get("rows") or []).items()},
-                          "promises_open": sum(1 for p in c.get("promises") or [] if not p.get("done")), "quote_status": (c.get("quote") or {}).get("status", "")})
-        return sorted(out, key=lambda c: c.get("started_at") or "", reverse=True)
+        """The Calls tab. Every call is read and decrypted once; after that the short summaries come from memory and are updated whenever a call is saved or deleted."""
+        idx = self._index.get(user_id)
+        if idx is None:
+            idx = {}
+            for key, raw in self._storage.items(self._prefix(user_id)):
+                if not key.endswith(".json.enc"):
+                    continue
+                try:
+                    c = json.loads(self._fernet.decrypt(raw))
+                except (InvalidToken, ValueError):
+                    continue
+                idx[c["id"]] = self._summary(c)
+            self._index[user_id] = idx
+        return sorted((dict(v) for v in idx.values()), key=lambda c: c.get("started_at") or "", reverse=True)
 
     def recover_interrupted(self) -> int:
+        self._index.clear()
+        self._lite.clear()
         """After a restart: calls that were still being made can never finish (their work died with the server). Say so instead of leaving them spinning."""
         n = 0
         for key, raw in self._storage.items("calls/"):
@@ -284,9 +310,15 @@ class CallStore:
                 found = self._storage.delete(self._key(user_id, call_id, ext)) or found
             except KeyError:
                 return False
+        if user_id in self._index:
+            self._index[user_id].pop(call_id, None)
+        if user_id in self._lite:
+            self._lite[user_id].pop(call_id, None)
         return found
 
     def prune(self, days: int) -> int:
+        self._index.clear()
+        self._lite.clear()
         return self._storage.prune("calls/", time.time() - days * 86400)
 
 
@@ -404,30 +436,39 @@ class CallAgent:
             call["dialogue"] = await self._dialogue(call, me, who, call["lines"])
             transcript = "\n".join(f"{d['speaker']}: {d['text']}" if d["speaker"] else d["text"] for d in call["dialogue"])[: meeting_log.MAX_TRANSCRIPT]
 
-            await self._stage(call, "Finding the ideas, decisions and action items")
+            await self._stage(call, "Writing the notes: ideas, decisions, summary and next steps")
             speaker_lines = [{"speaker": d["speaker"] or "Call", "text": d["text"]} for d in call["dialogue"]]
-            call["rows"] = await meeting_log.analyze(
-                self.claude, self._options(meeting_log.SYSTEM), speaker_lines, call["started_at"][:10], [], allow_empty=True, hint=language_hint(transcript))
+            kind = {"whatsapp": "a WhatsApp voice message", "shared": "an audio recording"}.get(call.get("source"), "a phone call")
+            direction = call["direction"] or {"whatsapp": "whatsapp", "shared": "shared audio"}.get(call.get("source"), "phone")
+            summary_prompt = language_hint(transcript) + "\n\n" + SUMMARY_PROMPT.format(kind=kind, direction=direction, date=call["started_at"][:16].replace("T", " "), who=who, transcript=transcript)
 
-            await self._stage(call, "Writing the summary and your WhatsApp message")
-            answer = await self.claude.run_custom(
-                language_hint(transcript) + "\n\n" + SUMMARY_PROMPT.format(kind={"whatsapp": "a WhatsApp voice message", "shared": "an audio recording"}.get(call.get("source"), "a phone call"), direction=call["direction"] or {"whatsapp": "whatsapp", "shared": "shared audio"}.get(call.get("source"), "phone"), date=call["started_at"][:16].replace("T", " "), who=who, transcript=transcript),
-                self._options("You write short, accurate call notes. Answer with one JSON object only."), timeout=180)
+            async def found_insights() -> dict[str, Any] | None:
+                if self.workspace is None:
+                    return None
+                try:
+                    return await insights.analyze(self.think, call, call.get("profession") or "general")
+                except Exception as exc:  # noqa: BLE001 - the notes are still made without it
+                    logger.warning("Insights step failed: %s", type(exc).__name__)
+                    return None
+
+            # the rows, the summary and the insights each need only the transcript, so they run together: the call is ready after the slowest one, not after the sum of all three
+            rows, answer, found = await asyncio.gather(
+                meeting_log.analyze(self.claude, self._options(meeting_log.SYSTEM), speaker_lines, call["started_at"][:10], [], allow_empty=True, hint=language_hint(transcript)),
+                self.claude.run_custom(summary_prompt, self._options("You write short, accurate call notes. Answer with one JSON object only."), timeout=180),
+                found_insights(), return_exceptions=True)
+            for failed in (rows, answer):
+                if isinstance(failed, BaseException):
+                    raise failed
+            call["rows"] = rows
             data = _json_object(answer)
             call["title"] = str(data.get("title") or "Phone call")[:120]
             call["summary"] = str(data.get("summary") or "")[:2000]
             call["whatsapp"] = str(data.get("whatsapp") or "")[:900]
-
-            if self.workspace is not None:
-                await self._stage(call, "Finding promises, objections and next steps")
-                try:
-                    found = await insights.analyze(self.think, call, call.get("profession") or "general")
-                    q = found.pop("quote")
-                    call["promises"], call["fields"] = found.pop("promises"), found.pop("fields")
-                    call["insights"] = found
-                    call["quote"] = {"needed": q["needed"], "items": q["items"], "notes": q["notes"], "status": ""} if (q["needed"] or q["items"]) else {}
-                except Exception as exc:  # noqa: BLE001 - the notes are still made without it
-                    logger.warning("Insights step failed: %s", type(exc).__name__)
+            if isinstance(found, dict):
+                q = found.pop("quote")
+                call["promises"], call["fields"] = found.pop("promises"), found.pop("fields")
+                call["insights"] = found
+                call["quote"] = {"needed": q["needed"], "items": q["items"], "notes": q["notes"], "status": ""} if (q["needed"] or q["items"]) else {}
 
             await self._stage(call, "Making the Word and PowerPoint files and updating your Excel")
             # Word and PowerPoint are new for every call; the Excel is ONE file per person that every call adds rows to.

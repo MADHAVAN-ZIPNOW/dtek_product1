@@ -315,8 +315,8 @@ class RestaurantStore:
             return {"subtotal": sub, "cgst": half, "sgst": round(tax - half, 2), "round_off": round(total - raw, 2), "total": total}
         return {"subtotal": sub, "cgst": half, "sgst": round(tax - half, 2), "round_off": 0.0, "total": round(raw, 2)}  # dollars, pounds, euros: to the cent
 
-    def _prices(self, user_id: str) -> dict[str, float]:
-        return {norm(i["name"]): i["price"] for i in self.menu(user_id)}
+    def _prices(self, user_id: str, menu: list[dict[str, Any]] | None = None) -> dict[str, float]:
+        return {norm(i["name"]): i["price"] for i in (menu if menu is not None else self.menu(user_id))}
 
     @staticmethod
     def _reprice(order: dict[str, Any], prices: dict[str, float]) -> None:
@@ -332,11 +332,12 @@ class RestaurantStore:
             {"bill_no": order["bill"]["no"]} if order.get("bill") else {})
 
     def state(self, user_id: str) -> dict[str, Any]:
-        doc, prof, prices = self._doc(user_id), self.profile(user_id), self._prices(user_id)
+        menu = self.menu(user_id)  # once
+        doc, prof, prices = self._doc(user_id), self.profile(user_id), self._prices(user_id, menu)
         today = _now().strftime("%Y-%m-%d")
         done = [o for o in doc["orders"] if o["status"] == "billed" and o.get("bill", {}).get("date_iso") == today]
         link = self.menu_link(user_id)
-        return {"profile": prof, "menuCount": len(self.menu(user_id)), "current": doc["current"],
+        return {"profile": prof, "menuCount": len(menu), "current": doc["current"],
                 "menuLink": {"set": bool(link.get("url")), "ok": link.get("ok", True), "error": link.get("error", ""), "checked": link.get("checked", 0)},
                 "open": [self.view(o, prof, prices) for o in sorted(doc["orders"], key=lambda o: -o["updated"]) if o["status"] == "open"],
                 "today": {"bills": len(done), "total": sum(o["bill"]["total"] for o in done),
