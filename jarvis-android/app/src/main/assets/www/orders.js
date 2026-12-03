@@ -1,7 +1,9 @@
 // ---------- Orders (waiter mode): the phone listens, orders build up per table, the bill prints on a Bluetooth printer ----------
 ICON.orders = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h16v18l-3-2-3 2-3-2-3 2-4-2z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>';
 
-const rupee = (n) => "₹" + Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+let curSym = "₹";
+const symOf = (c) => (!c || c === "Rs" ? "₹" : c);
+const rupee = (n) => curSym + Number(n || 0).toLocaleString(curSym === "₹" ? "en-IN" : undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 let ordersBusy = false, lastState = null, autoPrinted = new Set(), menuPromptShown = false;
 
 async function renderOrders() {
@@ -30,6 +32,7 @@ async function drawOrders() {
   try {
     const [st, sh] = await Promise.all([api("GET", "/api/app/restaurant/state"), native("shiftState")]);
     lastState = st;
+    curSym = symOf(st.profile.currency);
     drawShift(sh);
     drawTables();
     drawSetup(st, sh);
@@ -102,7 +105,7 @@ function drawSetup(st, sh) {
     <div class="row" style="padding:0 0 12px;flex-wrap:wrap"><button class="btn small primary" id="indianMenu">Use the Indian menu</button><button class="btn small" id="upMenu">Upload</button></div>
     <div class="setrow"><div class="t"><b>Bill printer</b><small>${sh.printerSet ? "Printing to: " + esc(sh.printer) : "No printer chosen. Pair it in Bluetooth settings first, then choose it here."}</small></div><button class="btn small" id="pickPrinter">Choose</button></div>
     <div class="setrow"><div class="t"><b>Print the bill by itself</b><small>When someone says "bill", the bill prints at once.</small></div><button class="switch ${st.profile.auto_print ? "on" : ""}" id="autoSw" aria-label="Print the bill by itself"></button></div>
-    <div class="setrow"><div class="t"><b>Restaurant on the bill</b><small>${esc(st.profile.name)} · GST ${st.profile.gst_percent}% · ${st.profile.paper === 32 ? "58 mm" : "80 mm"} paper</small></div><button class="btn small" id="editProfile">Edit</button></div>
+    <div class="setrow"><div class="t"><b>Restaurant on the bill</b><small>${esc(st.profile.name)} · ${esc(st.profile.tax_label || "GST")} ${st.profile.gst_percent}% · ${st.profile.paper === 32 ? "58 mm" : "80 mm"} paper</small></div><button class="btn small" id="editProfile">Edit</button></div>
     <p class="faint" style="margin-top:8px">Customers' voices are not saved: only the orders are. Please tell your customers the phone listens for orders.</p>`;
   $("#upMenu").onclick = uploadSheet;
   $("#indianMenu").onclick = useIndianMenu;
@@ -121,13 +124,14 @@ function drawToday(st) {
 // the bill as a card on the screen (the same bill goes to the Bluetooth printer as plain lines)
 function billCard(b) {
   const r = b.restaurant;
+  curSym = symOf(b.currency);
   return `<div class="billcard"><div class="bc-head"><h3>${esc(r.name)}</h3>${r.tagline ? `<p>${esc(r.tagline)}</p>` : ""}
       <p>${esc([r.address, r.phone ? "Ph " + r.phone : ""].filter(Boolean).join(" · "))}</p>${r.gstin ? `<p>GSTIN ${esc(r.gstin)}</p>` : ""}</div>
     <div class="bc-meta"><div>Bill<b>${esc(b.no)}</b></div><div>Table<b>${b.table || "-"}</b></div><div>${esc(b.date)}<b>${esc(b.time)}</b></div></div>
     <table class="bc-t"><tr><th>Item</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">Amount</th></tr>
       ${b.items.map((i) => `<tr><td>${esc(i.name)}${i.note ? `<small>${esc(i.note)}</small>` : ""}</td><td class="n">${i.qty}</td><td class="n">${Number(i.price).toFixed(2)}</td><td class="n">${Number(i.amount).toFixed(2)}</td></tr>`).join("")}</table>
     <div class="bc-sum"><div><span>Sub total</span><span>${b.subtotal.toFixed(2)}</span></div>
-      ${b.gst_percent ? `<div><span>CGST ${b.gst_percent / 2}%</span><span>${b.cgst.toFixed(2)}</span></div><div><span>SGST ${b.gst_percent / 2}%</span><span>${b.sgst.toFixed(2)}</span></div>` : ""}
+      ${b.gst_percent ? ((b.tax_label || "GST").toUpperCase() === "GST" ? `<div><span>CGST ${b.gst_percent / 2}%</span><span>${b.cgst.toFixed(2)}</span></div><div><span>SGST ${b.gst_percent / 2}%</span><span>${b.sgst.toFixed(2)}</span></div>` : `<div><span>${esc(b.tax_label)} ${b.gst_percent}%</span><span>${(b.cgst + b.sgst).toFixed(2)}</span></div>`) : ""}
       ${b.round_off ? `<div><span>Round off</span><span>${b.round_off > 0 ? "+" : ""}${b.round_off.toFixed(2)}</span></div>` : ""}</div>
     <div class="bc-total"><span>TOTAL</span><span>${rupee(b.total)}</span></div><div class="bc-foot">${esc(r.footer || "Thank you! Please visit again.")}</div></div>`;
 }
@@ -188,16 +192,21 @@ function profileSheet(p) {
     <input class="input" id="pfAddr" placeholder="Address" value="${esc(p.address)}" style="margin-top:8px" />
     <input class="input" id="pfPhone" placeholder="Phone" value="${esc(p.phone)}" style="margin-top:8px" />
     <input class="input" id="pfGst" placeholder="GSTIN (optional)" value="${esc(p.gstin)}" style="margin-top:8px" />
-    <input class="input" id="pfPct" placeholder="GST %" inputmode="decimal" value="${esc(p.gst_percent)}" style="margin-top:8px" />
+    <input class="input" id="pfTaxName" placeholder="Tax name: GST, VAT, Sales tax" value="${esc(p.tax_label)}" style="margin-top:8px" />
+    <input class="input" id="pfPct" placeholder="Tax %" inputmode="decimal" value="${esc(p.gst_percent)}" style="margin-top:8px" />
+    <div class="row" style="margin-top:8px;align-items:center;flex-wrap:wrap"><span class="grow">Currency</span>${["Rs", "$", "£", "€"].map((x) => `<button class="chip ${p.currency === x ? "blue" : ""}" data-cur="${x}">${x === "Rs" ? "₹" : x}</button>`).join("")}</div>
+    <div class="row" style="margin-top:8px;align-items:center;flex-wrap:wrap"><span class="grow">Date</span>${[["DMY", "DD/MM/YYYY"], ["MDY", "MM/DD/YYYY"], ["ISO", "YYYY-MM-DD"]].map(([k, t]) => `<button class="chip ${p.date_format === k ? "blue" : ""}" data-df="${k}">${t}</button>`).join("")}</div>
     <input class="input" id="pfFoot" placeholder="Message at the bottom" value="${esc(p.footer)}" style="margin-top:8px" />
     <div class="row" style="margin-top:8px;align-items:center"><span class="grow">Paper width</span><button class="chip ${p.paper === 32 ? "blue" : ""}" data-w="32">58 mm</button><button class="chip ${p.paper !== 32 ? "blue" : ""}" data-w="48">80 mm</button></div>
     <div class="row" style="margin-top:12px"><button class="btn primary" id="pfSave">Save</button></div>`, true);
-  let paper = p.paper;
+  let paper = p.paper, currency = p.currency || "Rs", dateFormat = p.date_format || "DMY";
+  s.querySelectorAll("[data-cur]").forEach((b) => (b.onclick = () => { currency = b.dataset.cur; s.querySelectorAll("[data-cur]").forEach((x) => x.classList.toggle("blue", x === b)); }));
+  s.querySelectorAll("[data-df]").forEach((b) => (b.onclick = () => { dateFormat = b.dataset.df; s.querySelectorAll("[data-df]").forEach((x) => x.classList.toggle("blue", x === b)); }));
   s.querySelectorAll("[data-w]").forEach((b) => (b.onclick = () => { paper = Number(b.dataset.w); s.querySelectorAll("[data-w]").forEach((x) => x.classList.toggle("blue", x === b)); }));
   $("#pfSave", s).onclick = async () => {
     try {
       await api("PUT", "/api/app/restaurant/profile", { name: $("#pfName", s).value, tagline: $("#pfTag", s).value, address: $("#pfAddr", s).value, phone: $("#pfPhone", s).value,
-        gstin: $("#pfGst", s).value, gst_percent: parseFloat($("#pfPct", s).value) || 0, footer: $("#pfFoot", s).value, paper });
+        gstin: $("#pfGst", s).value, gst_percent: parseFloat($("#pfPct", s).value) || 0, footer: $("#pfFoot", s).value, paper, tax_label: $("#pfTaxName", s).value, currency, date_format: dateFormat });
       s.__close(); toast("Saved.");
     } catch (e) { toast(e.message); }
     ordersBusy = false; drawOrders();

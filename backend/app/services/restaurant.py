@@ -67,7 +67,7 @@ def _num(value: Any) -> float | None:
 
 def ascii_text(text: str) -> str:
     """Thermal printers print plain letters: the rupee sign becomes "Rs" and anything else they cannot print is dropped."""
-    text = (text or "").replace("₹", "Rs ").replace("•", "-").replace("–", "-").replace("—", "-")
+    text = (text or "").replace("₹", "Rs ").replace("£", "GBP ").replace("€", "EUR ").replace("•", "-").replace("–", "-").replace("—", "-")
     return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().strip()
 
 
@@ -213,7 +213,7 @@ class RestaurantStore:
     # ---- restaurant details and menu ----
     def profile(self, user_id: str) -> dict[str, Any]:
         base = {"name": "My Restaurant", "tagline": "Fresh and tasty, served with love", "address": "", "phone": "", "gstin": "", "gst_percent": 5.0,
-                "footer": "Thank you! Please visit again.", "paper": 32, "auto_print": False}
+                "footer": "Thank you! Please visit again.", "paper": 32, "auto_print": False, "tax_label": "GST", "currency": "Rs", "date_format": "DMY"}
         return base | self._read(user_id, "profile", {})
 
     def set_profile(self, user_id: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -223,6 +223,12 @@ class RestaurantStore:
                 cur[k] = str(data[k]).strip()[:120]
         if data.get("gst_percent") is not None:
             cur["gst_percent"] = max(0.0, min(40.0, float(data["gst_percent"])))
+        if data.get("tax_label") is not None:
+            cur["tax_label"] = str(data["tax_label"]).strip()[:20] or "Tax"
+        if data.get("currency") is not None:
+            cur["currency"] = str(data["currency"]).strip()[:6] or "Rs"
+        if data.get("date_format") in ("DMY", "MDY", "ISO"):
+            cur["date_format"] = data["date_format"]
         if data.get("paper") in (32, 42, 48):
             cur["paper"] = int(data["paper"])
         if data.get("auto_print") is not None:
@@ -301,10 +307,13 @@ class RestaurantStore:
     @staticmethod
     def totals(order: dict[str, Any], profile: dict[str, Any]) -> dict[str, float]:
         sub = round(sum(i["qty"] * i["price"] for i in order["items"]), 2)
-        half = round(sub * profile["gst_percent"] / 200, 2)
-        raw = sub + 2 * half
-        total = float(round(raw))
-        return {"subtotal": sub, "cgst": half, "sgst": half, "round_off": round(total - raw, 2), "total": total}
+        tax = round(sub * profile["gst_percent"] / 100, 2)
+        half = round(tax / 2, 2)
+        raw = sub + tax
+        if profile.get("currency", "Rs") in ("Rs", "₹"):  # rupee bills are rounded to the whole rupee
+            total = float(round(raw))
+            return {"subtotal": sub, "cgst": half, "sgst": round(tax - half, 2), "round_off": round(total - raw, 2), "total": total}
+        return {"subtotal": sub, "cgst": half, "sgst": round(tax - half, 2), "round_off": 0.0, "total": round(raw, 2)}  # dollars, pounds, euros: to the cent
 
     def _prices(self, user_id: str) -> dict[str, float]:
         return {norm(i["name"]): i["price"] for i in self.menu(user_id)}
@@ -506,7 +515,8 @@ class RestaurantStore:
             doc["counter"] = {"day": day, "n": 0}
         doc["counter"]["n"] += 1
         t = self.totals(order, prof)
-        bill = {"no": f"B-{day}-{doc['counter']['n']:03d}", "date": now.strftime("%d-%m-%Y"), "date_iso": now.strftime("%Y-%m-%d"), "time": now.strftime("%H:%M"),
+        bill = {"no": f"B-{day}-{doc['counter']['n']:03d}", "date": now.strftime({"MDY": "%m/%d/%Y", "ISO": "%Y-%m-%d"}.get(prof.get("date_format"), "%d/%m/%Y")), "date_iso": now.strftime("%Y-%m-%d"), "time": now.strftime("%H:%M"),
+                "tax_label": prof.get("tax_label", "GST"), "currency": prof.get("currency", "Rs"),
                 "table": order["table"], "restaurant": {k: prof[k] for k in ("name", "tagline", "address", "phone", "gstin", "footer")}, "gst_percent": prof["gst_percent"],
                 "items": [{"name": i["name"], "qty": i["qty"], "price": i["price"], "amount": round(i["qty"] * i["price"], 2), "note": i.get("note", "")} for i in order["items"]],
                 **t}
@@ -566,13 +576,19 @@ def receipt_lines(bill: dict[str, Any], width: int = 32) -> list[dict[str, Any]]
             add("  (" + it["note"] + ")")
     add(light)
     add(two("Sub total", f"{bill['subtotal']:.2f}"))
-    if bill["gst_percent"]:
+    label = bill.get("tax_label", "GST")
+    if bill["gst_percent"] and label.upper() == "GST":  # India: the tax is shown as CGST and SGST
         add(two(f"CGST {bill['gst_percent'] / 2:g}%", f"{bill['cgst']:.2f}"))
         add(two(f"SGST {bill['gst_percent'] / 2:g}%", f"{bill['sgst']:.2f}"))
+    elif bill["gst_percent"]:  # VAT, sales tax, any other tax: one line
+        add(two(f"{label} {bill['gst_percent']:g}%", f"{bill['cgst'] + bill['sgst']:.2f}"))
     if bill["round_off"]:
         add(two("Round off", f"{bill['round_off']:+.2f}"))
     add(heavy)
-    add(two("TOTAL", f"Rs {bill['total']:.0f}", width // 2), bold=True, big=True)  # double-width letters: half the columns
+    cur = bill.get("currency", "Rs")
+    amount = f"{bill['total']:.0f}" if cur in ("Rs", "₹") else f"{bill['total']:.2f}"
+    cur_txt = ascii_text(cur) or "Rs"
+    add(two("TOTAL", f"{cur_txt}{'' if cur_txt == '$' else ' '}{amount}", width // 2), bold=True, big=True)  # double-width letters: half the columns
     add(heavy)
     add(r.get("footer") or "Thank you! Please visit again.", "center")
     add("")
@@ -588,7 +604,14 @@ def bill_html(bill: dict[str, Any]) -> str:
     """A bill that looks good on a phone, on A4 paper and when shared or printed from any app."""
     r, e = bill["restaurant"], html.escape
     rows = "".join(f"<tr><td>{e(i['name'])}{('<small>' + e(i['note']) + '</small>') if i.get('note') else ''}</td><td class=n>{i['qty']}</td><td class=n>{i['price']:.2f}</td><td class=n>{i['amount']:.2f}</td></tr>" for i in bill["items"])
-    gst = f"<div><span>CGST {bill['gst_percent'] / 2:g}%</span><span>{bill['cgst']:.2f}</span></div><div><span>SGST {bill['gst_percent'] / 2:g}%</span><span>{bill['sgst']:.2f}</span></div>" if bill["gst_percent"] else ""
+    label = bill.get("tax_label", "GST")
+    if bill["gst_percent"] and label.upper() == "GST":
+        gst = f"<div><span>CGST {bill['gst_percent'] / 2:g}%</span><span>{bill['cgst']:.2f}</span></div><div><span>SGST {bill['gst_percent'] / 2:g}%</span><span>{bill['sgst']:.2f}</span></div>"
+    elif bill["gst_percent"]:
+        gst = f"<div><span>{e(label)} {bill['gst_percent']:g}%</span><span>{bill['cgst'] + bill['sgst']:.2f}</span></div>"
+    else:
+        gst = ""
+    cur_html = "&#8377;" if bill.get("currency", "Rs") in ("Rs", "₹") else e(bill.get("currency", ""))
     return f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bill {e(bill['no'])}</title><style>
 body{{margin:0;background:#f3f6fb;font-family:"Segoe UI",system-ui,sans-serif;color:#1b2440}}
 .bill{{max-width:420px;margin:18px auto;background:#fff;border-radius:18px;box-shadow:0 10px 30px #0b1d4a22;overflow:hidden}}
@@ -605,7 +628,7 @@ td{{padding:7px 18px;border-top:1px dashed #d8e0f5;font-size:14px}}td small{{dis
 <div class="meta"><div>Bill<br><b>{e(bill['no'])}</b></div><div>Table<br><b>{bill['table'] or '-'}</b></div><div>{e(bill['date'])}<br><b>{e(bill['time'])}</b></div></div>
 <table><tr><th>Item</th><th class=n>Qty</th><th class=n>Rate</th><th class=n>Amount</th></tr>{rows}</table>
 <div class="sum"><div><span>Sub total</span><span>{bill['subtotal']:.2f}</span></div>{gst}{('<div><span>Round off</span><span>' + format(bill['round_off'], '+.2f') + '</span></div>') if bill['round_off'] else ''}</div>
-<div class="total"><span>TOTAL</span><span>&#8377; {bill['total']:.2f}</span></div>
+<div class="total"><span>TOTAL</span><span>{cur_html} {bill['total']:.2f}</span></div>
 <div class="foot">{e(r.get('footer') or 'Thank you! Please visit again.')}</div></div></body></html>"""
 
 

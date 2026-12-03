@@ -12,7 +12,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from ..services import call_files, insights
-from ..services.workspace import MAX_LOGO, WorkspaceError
+from ..services.workspace import CONSENT_VERSION, MAX_LOGO, WorkspaceError
 from .app_routes import User, _get
 
 router = APIRouter(prefix="/api/app/pro", tags=["phone-app-business"])
@@ -41,6 +41,9 @@ class WorkspaceIn(BaseModel):
     webhook_url: str | None = Field(default=None, max_length=600)
     gst_percent: float | None = Field(default=None, ge=0, le=40)
     terms: str | None = Field(default=None, max_length=200)
+    tax_label: str | None = Field(default=None, max_length=20)
+    currency: str | None = Field(default=None, max_length=6)
+    date_format: str | None = Field(default=None, max_length=3)
 
 
 class Done(BaseModel):
@@ -58,6 +61,18 @@ class State(BaseModel):
 
 class Lang(BaseModel):
     language: str = Field(max_length=30)
+
+
+class Region(BaseModel):
+    region: str = Field(max_length=10)
+
+
+class Notice(BaseModel):
+    notice: bool
+
+
+class Confirm(BaseModel):
+    confirm: str = Field(max_length=20)
 
 
 def _ws(request: Request):
@@ -107,12 +122,27 @@ def _add_extra(call: dict, kind: str) -> None:
 async def get_workspace(request: Request, user: User) -> dict:
     ws = await asyncio.to_thread(_ws(request).get, user["id"])
     return {**ws, "professions": [{"key": k, "label": v["label"], "fields": [{"key": a, "label": b} for a, b in v["fields"]]} for k, v in call_files.PROFESSIONS.items()],
-            "languages": list(insights.LANGUAGES), "crm": list(insights.CRM_PRESETS), "sheetsScript": SHEETS_SCRIPT}
+            "languages": list(insights.LANGUAGES), "crm": list(insights.CRM_PRESETS), "sheetsScript": SHEETS_SCRIPT, "consentVersion": CONSENT_VERSION}
 
 
 @router.put("/workspace")
 async def set_workspace(body: WorkspaceIn, request: Request, user: User) -> dict:
     return await _run(_ws(request).set, user["id"], body.model_dump(exclude_none=True))
+
+
+@router.put("/consent")
+async def accept_notice(body: Region, request: Request, user: User) -> dict:
+    """The owner confirms they will tell people their calls are recorded (the wording depends on the region). Kept with the date, so there is a record."""
+    return await _run(_ws(request).set_consent, user["id"], body.region)
+
+
+@router.post("/calls/{call_id}/consent", status_code=204)
+async def call_notice(call_id: str, body: Notice, request: Request, user: User) -> Response:
+    """The owner records whether the other person was told this call is recorded (kept with the time)."""
+    call = await _get(request, user, call_id)
+    call["consent"] = {"notice": body.notice, "at": datetime.now().isoformat(timespec="seconds")}
+    await asyncio.to_thread(_store(request).save, call)
+    return Response(status_code=204)
 
 
 @router.post("/workspace/logo", status_code=201)
@@ -311,7 +341,15 @@ async def clients(request: Request, user: User) -> list[dict]:
     return sorted((_client_head(k, g) for k, g in groups.items() if k != "unknown"), key=lambda c: c["last"], reverse=True)
 
 
-async def _client_page(request: Request, user: dict, key: str) -> dict:
+async def _refresh_recap(request: Request, user: dict, key: str, sig: str, name: str, group: list[dict]) -> None:
+    try:
+        recap = await insights.client_recap(request.app.state.calls.think, name, group)
+        await asyncio.to_thread(_store(request).put_recap, user["id"], key, sig, recap)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("recap refresh failed: %s", type(exc).__name__)
+
+
+async def _client_page(request: Request, user: dict, key: str, fast: bool = False) -> dict:
     group = _clients(await asyncio.to_thread(_store(request).all_calls, user["id"])).get(key)
     if not group:
         raise HTTPException(status_code=404, detail="No earlier calls with this person.")
@@ -319,7 +357,10 @@ async def _client_page(request: Request, user: dict, key: str) -> dict:
     sig = f"{len(group)}:{group[0]['id']}:{sum(1 for c in group for p in c.get('promises') or [] if p.get('done'))}:{(group[0].get('quote') or {}).get('status', '')}"
     store = _store(request)
     recap = await asyncio.to_thread(store.get_recap, user["id"], key, sig)
-    if recap is None:
+    if recap is None and fast:  # the pop-up when a call rings must not wait for the AI: show the plain recap now, prepare the full one for next time
+        recap = insights.plain_recap(group)
+        asyncio.create_task(_refresh_recap(request, user, key, sig, head["name"], group))
+    elif recap is None:
         try:
             recap = await insights.client_recap(request.app.state.calls.think, head["name"], group)
         except Exception as exc:  # noqa: BLE001 - without the AI the recap is the plain list of calls
@@ -333,17 +374,45 @@ async def _client_page(request: Request, user: dict, key: str) -> dict:
 
 
 @router.get("/clients/lookup")
-async def client_lookup(phone: str, request: Request, user: User) -> dict:
-    """The recap for whoever has this phone number (used when a call starts)."""
+async def client_lookup(phone: str, request: Request, user: User, fast: bool = False) -> dict:
+    """The recap for whoever has this phone number (used when a call starts; fast=1 never waits for the AI)."""
     key = call_files.contact_key({"phone": phone})
     if key == "unknown":
         raise HTTPException(status_code=404, detail="No earlier calls with this number.")
-    return await _client_page(request, user, key)
+    return await _client_page(request, user, key, fast)
 
 
 @router.get("/clients/{key}")
 async def client_page(key: str, request: Request, user: User) -> dict:
     return await _client_page(request, user, key)
+
+
+@router.get("/clients/{key}/export")
+async def client_export(key: str, request: Request, user: User) -> Response:
+    """Everything kept about one person, as a file they or you can keep."""
+    group = _clients(await asyncio.to_thread(_store(request).all_calls, user["id"])).get(key)
+    if not group:
+        raise HTTPException(status_code=404, detail="Nothing is kept about this person.")
+    import json as _json
+    data = _json.dumps({"calls": [{k: v for k, v in c.items() if k != "user"} for c in group]}, ensure_ascii=False, indent=2).encode("utf-8")
+    return Response(content=data, media_type="application/json", headers={"Content-Disposition": f'attachment; filename="DTEK data - {key}.json"'})
+
+
+@router.delete("/clients/{key}")
+async def client_delete(key: str, request: Request, user: User) -> dict:
+    """Deletes everything about one person: their calls, files, Excel and recap. It cannot be undone."""
+    n = await asyncio.to_thread(_store(request).delete_client, user["id"], key)
+    if not n:
+        raise HTTPException(status_code=404, detail="Nothing is kept about this person.")
+    return {"deleted_calls": n}
+
+
+@router.delete("/data")
+async def delete_everything(body: Confirm, request: Request, user: User) -> dict:
+    """Deletes every call, file, Excel and recap of this account. The owner types DELETE to confirm. It cannot be undone."""
+    if body.confirm != "DELETE":
+        raise HTTPException(status_code=422, detail="Type DELETE to confirm.")
+    return {"deleted_calls": await asyncio.to_thread(_store(request).delete_all, user["id"])}
 
 
 # ------------------------------------------------------------------ weekly summary and export

@@ -447,10 +447,14 @@ function renderWebSettings() {
     <div class="glass pad" style="margin-bottom:12px"><b>About the web version</b>
       <p class="faint" style="margin:8px 0;line-height:1.5">A browser cannot see your phone's call recordings, so add each call yourself: tap <b>Add a recording</b> on the Calls tab and pick the file (Files, or Voice Memos). Everything else works the same: notes, Excel, Word, PowerPoint, the WhatsApp message and the chat. Your account is the same as in the Android app.</p>
       <button class="btn" id="recHelp" style="margin:6px 0">How to record my calls</button>
+      <button class="btn" id="webBiz" style="margin:6px 0">Business and integrations</button>
+      <button class="btn" id="webPrivacy" style="margin:6px 0">Privacy and your data</button>
       <p class="faint" style="margin:8px 0;line-height:1.5"><b>On an iPhone:</b> tap the Share button in Safari, then <b>Add to Home Screen</b>, so it opens like an app.</p></div>
     <p class="faint" style="text-align:center;margin:14px 0">DTEK web · Only the recordings you add are used. Nothing is sent without your account.</p>`;
   $("#out").onclick = () => signOut(false);
   $("#recHelp").onclick = () => renderSetup(2);
+  $("#webBiz").onclick = () => window.businessSheet && businessSheet();
+  $("#webPrivacy").onclick = () => window.privacySheet && privacySheet();
 }
 async function renderSettings() {
   if (cfg.web) return renderWebSettings();
@@ -466,6 +470,8 @@ async function renderSettings() {
       <div class="setrow"><div class="t"><b>WhatsApp voice messages: automatic</b><small id="waAutoT">Checking…</small></div><button class="btn small" id="waAutoB">Allow</button></div>
       <div class="setrow"><div class="t"><b>WhatsApp voice messages: choose the folder yourself</b><small id="waf">${cfg.waFolder ? "Folder: " + esc(cfg.waFolder) + " · new voice messages (sent and received) get notes" : "Not set. Tap Choose, open Android › media › com.whatsapp › WhatsApp › Media › WhatsApp Voice Notes, then Use this folder."}</small></div><button class="btn small" id="pickWa">Choose</button></div>
       <div class="setrow"><div class="t"><b>Pick up recordings instantly</b><small>Reacts the moment a recording is saved and checks every 3 seconds. Shows a small notification and uses a little more battery.</small></div><button class="switch ${cfg.recWatch ? "on" : ""}" id="tRec" aria-label="Watch the recordings folder closely"></button></div>
+      <div class="setrow"><div class="t"><b>Privacy and your data</b><small>Where your data is kept, the recording notice, export and delete.</small></div><button class="btn small" id="proPrivacy">Open</button></div>
+      <div class="setrow"><div class="t"><b>Recap when a call starts</b><small>A small card over the call screen with what is still open with that person.</small></div><button class="btn small" id="proRecap">Set up</button></div>
       <div class="setrow"><div class="t"><b>Business and integrations</b><small>Logo, profession, GST, payment link, Google Sheets, HubSpot, Zoho.</small></div><button class="btn small" id="proBiz">Open</button></div>
       <div class="setrow"><div class="t"><b>Troubleshoot</b><small>See why a call is not showing up.</small></div><button class="btn small" id="trb">Open</button></div>
       <div class="setrow"><div class="t"><b>Call recorder help</b><small>Steps to turn on your phone's automatic call recording.</small></div><button class="btn small" id="rec">Show</button></div>
@@ -490,6 +496,8 @@ async function renderSettings() {
   $("#tRec").onclick = async (e) => { cfg.recWatch = !cfg.recWatch; await native("setRecWatch", { on: cfg.recWatch }); e.target.classList.toggle("on", cfg.recWatch); };
   if ($("#keep")) $("#keep").onclick = () => renderSetup(5);
   $("#proBiz").onclick = () => window.businessSheet && businessSheet();
+  $("#proPrivacy").onclick = () => window.privacySheet && privacySheet();
+  $("#proRecap").onclick = () => window.recapSheet && recapSheet();
   $("#perm").onclick = async () => { await native("requestPerms"); await native("batteryExempt").catch(() => {}); renderSettings(); };
   $("#srv2").onclick = serverSheet;
   native("checkUpdate").then((u) => { const v = $("#ver"); if (v) v.textContent = "Version " + u.current + (u.available ? " (new version " + u.versionName + " ready)" : " (newest)"); }).catch(() => {});

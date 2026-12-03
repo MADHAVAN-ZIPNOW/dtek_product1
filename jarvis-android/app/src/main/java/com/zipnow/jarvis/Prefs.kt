@@ -23,6 +23,10 @@ object Prefs {
     fun setAutoSave(c: Context, on: Boolean) = sp(c).edit().putBoolean("autoSave", on).apply()
 
     /** Watch for new call recordings. Off until the person finishes setup, and they can turn it off any time. */
+    /** The recap card over the call screen when a known person rings (needs two permissions the person allows in Settings). */
+    fun recapOnCall(c: Context): Boolean = sp(c).getBoolean("recapOnCall", false)
+    fun setRecapOnCall(c: Context, on: Boolean) = sp(c).edit().putBoolean("recapOnCall", on).apply()
+
     /** Reminders set from the call cards (id -> title, text, time), kept so they can be set again after a restart of the phone. */
     fun remindersJson(c: Context): String = sp(c).getString("reminders", "{}") ?: "{}"
     fun setRemindersJson(c: Context, json: String) = sp(c).edit().putString("reminders", json).apply()

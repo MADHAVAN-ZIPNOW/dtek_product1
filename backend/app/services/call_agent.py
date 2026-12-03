@@ -135,18 +135,48 @@ class CallStore:
         except (KeyError, InvalidToken, ValueError):
             return None
 
-    def all_calls(self, user_id: str) -> list[dict[str, Any]]:
-        """Every finished call in full (newest first), for the weekly summary, the client memory and the CRM export."""
+    def _every(self, user_id: str) -> list[dict[str, Any]]:
         out = []
         for key, raw in self._storage.items(self._prefix(user_id)):
             if key.endswith(".json.enc"):
                 try:
-                    c = json.loads(self._fernet.decrypt(raw))
+                    out.append(json.loads(self._fernet.decrypt(raw)))
                 except (InvalidToken, ValueError):
                     continue
-                if c.get("status") == "done":
-                    out.append(c)
         return sorted(out, key=lambda c: c.get("started_at") or "", reverse=True)
+
+    def all_calls(self, user_id: str) -> list[dict[str, Any]]:
+        """Every finished call in full (newest first), for the weekly summary, the client memory and the CRM export."""
+        return [c for c in self._every(user_id) if c.get("status") == "done"]
+
+    def delete_client(self, user_id: str, key: str) -> int:
+        """Everything about one person: their calls and files, their Excel, their recap, and their rows in the old shared Excel. Returns how many calls were deleted."""
+        n = 0
+        for c in self._every(user_id):
+            if call_files.contact_key(c) == key and self.delete(user_id, c["id"]):
+                n += 1
+        for name in (f"log/{key}.xlsx.enc", f"recap-{key}.rcp.enc"):
+            self._storage.delete(f"{self._prefix(user_id)}{name}")
+        old = self._read_master(user_id)
+        if old is not None:
+            fixed = call_files.drop_contact(old, key)
+            if fixed is not None:
+                self._storage.put(f"{self._prefix(user_id)}call-log.xlsx.enc", self._fernet.encrypt(fixed))
+        return n
+
+    def delete_all(self, user_id: str) -> int:
+        """Every call, file, Excel and recap of this person."""
+        n = len(self._every(user_id))
+        for k in self._storage.keys(self._prefix(user_id)):
+            self._storage.delete(k)
+        return n
+
+    def _read_master(self, user_id: str) -> bytes | None:
+        try:
+            raw = self._storage.get(f"{self._prefix(user_id)}call-log.xlsx.enc")
+            return self._fernet.decrypt(raw) if raw else None
+        except InvalidToken:
+            return None
 
     def get_recap(self, user_id: str, key: str, sig: str) -> dict[str, Any] | None:
         try:

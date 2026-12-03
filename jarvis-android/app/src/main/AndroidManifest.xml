@@ -26,6 +26,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Recap card over the call screen when someone you have talked to rings -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Waiter mode: listens for orders with the screen locked, and prints the bill on a Bluetooth receipt printer -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -75,6 +78,9 @@
         </service>
 
         <receiver android:name=".ReminderReceiver" android:exported="false" />
+        <receiver android:name=".CallRecapReceiver" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.PHONE_STATE" /></intent-filter>
+        </receiver>
         <service android:name=".ListenService" android:exported="false" android:foregroundServiceType="microphone" />
         <service android:name=".PlaceService" android:exported="false" android:foregroundServiceType="location" />
         <!-- DTEK in the Share menu: share a WhatsApp voice message (or any audio) to DTEK and it gets notes -->

@@ -132,6 +132,9 @@ async def upload_call(
     ext = Path(audio.filename or "").suffix.lower()
     ctype = (audio.content_type or "").lower()
     agent = request.app.state.calls
+    ws = getattr(request.app.state, "workspace", None)
+    if os.getenv("CONSENT_REQUIRED", "0") == "1" and ws is not None and not await asyncio.to_thread(ws.consent_ok, user["id"]):
+        raise HTTPException(status_code=403, detail="Please accept the recording notice in the DTEK app first (Settings, Privacy and your data).")
     workdir = Path(tempfile.mkdtemp(prefix="call-"))
     path, size, cap = workdir / "call.bin", 0, settings.meeting_upload_max_mb * 1024 * 1024
     try:

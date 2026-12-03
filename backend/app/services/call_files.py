@@ -92,6 +92,21 @@ def contact_label(call: dict[str, Any]) -> str:
     return name[:40] or (call.get("phone") or "").strip()[:20] or "Unknown contact"
 
 
+def drop_contact(master: bytes, key: str) -> bytes | None:
+    """The old single Excel had everyone in it: take one person's rows out (used when that person's data is deleted). None when it was not readable."""
+    try:
+        wb = load_workbook(io.BytesIO(master))
+        ws = wb[LOG_SHEET] if LOG_SHEET in wb.sheetnames else wb.active
+        for i in range(ws.max_row, 1, -1):
+            if contact_key({"contact_name": ws.cell(i, 3).value or "", "phone": str(ws.cell(i, 4).value or "")}) == key:
+                ws.delete_rows(i)
+        buf = io.BytesIO()
+        wb.save(buf)
+        return buf.getvalue()
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def seed_from_master(master: bytes, call: dict[str, Any]) -> bytes | None:
     """The old single file had everyone in it. When a person gets their own file for the first time, start it with that person's old rows (the old file is left as it is)."""
     try:

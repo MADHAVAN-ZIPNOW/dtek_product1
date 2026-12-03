@@ -65,6 +65,9 @@ function proSections(c) {
       (q.no ? `<div class="row" style="margin-top:8px;flex-wrap:wrap;align-items:center"><span class="faint">${esc(q.no)} ·</span>${["draft", "sent", "accepted", "lost"].map((s) => `<button class="chip ${q.status === s ? "blue" : ""}" data-qs="${s}">${s[0].toUpperCase() + s.slice(1)}</button>`).join("")}${q.status === "invoiced" ? '<span class="chip green">Invoiced</span>' : ""}</div>
         <div class="row" style="margin-top:8px"><button class="btn small ghost" id="qChase">Write a chase message</button></div>` : ""));
   }
+  const note = (c.consent || {}).notice;
+  h += proSec("🔔 Recording notice", `<p class="faint" style="margin:0 0 6px">${note === true ? "You told them this call is recorded ✓" : note === false ? "They were not told. Tell them next time, or send the notice now." : "Did the other person know this call is recorded?"}</p>
+    <div class="row" style="flex-wrap:wrap"><button class="chip ${note === true ? "blue" : ""}" data-notice="1">Yes, I told them</button><button class="chip ${note === false ? "blue" : ""}" data-notice="0">No</button><button class="btn small ghost" id="ntSend">Send them the notice</button></div>`);
   h += proSec("✨ More", `<div class="row" style="flex-wrap:wrap"><button class="btn small ghost" id="prProposal">Proposal deck</button><button class="btn small ghost" id="prClient">Client memory</button>${(c.insights || {}).interest === undefined && !(c.promises || []).length ? '<button class="btn small ghost" id="prAnalyze">Find promises and next steps</button>' : ""}</div>`);
   const extra = (c.files || []).filter((k) => ["quote", "invoice", "proposal"].includes(k));
   if (extra.length) h += proSec("Your business files", `<div class="row" style="flex-wrap:wrap">${extra.map((k) => `<button class="btn small" data-xk="${k}">${k === "quote" ? "Quote (Word)" : k === "invoice" ? "Invoice (Word)" : "Proposal deck"}</button>`).join("")}</div>`);
@@ -89,6 +92,10 @@ function proBind(s, c, id, close) {
   }));
   const file = async (kind) => { const r = await native("saveFile", { callId: id, kind, name: fileBase(c), who }); toast("Saved in " + r.where); await native("openFile", { uri: r.uri, mime: r.mime }).catch(() => {}); };
   s.querySelectorAll("[data-xk]").forEach((b) => (b.onclick = () => file(b.dataset.xk).catch((e) => toast(e.message))));
+  s.querySelectorAll("[data-notice]").forEach((b) => (b.onclick = async () => {
+    try { await api("POST", `/api/app/pro/calls/${id}/consent`, { notice: b.dataset.notice === "1" }); c.consent = { notice: b.dataset.notice === "1" }; s.querySelectorAll("[data-notice]").forEach((x) => x.classList.toggle("blue", x === b)); toast("Saved."); } catch (e) { toast(e.message); }
+  }));
+  if ($("#ntSend", s)) $("#ntSend", s).onclick = () => native("whatsapp", { link: proWa(c, PRO_NOTICE_MSG) });
   if ($("#qEdit", s)) $("#qEdit", s).onclick = () => quoteSheet(c, id, reload);
   if ($("#qMake", s)) $("#qMake", s).onclick = async () => {
     const items = (c.quote.items || []).map((i) => ({ description: i.description, qty: i.qty, price: i.price }));
@@ -172,15 +179,25 @@ async function clientSheet(key) {
   let p;
   try { toast("Preparing the recap…"); p = await api("GET", "/api/app/pro/clients/" + encodeURIComponent(key)); } catch (e) { toast(e.message); return; }
   const r = p.recap || {}, list = (a) => (a || []).map((x) => `<div style="margin:3px 0">• ${esc(x)}</div>`).join("");
-  sheetOf(`<h2>${esc(p.name)}</h2><p class="muted" style="margin:4px 0 8px">${esc(r.headline || "")}</p>
+  const sh = sheetOf(`<h2>${esc(p.name)}</h2><p class="muted" style="margin:4px 0 8px">${esc(r.headline || "")}</p>
     ${r.open_items && r.open_items.length ? proSec("Still open", list(r.open_items)) : ""}
     ${p.promises.length ? proSec("Promises not done yet", p.promises.map((x) => `<div style="margin:3px 0">• <b>${x.who === "me" ? "You" : esc(p.name)}</b>: ${esc(x.what)}${x.due ? " (by " + esc(x.due) + ")" : ""}</div>`).join("")) : ""}
     ${r.history && r.history.length ? proSec("History", list(r.history)) : ""}
     ${r.notes && r.notes.length ? proSec("What they care about", list(r.notes)) : ""}
     ${r.opening ? proSec("You could start with", `<div class="glass pad">${esc(r.opening)}</div>`) : ""}
     ${p.language ? `<p class="faint" style="margin-top:8px">Messages to them: ${esc(p.language)}</p>` : ""}
-    ${proSec("Earlier calls", p.history.map((h) => `<button class="glass call" data-call="${esc(h.id)}" style="margin-top:6px"><div class="title">${esc(h.title || "Call")}</div><div class="faint">${esc(h.date)}</div></button>`).join(""))}`, true)
-    .querySelectorAll("[data-call]").forEach((b) => (b.onclick = () => { document.querySelectorAll(".sheet").forEach((x) => x.__close && x.__close()); openCall(b.dataset.call); }));
+    ${proSec("Earlier calls", p.history.map((h) => `<button class="glass call" data-call="${esc(h.id)}" style="margin-top:6px"><div class="title">${esc(h.title || "Call")}</div><div class="faint">${esc(h.date)}</div></button>`).join(""))}
+    ${proSec("Their data", `<p class="faint" style="margin:0 0 6px">Everything kept about ${esc(p.name)}: their calls, files, Excel and this recap.</p><div class="row" style="flex-wrap:wrap"><button class="btn small ghost" id="clExport">Export</button><button class="btn small ghost" id="clDelete" style="color:#FF8A8E">Delete their data</button></div>`)}`, true);
+  sh.querySelectorAll("[data-call]").forEach((b) => (b.onclick = () => { document.querySelectorAll(".sheet").forEach((x) => x.__close && x.__close()); openCall(b.dataset.call); }));
+  $("#clExport", sh).onclick = async () => { try { const f = await native("saveUrl", { path: `/api/app/pro/clients/${encodeURIComponent(key)}/export`, name: "DTEK data - " + p.name + ".json", mime: "application/json" }); toast("Saved in " + f.where); await native("openFile", { uri: f.uri, mime: f.mime }).catch(() => {}); } catch (e) { toast(e.message); } };
+  $("#clDelete", sh).onclick = async (e) => {
+    if (!e.target.dataset.sure) { e.target.dataset.sure = "1"; e.target.textContent = "Tap again to delete for good"; setTimeout(() => { delete e.target.dataset.sure; e.target.textContent = "Delete their data"; }, 4000); return; }
+    try {
+      const r = await api("DELETE", "/api/app/pro/clients/" + encodeURIComponent(key));
+      p.history.forEach((h) => { for (const id of [`f-${h.id}`, `q-${h.id}`, ...[0, 1, 2, 3, 4, 5].map((n) => `p-${h.id}-${n}`)]) native("unremind", { id }).catch(() => {}); });
+      document.querySelectorAll(".sheet").forEach((x) => x.__close && x.__close()); loadCalls(); toast("Deleted " + r.deleted_calls + " call" + (r.deleted_calls === 1 ? "" : "s") + " and everything about " + p.name + ".");
+    } catch (er) { toast(er.message); }
+  };
 }
 
 // ----- the weekly summary (also a reminder every Monday morning) -----
@@ -221,7 +238,10 @@ async function businessSheet() {
       <input class="input" id="bzPhone" placeholder="Phone" value="${esc(w.phone)}" style="margin-top:8px" />
       <input class="input" id="bzEmail" placeholder="E-mail" value="${esc(w.email)}" style="margin-top:8px" />
       <input class="input" id="bzAddr" placeholder="Address" value="${esc(w.address)}" style="margin-top:8px" />
-      <input class="input" id="bzGst" placeholder="GST % (0 if none)" inputmode="decimal" value="${esc(w.gst_percent)}" style="margin-top:8px" />
+      <input class="input" id="bzTaxName" placeholder="Tax name: GST, VAT, Sales tax" value="${esc(w.tax_label)}" style="margin-top:8px" />
+      <input class="input" id="bzGst" placeholder="Tax % (0 if none)" inputmode="decimal" value="${esc(w.gst_percent)}" style="margin-top:8px" />
+      <div class="row" style="margin-top:8px;flex-wrap:wrap;align-items:center"><span class="grow">Currency</span>${["Rs", "$", "£", "€", "AED"].map((x) => `<button class="chip ${w.currency === x ? "blue" : ""}" data-bcur="${x}">${x === "Rs" ? "₹" : x}</button>`).join("")}</div>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap;align-items:center"><span class="grow">Dates</span>${[["DMY", "DD/MM/YYYY"], ["MDY", "MM/DD/YYYY"], ["ISO", "YYYY-MM-DD"]].map(([k, t]) => `<button class="chip ${w.date_format === k ? "blue" : ""}" data-bdf="${k}">${t}</button>`).join("")}</div>
       <input class="input" id="bzPay" placeholder="Payment link (https://…) added to quotes and messages" value="${esc(w.payment_link)}" style="margin-top:8px" />
       <div class="row" style="margin-top:8px;flex-wrap:wrap;align-items:center"><span class="faint">Colour</span>${swatches.map((x) => `<button data-sw="${x}" style="width:28px;height:28px;border-radius:50%;border:2px solid ${x === w.brand_color ? "#fff" : "transparent"};background:${x}"></button>`).join("")}</div>
       <div class="row" style="margin-top:8px;align-items:center"><span class="grow">Logo: <b id="bzLogoT">${w.logo ? "set ✓" : "not set"}</b></span><button class="btn small" id="bzLogo">Pick a logo</button>${w.logo ? '<button class="btn small ghost" id="bzLogoX">Remove</button>' : ""}</div>`)}
@@ -231,7 +251,9 @@ async function businessSheet() {
       <p class="faint" style="margin-top:6px">Google Sheets: in a sheet open Extensions, Apps Script, paste the script, Deploy as a web app (anyone can open), and paste its address above.</p>`)}
     ${proSec("Export for your CRM", `<div class="row" style="flex-wrap:wrap"><button class="btn small ghost" data-crm="hubspot">HubSpot (CSV)</button><button class="btn small ghost" data-crm="zoho">Zoho (CSV)</button><button class="btn small ghost" data-crm="sheets">Google Sheets (CSV)</button></div>`)}
     <div class="row" style="margin-top:14px"><button class="btn primary" id="bzSave">Save</button></div>`, true);
-  let color = w.brand_color;
+  let color = w.brand_color, cur = w.currency, dfmt = w.date_format;
+  s.querySelectorAll("[data-bcur]").forEach((b) => (b.onclick = () => { cur = b.dataset.bcur; s.querySelectorAll("[data-bcur]").forEach((x) => x.classList.toggle("blue", x === b)); }));
+  s.querySelectorAll("[data-bdf]").forEach((b) => (b.onclick = () => { dfmt = b.dataset.bdf; s.querySelectorAll("[data-bdf]").forEach((x) => x.classList.toggle("blue", x === b)); }));
   const fieldsFor = () => { const p = w.professions.find((x) => x.key === prof); $("#bzFields", s).textContent = p && p.fields.length ? "Written from each call: " + p.fields.map((f) => f.label).join(", ") : "No extra details."; };
   fieldsFor();
   s.querySelectorAll("[data-prof]").forEach((b) => (b.onclick = () => { prof = b.dataset.prof; s.querySelectorAll("[data-prof]").forEach((x) => x.classList.toggle("blue", x === b)); fieldsFor(); }));
@@ -239,7 +261,7 @@ async function businessSheet() {
   $("#bzLogo", s).onclick = async () => { try { const r = await native("pickLogo"); if (r.done) { $("#bzLogoT", s).textContent = "set ✓"; toast("Logo saved."); } } catch (e) { toast(e.message); } };
   if ($("#bzLogoX", s)) $("#bzLogoX", s).onclick = async () => { try { await api("DELETE", "/api/app/pro/workspace/logo"); $("#bzLogoT", s).textContent = "not set"; toast("Logo removed."); } catch (e) { toast(e.message); } };
   const save = async () => api("PUT", "/api/app/pro/workspace", { profession: prof, business_name: $("#bzName", s).value, tagline: $("#bzTag", s).value, phone: $("#bzPhone", s).value, email: $("#bzEmail", s).value, address: $("#bzAddr", s).value,
-    gst_percent: parseFloat($("#bzGst", s).value) || 0, payment_link: $("#bzPay", s).value, brand_color: color, webhook_url: $("#bzHook", s).value });
+    gst_percent: parseFloat($("#bzGst", s).value) || 0, tax_label: $("#bzTaxName", s).value, currency: cur, date_format: dfmt, payment_link: $("#bzPay", s).value, brand_color: color, webhook_url: $("#bzHook", s).value });
   $("#bzSave", s).onclick = async () => { try { await save(); s.__close(); toast("Saved."); } catch (e) { toast(e.message); } };
   $("#bzTest", s).onclick = async () => { try { await save(); const r = await api("POST", "/api/app/pro/workspace/webhook/test"); toast(r.ok ? "Sent. Check your sheet or CRM." : r.detail || "It did not work."); } catch (e) { toast(e.message); } };
   $("#bzScript", s).onclick = () => { native("copy", { text: w.sheetsScript }); toast("Script copied. Paste it in Apps Script."); };
@@ -247,3 +269,80 @@ async function businessSheet() {
     try { const r = await native("saveUrl", { path: "/api/app/pro/export/crm?preset=" + b.dataset.crm, name: "DTEK calls - " + b.dataset.crm + ".csv", mime: "text/csv" }); toast("Saved in " + r.where); await native("openFile", { uri: r.uri, mime: r.mime }).catch(() => {}); } catch (e) { toast(e.message); }
   }));
 }
+
+// ----- the recording notice: asked once, kept with the date; and a message to send people -----
+const PRO_NOTICE_MSG = "Hi, just so you know, I record my calls so I can take accurate notes. Please tell me if you would rather I didn't.";
+const PRO_REGIONS = {
+  us: ["United States", "Some states (for example California, Florida, Illinois and Washington) need everyone on the call to agree. Tell the other person at the start that the call is recorded, and wait for their OK."],
+  uk: ["United Kingdom", "A business may record calls for lawful reasons but must tell people, and look after the recording under UK GDPR. Say at the start that the call is recorded."],
+  eu: ["European Union", "Tell people before you record and have a lawful reason (GDPR). They can ask you to delete the recording and notes."],
+  in: ["India", "Tell the other person that you record the call. Recording without their knowledge can break their privacy."],
+  other: ["Somewhere else", "Rules differ by country. Always tell people that the call is recorded."],
+};
+function proGuessRegion() { const l = (navigator.language || "").toLowerCase(); return l.endsWith("-us") ? "us" : l.endsWith("-gb") ? "uk" : l.endsWith("-in") || l.startsWith("ta") || l.startsWith("hi") ? "in" : "other"; }
+async function proConsentGate() {
+  if (typeof user === "undefined" || !user || document.querySelector(".sheet")) return;
+  let w;
+  try { w = await api("GET", "/api/app/pro/workspace"); } catch (e) { return; }
+  if ((w.consent || {}).accepted_at && (w.consent.version || 0) >= w.consentVersion) return;
+  proNoticeSheet();
+}
+function proNoticeSheet(prefer) {
+  let region = prefer || proGuessRegion();
+  const s = sheetOf(`<h2>Before you record calls</h2><p class="muted" style="margin:6px 0 8px">DTEK writes notes from your recorded calls. The law on recording depends on where you and the other person are. Choose your region:</p>
+    <div class="row" style="flex-wrap:wrap;gap:6px">${Object.entries(PRO_REGIONS).map(([k, v]) => `<button class="chip ${k === region ? "blue" : ""}" data-rg="${k}">${esc(v[0])}</button>`).join("")}</div>
+    <div class="glass pad" id="rgText" style="margin-top:10px"></div>
+    <p class="muted" style="margin:10px 0 4px"><b>What to say at the start of a call:</b></p><div class="glass pad">“I record my calls so I can take accurate notes. Is that OK?”</div>
+    <p class="faint" style="margin-top:8px">This is general guidance, not legal advice. If you are unsure, ask a lawyer.</p>
+    <div class="row" style="margin-top:12px"><button class="btn primary" id="rgYes">I understand and will tell people</button></div>`, true);
+  s.onclick = null;  // it is closed only by answering (a tap outside does not close it)
+  const show = () => { $("#rgText", s).textContent = PRO_REGIONS[region][1]; s.querySelectorAll("[data-rg]").forEach((x) => x.classList.toggle("blue", x.dataset.rg === region)); };
+  s.querySelectorAll("[data-rg]").forEach((b) => (b.onclick = () => { region = b.dataset.rg; show(); }));
+  show();
+  $("#rgYes", s).onclick = async () => { try { await api("PUT", "/api/app/pro/consent", { region }); s.__close(); toast("Thank you. You can change this in Settings, Privacy and your data."); } catch (e) { toast(e.message); } };
+}
+setTimeout(proConsentGate, 3500);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(proConsentGate, 1500); });
+
+// ----- Settings: privacy and your data -----
+async function privacySheet() {
+  let w;
+  try { w = await api("GET", "/api/app/pro/workspace"); } catch (e) { toast(e.message); return; }
+  const c = w.consent || {};
+  const s = sheetOf(`<h2>Privacy and your data</h2>
+    ${proSec("Where your data is kept", `<p class="muted" style="margin:0">On the DTEK server, a cloud server on Render, encrypted. Only your account can read it. Recordings are deleted from the server as soon as they are turned into text. Notes, files and Excel are removed automatically after 90 days, or when you delete them.</p>`)}
+    ${proSec("Who helps process it", `<p class="muted" style="margin:0">Groq turns the speech into text and helps write notes. Anthropic's Claude helps with some notes. Your location is shared only with the people you connect with, and you can pause it at any time.</p>`)}
+    ${proSec("Recording notice", `<p class="muted" style="margin:0 0 6px">${c.accepted_at ? "Confirmed on " + esc(c.accepted_at.slice(0, 10)) + " for " + esc((PRO_REGIONS[c.region] || ["?"])[0]) + "." : "Not confirmed yet."}</p><div class="row" style="flex-wrap:wrap"><button class="btn small" id="pvNotice">${c.accepted_at ? "Change" : "Confirm now"}</button><button class="btn small ghost" id="pvCopy">Copy the notice message</button></div>`)}
+    ${proSec("Your data", `<div class="row" style="flex-wrap:wrap"><button class="btn small ghost" id="pvExport">Export all my calls (CSV)</button><button class="btn small ghost" id="pvClients">Delete one client's data</button></div>
+      <p class="faint" style="margin:10px 0 6px">Delete everything: every call, file, Excel and recap. It cannot be undone. Type DELETE to confirm.</p>
+      <div class="row"><input class="input grow" id="pvWord" placeholder="DELETE" autocapitalize="characters" /><button class="btn small ghost" id="pvAll" style="color:#FF8A8E">Delete all</button></div>`)}`, true);
+  $("#pvNotice", s).onclick = () => { s.__close(); proNoticeSheet((w.consent || {}).region); };
+  $("#pvCopy", s).onclick = () => { native("copy", { text: PRO_NOTICE_MSG }); toast("Copied. Paste it in a message to the person."); };
+  $("#pvExport", s).onclick = async () => { try { const f = await native("saveUrl", { path: "/api/app/pro/export/crm?preset=sheets", name: "DTEK calls.csv", mime: "text/csv" }); toast("Saved in " + f.where); await native("openFile", { uri: f.uri, mime: f.mime }).catch(() => {}); } catch (e) { toast(e.message); } };
+  $("#pvClients", s).onclick = () => { s.__close(); clientsSheet(); };
+  $("#pvAll", s).onclick = async () => {
+    if ($("#pvWord", s).value.trim() !== "DELETE") { toast("Type DELETE first."); return; }
+    try { const r = await api("DELETE", "/api/app/pro/data", { confirm: "DELETE" }); s.__close(); loadCalls(); toast("Deleted " + r.deleted_calls + " call" + (r.deleted_calls === 1 ? "" : "s") + " and all their files."); } catch (e) { toast(e.message); }
+  };
+}
+
+// ----- Settings: recap card over the call screen (Android) -----
+async function recapSheet() {
+  let st;
+  try { st = await native("recapState"); } catch (e) { toast("This works only in the Android app."); return; }
+  const s = sheetOf(`<h2>Recap when a call starts</h2><p class="muted" style="margin:6px 0 10px">When someone you have talked to before rings you (or you call them), a small card appears over the call screen: what is still open with them and a line to start with.</p>
+    <div class="setrow"><div class="t"><b>1. See who is calling</b><small>${st.phone && st.callLog ? "Allowed ✓" : "Needs the phone and call log permissions."}</small></div><button class="btn small" id="rcPerm" ${st.phone && st.callLog ? "disabled" : ""}>Allow</button></div>
+    <div class="setrow"><div class="t"><b>2. Show over other apps</b><small>${st.overlay ? "Allowed ✓" : "Switch on 'Display over other apps' for DTEK, then come back."}</small></div><button class="btn small" id="rcOver" ${st.overlay ? "disabled" : ""}>Allow</button></div>
+    <div class="setrow"><div class="t"><b>Show the recap</b><small>Only for people you have talked to before.</small></div><button class="switch ${st.on ? "on" : ""}" id="rcOn" aria-label="Show the recap"></button></div>
+    <p class="faint" style="margin-top:8px">Only on Android. iPhone does not let any app show anything over a call. On some phones (Xiaomi, Oppo, Vivo, Samsung) also allow "Pop-up windows while running in the background" in the phone's app settings for DTEK.</p>`, true);
+  $("#rcPerm", s).onclick = async () => { try { await native("recapPerms"); } catch (e) { toast(e.message); } s.__close(); recapSheet(); };
+  $("#rcOver", s).onclick = async () => { await native("recapOverlay"); toast("Switch it on for DTEK, then come back."); };
+  $("#rcOn", s).onclick = async () => {
+    const want = !st.on;
+    if (want && !(st.phone && st.callLog && st.overlay)) { toast("Allow steps 1 and 2 first."); return; }
+    try { await native("setRecap", { on: want }); toast(want ? "The recap will appear when a known person calls." : "The recap is off."); } catch (e) { toast(e.message); }
+    s.__close(); recapSheet();
+  };
+}
+const proOpenOld = window.__openPro;
+window.__openPro = (what) => { if (what && what.startsWith("client:")) clientSheet(what.slice(7)); else proOpenOld(what); };

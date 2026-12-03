@@ -18,6 +18,9 @@ from urllib.parse import urlparse
 from cryptography.fernet import Fernet, InvalidToken
 
 PROFESSIONS = ("general", "real_estate", "recruiting", "contracting", "consulting")
+DATE_FORMATS = ("DMY", "MDY", "ISO")
+REGIONS = ("us", "uk", "eu", "in", "other")
+CONSENT_VERSION = 1  # raise it when the notice text changes: everyone is asked again
 HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 MAX_LOGO = 3 * 1024 * 1024
 
@@ -66,7 +69,7 @@ class WorkspaceStore:
     # ---- profile ----
     def get(self, user_id: str) -> dict[str, Any]:
         base = {"profession": "general", "business_name": "", "tagline": "", "phone": "", "email": "", "address": "", "brand_color": "#0078D4", "payment_link": "",
-                "webhook_url": "", "gst_percent": 0.0, "currency": "Rs", "terms": "Valid for 15 days. Taxes extra unless shown.", "languages": {}, "logo": False}
+                "webhook_url": "", "gst_percent": 0.0, "tax_label": "Tax", "currency": "Rs", "date_format": "DMY", "consent": {}, "terms": "Valid for 15 days. Taxes extra unless shown.", "languages": {}, "logo": False}
         out = base | self._read(user_id, "profile", {})
         out["logo"] = self._storage.get(self._key(user_id, "logo")) is not None
         return out
@@ -87,6 +90,14 @@ class WorkspaceStore:
             cur["brand_color"] = str(data["brand_color"]).upper()
         if data.get("gst_percent") is not None:
             cur["gst_percent"] = max(0.0, min(40.0, float(data["gst_percent"])))
+        if data.get("tax_label") is not None:
+            cur["tax_label"] = str(data["tax_label"]).strip()[:20] or "Tax"
+        if data.get("currency") is not None:
+            cur["currency"] = str(data["currency"]).strip()[:6] or "Rs"
+        if data.get("date_format") is not None:
+            if data["date_format"] not in DATE_FORMATS:
+                raise WorkspaceError("Choose DD/MM/YYYY, MM/DD/YYYY or YYYY-MM-DD.", 422)
+            cur["date_format"] = data["date_format"]
         for k in ("payment_link", "webhook_url"):
             if data.get(k) is not None:
                 v = str(data[k]).strip()
@@ -97,6 +108,19 @@ class WorkspaceStore:
             cur["languages"] = {str(k)[:60]: str(v)[:30] for k, v in list(data["languages"].items())[:300]}
         self._write(user_id, "profile", cur)
         return self.get(user_id)
+
+    # ---- the recording notice: the owner confirms once that they will tell people their calls are recorded ----
+    def set_consent(self, user_id: str, region: str) -> dict[str, Any]:
+        if region not in REGIONS:
+            raise WorkspaceError("Choose your region.", 422)
+        cur = self._read(user_id, "profile", {})
+        cur["consent"] = {"accepted_at": datetime.now().isoformat(timespec="seconds"), "version": CONSENT_VERSION, "region": region}
+        self._write(user_id, "profile", cur)
+        return cur["consent"]
+
+    def consent_ok(self, user_id: str) -> bool:
+        c = self._read(user_id, "profile", {}).get("consent") or {}
+        return bool(c.get("accepted_at")) and int(c.get("version") or 0) >= CONSENT_VERSION
 
     def remember_language(self, user_id: str, contact_key: str, language: str) -> None:
         cur = self._read(user_id, "profile", {})

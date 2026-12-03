@@ -311,3 +311,96 @@ def test_the_score_and_the_pure_helpers():
     clean = insights.clean_insights({"promises": [{"who": "them", "what": "x", "due": "not a date"}], "appointments": [{"title": "t", "date": "bad"}], "quote": {"items": [{"description": "a", "qty": "2", "price": "Rs 1,200"}]}}, "general")
     assert clean["promises"][0]["due"] == "" and clean["appointments"] == [] and clean["quote"]["items"] == [{"description": "a", "qty": 2.0, "price": 1200.0}] and clean["quote"]["needed"] is True
     assert workspace_mod.public_https("http://example.com") is False
+
+
+def test_tax_label_currency_and_date_format_follow_the_owner_for_us_and_uk_customers(world):
+    client, _, _ = world
+    h = sign_up(client)
+    client.put("/api/app/pro/workspace", headers=h, json={"business_name": "Smith Joinery", "tax_label": "VAT", "gst_percent": 20, "currency": "£", "date_format": "MDY"})
+    c = make_call(client, h)
+    q = client.put(f"/api/app/pro/calls/{c['id']}/quote", headers=h, json={"items": c["quote"]["items"]}).json()
+    assert q["total"] == 67200.0
+    doc = Document(io.BytesIO(client.get(f"/api/app/calls/{c['id']}/file/quote", headers=h).content))
+    text = "\n".join(p.text for p in doc.paragraphs) + "\n".join(cell.text for t in doc.tables for r in t.rows for cell in r.cells)
+    assert "VAT 20%" in text and "GST" not in text and "£67,200.00" in text and "£56,000.00" in text
+    assert insights.fmt_date(call_files.when_text(c)[0], "MDY") in text  # 12/03/2026 for the US
+    assert client.put("/api/app/pro/workspace", headers=h, json={"date_format": "YMD"}).status_code == 422
+    assert client.get("/api/app/pro/workspace", headers=h).json()["tax_label"] == "VAT"
+
+
+def test_money_and_dates_are_written_the_way_each_country_expects():
+    assert insights.money(125000, "Rs") == "Rs 1,25,000.00" and insights.money(999.5, "Rs") == "Rs 999.50"  # Indian digit grouping
+    assert insights.money(1250.5, "$") == "$1,250.50" and insights.money(1250.5, "£") == "£1,250.50" and insights.money(1250.5, "€") == "€1,250.50"
+    assert insights.money(1250.5, "AED") == "AED 1,250.50"
+    assert insights.fmt_date("2026-12-03", "DMY") == "03/12/2026" and insights.fmt_date("2026-12-03", "MDY") == "12/03/2026" and insights.fmt_date("2026-12-03", "ISO") == "2026-12-03"
+    assert insights.fmt_date("not a date", "DMY") == "not a date"
+
+
+def test_the_recording_notice_is_kept_with_a_date_per_account_and_per_call_and_can_be_required(world, monkeypatch):
+    client, _, _ = world
+    h = sign_up(client)
+    assert client.put("/api/app/pro/consent", headers=h, json={"region": "mars"}).status_code == 422
+    assert client.get("/api/app/pro/workspace", headers=h).json()["consent"] == {}
+    monkeypatch.setenv("CONSENT_REQUIRED", "1")  # switched on for the public launch
+    r = client.post("/api/app/calls", headers=h, files={"audio": ("c.m4a", io.BytesIO(b"x"), "audio/mp4")}, data={"contact_name": "Ravi"})
+    assert r.status_code == 403 and "recording notice" in r.json()["detail"]
+    c = client.put("/api/app/pro/consent", headers=h, json={"region": "us"}).json()
+    assert c["region"] == "us" and c["accepted_at"] and c["version"] == 1
+    assert client.get("/api/app/pro/workspace", headers=h).json()["consent"]["region"] == "us"
+    call = make_call(client, h)  # allowed now
+    assert client.post(f"/api/app/pro/calls/{call['id']}/consent", headers=h, json={"notice": True}).status_code == 204
+    assert client.get(f"/api/app/calls/{call['id']}", headers=h).json()["consent"]["notice"] is True
+    assert "given" in client.get("/api/app/pro/export/crm?preset=sheets", headers=h).text
+
+
+def test_one_clients_data_can_be_exported_and_deleted_and_nobody_elses_is_touched(world):
+    client, app, _ = world
+    h = sign_up(client)
+    make_call(client, h, "Ravi", "+91 98765 43210")
+    ravi2 = make_call(client, h, "Ravi", "+91 98765 43210")
+    mala = make_call(client, h, "Mala", "+91 90000 11111")
+    key = call_files.contact_key(ravi2)
+    client.get(f"/api/app/pro/clients/{key}", headers=h)  # makes the recap
+    exported = client.get(f"/api/app/pro/clients/{key}/export", headers=h)
+    assert exported.status_code == 200 and len(json.loads(exported.content)["calls"]) == 2 and b'"user"' not in exported.content
+    assert client.delete(f"/api/app/pro/clients/{key}", headers=h).json()["deleted_calls"] == 2
+    assert client.delete(f"/api/app/pro/clients/{key}", headers=h).status_code == 404  # nothing left
+    assert client.get(f"/api/app/calls/{ravi2['id']}", headers=h).status_code == 404 and client.get(f"/api/app/pro/clients/{key}", headers=h).status_code == 404
+    assert [p["name"] for p in client.get("/api/app/pro/clients", headers=h).json()] == ["Mala"]
+    ws = load_workbook(io.BytesIO(client.get(f"/api/app/calls/{mala['id']}/file/xlsx", headers=h).content))["Call Log"]
+    assert all(ws.cell(r, 3).value == "Mala" for r in range(2, ws.max_row + 1))  # Mala's own Excel is untouched
+    uid = client.get("/api/app/me", headers=h).json()["id"]
+    store = app.state.calls.store
+    assert not [k for k in store._storage.keys(store._prefix(uid)) if f"log/{key}" in k or f"recap-{key}" in k]
+    # everything: needs the word DELETE
+    assert client.request("DELETE", "/api/app/pro/data", headers=h, json={"confirm": "yes"}).status_code == 422
+    assert client.request("DELETE", "/api/app/pro/data", headers=h, json={"confirm": "DELETE"}).json()["deleted_calls"] == 1
+    assert client.get("/api/app/calls", headers=h).json() == [] and store._storage.keys(store._prefix(uid)) == []
+
+
+def test_a_person_is_dropped_from_the_old_shared_excel():
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Call Log"
+    ws.append(call_files.LOG_HEADERS)
+    ws.append(["2026-11-01", "10:00", "Ravi", "+919876543210", "Topic"])
+    ws.append(["2026-11-02", "11:00", "Mala", "+919000011111", "Other"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    out = load_workbook(io.BytesIO(call_files.drop_contact(buf.getvalue(), call_files.contact_key({"phone": "9876543210"}))))["Call Log"]
+    assert out.max_row == 2 and out.cell(2, 3).value == "Mala"
+
+
+def test_the_quick_recap_for_a_ringing_call_never_waits_for_the_ai_and_is_ready_next_time(world):
+    client, _, _ = world
+    h = sign_up(client)
+    make_call(client, h)
+    first = client.get("/api/app/pro/clients/lookup?phone=%2B919876543210&fast=1", headers=h).json()
+    assert first["recap"]["headline"] == "1 earlier call"  # plain, at once
+    for _ in range(60):  # the full recap is prepared in the background
+        again = client.get("/api/app/pro/clients/lookup?phone=%2B919876543210&fast=1", headers=h).json()
+        if again["recap"]["headline"] == "Ravi wants interiors":
+            break
+        time.sleep(0.05)
+    assert again["recap"]["headline"] == "Ravi wants interiors" and again["recap"]["opening"]

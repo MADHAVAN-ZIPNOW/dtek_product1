@@ -101,6 +101,9 @@ class MainActivity : Activity() {
         .put("mic", Uploader.has(this, Manifest.permission.RECORD_AUDIO)).put("bluetooth", Printer.allowed(this))
         .put("printer", Prefs.printerName(this)).put("printerSet", Prefs.printerAddress(this).isNotEmpty())
 
+    private fun recapState(): JSONObject = JSONObject().put("on", Prefs.recapOnCall(this)).put("phone", Uploader.has(this, Manifest.permission.READ_PHONE_STATE))
+        .put("callLog", Uploader.has(this, Manifest.permission.READ_CALL_LOG)).put("overlay", Settings.canDrawOverlays(this))
+
     private fun currentSteps(): Int = Sense.savedSteps(this)
 
     // live step count while the app is open (the sharing service does the same in the background)
@@ -247,6 +250,19 @@ class MainActivity : Activity() {
                 if (reply.status != 201) throw IllegalStateException(try { JSONObject(reply.body).optString("detail") } catch (e: Exception) { "" }.ifEmpty { "The menu could not be read." })
                 return reply.body
             }
+            "recapState" -> return recapState().toString()
+            "recapPerms" -> {
+                val todo = listOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG).filter { !Uploader.has(this, it) }
+                if (todo.isNotEmpty()) {
+                    val latch = java.util.concurrent.CountDownLatch(1)
+                    permCallback = { latch.countDown() }
+                    runOnUiThread { requestPermissions(todo.toTypedArray(), 95) }
+                    latch.await(120, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                return recapState().toString()
+            }
+            "recapOverlay" -> { runOnUiThread { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }; return "{}" }
+            "setRecap" -> { Prefs.setRecapOnCall(this, a.getBoolean("on")); return recapState().toString() }
             "remind" -> {
                 Reminders.schedule(this, a.getString("id"), a.optString("title"), a.optString("text"), a.getLong("at"), a.optString("callId"), a.optString("open"))
                 return "{}"

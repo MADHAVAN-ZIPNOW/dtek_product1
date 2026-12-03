@@ -447,3 +447,30 @@ def test_the_screen_can_show_what_was_heard_and_whether_it_was_understood(world)
     heard = world.get("/api/app/restaurant/state", headers=h).json()["heard"]
     assert [x["text"] for x in heard] == ["two butter naan", "table 20"] and heard[0]["status"] == "done" and heard[0]["changes"] == ["+2 Butter Naan"]
     assert say(world, h, "bill please")["state"]["heard"][0]["status"] == "done"
+
+
+def test_a_bill_can_use_vat_or_sales_tax_dollars_pounds_and_the_us_date_format(world):
+    h = sign_up(world)
+    world.post("/api/app/restaurant/menu/indian", headers=h)
+    world.put("/api/app/restaurant/profile", headers=h, json={"name": "The Curry House", "tax_label": "VAT", "gst_percent": 20, "currency": "£", "date_format": "MDY"})
+    say(world, h, "table 4")
+    say(world, h, "two butter naan")  # 2 x 50 = 100
+    order = world.get("/api/app/restaurant/state", headers=h).json()["open"][0]
+    assert order["totals"] == {"subtotal": 100.0, "cgst": 10.0, "sgst": 10.0, "round_off": 0.0, "total": 120.0}  # to the cent, not rounded to a whole rupee
+    out = world.post(f"/api/app/restaurant/orders/{order['id']}/bill", headers=h).json()
+    text = out["text"]
+    assert "VAT 20%" in text and "CGST" not in text and "GBP 120.00" in text and text.isascii()
+    assert out["bill"]["tax_label"] == "VAT" and out["bill"]["currency"] == "£" and out["bill"]["date"].count("/") == 2
+    page = world.get(f"/api/app/restaurant/orders/{order['id']}/bill.html", headers=h).text
+    assert "VAT 20%" in page and "£ 120.00" in page
+
+
+def test_the_default_bill_is_still_the_indian_one_with_cgst_and_sgst(world):
+    h = sign_up(world, "india@x.com", "Indu")
+    world.post("/api/app/restaurant/menu/indian", headers=h)
+    world.put("/api/app/restaurant/profile", headers=h, json={"gst_percent": 5})
+    say(world, h, "table 1")
+    say(world, h, "two butter naan")
+    order = world.get("/api/app/restaurant/state", headers=h).json()["open"][0]
+    text = world.post(f"/api/app/restaurant/orders/{order['id']}/bill", headers=h).json()["text"]
+    assert "CGST 2.5%" in text and "SGST 2.5%" in text and "Rs 105" in text

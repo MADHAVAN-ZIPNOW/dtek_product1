@@ -152,7 +152,23 @@ async def analyze(think: Think, call: dict[str, Any], profession: str) -> dict[s
 
 # ------------------------------------------------------------------ quote and invoice
 def money(v: float, currency: str = "Rs") -> str:
-    return f"{currency} {v:,.2f}"
+    """$1,250.00, £1,250.00, €1,250.00; for rupees Rs 1,25,000.00 with Indian digit grouping; any other code as "AED 1,250.00"."""
+    cur = (currency or "Rs").strip()
+    if cur in ("Rs", "₹", "INR"):
+        whole, dec = f"{v:.2f}".split(".")
+        if len(whole) > 3:
+            whole = re.sub(r"(\d)(?=(\d\d)+$)", r"\1,", whole[:-3]) + "," + whole[-3:]
+        return f"{cur} {whole}.{dec}"
+    return f"{cur}{v:,.2f}" if cur in ("$", "£", "€", "¥") else f"{cur} {v:,.2f}"
+
+
+def fmt_date(iso: str, style: str = "DMY") -> str:
+    """2026-12-03 as 03/12/2026 (UK, India), 12/03/2026 (US) or 2026-12-03."""
+    try:
+        d = datetime.strptime(iso[:10], "%Y-%m-%d")
+    except ValueError:
+        return iso
+    return d.strftime({"MDY": "%m/%d/%Y", "ISO": "%Y-%m-%d"}.get(style, "%d/%m/%Y"))
 
 
 def quote_totals(items: list[dict[str, Any]], gst_percent: float) -> dict[str, float]:
@@ -204,7 +220,7 @@ def _paper(kind: str, call: dict[str, Any], ws: dict[str, Any], logo: bytes | No
     title.alignment = 2
     t = title.add_run(kind.upper())
     t.bold, t.font.size, t.font.color.rgb = True, Pt(26), _hex_rgb(brand)
-    d = call_files.when_text(call)[0] or datetime.now().strftime("%Y-%m-%d")
+    d = fmt_date(call_files.when_text(call)[0] or datetime.now().strftime("%Y-%m-%d"), ws.get("date_format") or "DMY")
     for k, v in (("No.", number), ("Date", d), (due_text.split(":")[0] if due_text else "", due_text.split(":", 1)[1].strip() if ":" in due_text else "")):
         if k and v:
             p = right.add_paragraph(f"{k}: {v}")
@@ -233,8 +249,9 @@ def _paper(kind: str, call: dict[str, Any], ws: dict[str, Any], logo: bytes | No
             c.paragraphs[0].alignment = 2
     tot = quote_totals(items, float(ws.get("gst_percent") or 0))
     doc.add_paragraph()
-    for label, val, bold in (("Sub total", tot["subtotal"], False), (f"GST {ws.get('gst_percent', 0):g}%", tot["gst"], False), ("Total", tot["total"], True)):
-        if label.startswith("GST") and not ws.get("gst_percent"):
+    tax_name = f"{ws.get('tax_label') or 'Tax'} {ws.get('gst_percent', 0):g}%"
+    for label, val, bold in (("Sub total", tot["subtotal"], False), (tax_name, tot["gst"], False), ("Total", tot["total"], True)):
+        if label == tax_name and not ws.get("gst_percent"):
             continue
         p = doc.add_paragraph()
         p.alignment = 2
@@ -357,7 +374,7 @@ def build_proposal_pptx(call: dict[str, Any], ws: dict[str, Any], logo: bytes | 
     text(cover, 0.9, 2.3, 11.5, 0.6, (ws.get("business_name") or "").upper(), 18, brand, True)
     text(cover, 0.9, 2.9, 11.5, 1.6, f"Proposal for {who}", 46, "FFFFFF", True)
     text(cover, 0.9, 4.5, 11.5, 1.0, content["headline"], 22, "C8D4F0")
-    text(cover, 0.9, 6.4, 11.5, 0.5, " · ".join(x for x in (call_files.when_text(call)[0], ws.get("phone"), ws.get("email")) if x), 14, "9FB0D0")
+    text(cover, 0.9, 6.4, 11.5, 0.5, " · ".join(x for x in (fmt_date(call_files.when_text(call)[0], ws.get("date_format") or "DMY"), ws.get("phone"), ws.get("email")) if x), 14, "9FB0D0")
     bullets_slide("What we heard", content["understanding"])
     if content["solution"]:
         bullets_slide("Our proposal", content["solution"])
@@ -390,7 +407,7 @@ def build_proposal_pptx(call: dict[str, Any], ws: dict[str, Any], logo: bytes | 
             tbl.cell(r, 2).text = money(i["qty"] * i["price"], cur) if i["price"] else "To be confirmed"
         r = len(items) + 1
         if ws.get("gst_percent"):
-            tbl.cell(r, 0).text, tbl.cell(r, 2).text = f"GST {ws['gst_percent']:g}%", money(tot["gst"], cur)
+            tbl.cell(r, 0).text, tbl.cell(r, 2).text = f"{ws.get('tax_label') or 'Tax'} {ws['gst_percent']:g}%", money(tot["gst"], cur)
             r += 1
         tbl.cell(r, 0).text, tbl.cell(r, 2).text = "Total", money(tot["total"], cur)
         for row in tbl.rows:
@@ -543,7 +560,7 @@ def weekly_text(w: dict[str, Any]) -> str:
 CRM_PRESETS = {
     "hubspot": ["First Name", "Last Name", "Phone Number", "Call Date", "Call Title", "Call Notes", "Next Step", "Quote Status", "Lifecycle Stage"],
     "zoho": ["First Name", "Last Name", "Phone", "Description", "Last Activity Time", "Lead Status", "Subject", "Next Step"],
-    "sheets": ["Date", "Time", "Contact", "Phone", "Via", "Title", "Summary", "My promises", "Their promises", "Objections", "Buying signals", "Quote", "Quote status"],
+    "sheets": ["Date", "Time", "Contact", "Phone", "Via", "Title", "Summary", "My promises", "Their promises", "Objections", "Buying signals", "Quote", "Quote status", "Recording notice"],
 }
 
 
@@ -573,6 +590,7 @@ def crm_csv(calls: list[dict[str, Any]], preset: str) -> bytes:
             "Date": date, "Time": clock, "Contact": name, "Via": call_files.via_text(c), "Title": c.get("title", ""), "Summary": notes, "My promises": mine, "Their promises": theirs,
             "Objections": "; ".join(o["text"] for o in ins.get("objections") or []), "Buying signals": "; ".join(s["text"] for s in ins.get("signals") or []),
             "Quote": q.get("no", ""), "Quote status": q.get("status", ""),
+            "Recording notice": {True: "given", False: "not given"}.get((c.get("consent") or {}).get("notice"), "not recorded"),
         }
         w.writerow([values.get(col, "") for col in cols])
     return ("﻿" + out.getvalue()).encode("utf-8")  # a byte-order mark so Excel opens Tamil text correctly
@@ -585,4 +603,4 @@ def webhook_payload(call: dict[str, Any], ws: dict[str, Any], event: str = "call
         "id": call["id"], "date": date, "time": clock, "via": call_files.via_text(call), "contact": call.get("contact_name", ""), "phone": call.get("phone", ""),
         "title": call.get("title", ""), "summary": call.get("summary", ""), "whatsapp_message": call.get("whatsapp", ""),
         "promises": call.get("promises") or [], "objections": ins.get("objections") or [], "signals": ins.get("signals") or [], "appointments": ins.get("appointments") or [],
-        "quote": call.get("quote") or {}, "fields": call.get("fields") or {}, "rows": call.get("rows") or []}}
+        "quote": call.get("quote") or {}, "fields": call.get("fields") or {}, "recording_notice": (call.get("consent") or {}).get("notice"), "rows": call.get("rows") or []}}

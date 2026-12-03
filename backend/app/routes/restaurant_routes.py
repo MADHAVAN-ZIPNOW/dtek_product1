@@ -28,6 +28,9 @@ class Profile(BaseModel):
     gst_percent: float | None = Field(default=None, ge=0, le=40)
     paper: int | None = None
     auto_print: bool | None = None
+    tax_label: str | None = Field(default=None, max_length=20)
+    currency: str | None = Field(default=None, max_length=6)
+    date_format: str | None = Field(default=None, max_length=3)
 
 
 class Say(BaseModel):
