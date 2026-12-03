@@ -1,5 +1,5 @@
 """One phone call, start to finish: recording -> text (Groq) -> what matters (Claude, same rules as the meeting log) -> Excel, Word and
-PowerPoint -> a WhatsApp message for the person you spoke with -> a Jarvis memory.
+PowerPoint -> a WhatsApp message for the person you spoke with.
 
 Every call belongs to the person who signed in on the phone. Saved calls and files are encrypted (Fernet, key from SESSION_SECRET), one
 private folder per person, like the saved meetings.
@@ -120,7 +120,7 @@ class CallStore:
 
     @staticmethod
     def _summary(c: dict[str, Any]) -> dict[str, Any]:
-        return ({k: c.get(k) for k in ("id", "title", "summary", "contact_name", "phone", "started_at", "direction", "duration", "source", "status", "stage", "error", "jarvis_id")}
+        return ({k: c.get(k) for k in ("id", "title", "summary", "contact_name", "phone", "started_at", "direction", "duration", "source", "status", "stage", "error")}
                 | {"counts": {k: len(v) for k, v in call_files.sections(c.get("rows") or []).items()},
                    "promises_open": sum(1 for p in c.get("promises") or [] if not p.get("done")), "quote_status": (c.get("quote") or {}).get("status", "")})
 
@@ -323,10 +323,10 @@ class CallStore:
 
 
 class CallAgent:
-    def __init__(self, claude: Any, model: str, store: CallStore, http: httpx.AsyncClient, jarvis_url: str = "", owner_key: str = "",
+    def __init__(self, claude: Any, model: str, store: CallStore, http: httpx.AsyncClient,
                  default_country: str = "91") -> None:
         self.claude, self.model, self.store, self.http = claude, model, store, http
-        self.jarvis_url, self.owner_key, self.default_country = jarvis_url.rstrip("/"), owner_key, default_country
+        self.default_country = default_country
         self.running: set[str] = set()
         self.workspace = None  # the business profile store, set by the app: logo, profession, payment link, webhook (None = those extras are off)
         self._one_at_a_time = asyncio.Semaphore(1)  # a free server can only make one call's notes at a time
@@ -386,7 +386,7 @@ class CallAgent:
             "direction": str(meta.get("direction") or "")[:20], "duration": int(meta.get("duration") or 0),
             "source": (str(meta.get("source") or "").lower() if str(meta.get("source") or "").lower() in ("whatsapp", "shared") else "phone"),
             "started_at": str(meta.get("started_at") or datetime.now(timezone.utc).isoformat())[:32],
-            "title": "", "summary": "", "whatsapp": "", "rows": [], "lines": [], "dialogue": [], "owner_name": str(user.get("name") or ""), "jarvis_id": "",
+            "title": "", "summary": "", "whatsapp": "", "rows": [], "lines": [], "dialogue": [], "owner_name": str(user.get("name") or ""),
             "profession": (self.workspace.get(user["id"])["profession"] if self.workspace else "general"), "promises": [], "insights": {}, "fields": {}, "quote": {},
         }
         if call["source"] != "phone" and call["contact_name"] and not call["phone"]:  # a name typed when sharing: use the number of that person if the owner already talked to them
@@ -477,7 +477,6 @@ class CallAgent:
             await asyncio.to_thread(self.store.append_to_log, call["user"], call)
 
             await self._stage(call, "Saving your notes")
-            call["jarvis_id"] = await self._to_jarvis(call, transcript)
             call["status"], call["stage"] = "done", "Ready"
             asyncio.create_task(self.deliver(call, "call.done"))  # the owner's webhook (Google Sheets, a CRM), if one is set
 
@@ -518,24 +517,6 @@ class CallAgent:
             return {"ok": False, "detail": "The address did not answer."}
         ok = res.status_code < 400  # Google Apps Script answers a POST with a redirect (302) after it has run: that counts as delivered
         return {"ok": ok, "status": res.status_code, "detail": "Delivered." if ok else f"The address answered with error {res.status_code}."}
-
-    async def _to_jarvis(self, call: dict[str, Any], transcript: str) -> str:
-        """Best effort: the call also becomes a Jarvis memory (so Jarvis' chat, tasks and reminders know about it). Never fails the call."""
-        if not (self.jarvis_url and self.owner_key):
-            return ""
-        sec = call_files.sections(call["rows"])
-        tasks = [{"task": (r.get("next_action") or r.get("topic") or "")[:300], "status": "pending"} for r in sec["actions"] if (r.get("next_action") or r.get("topic"))]
-        body: dict[str, Any] = {
-            "content": f"Phone call with {call['contact_name'] or call['phone'] or 'unknown'}\n\n{call['summary']}\n\n{transcript}"[:19000],
-            "title": call["title"][:200], "summary": call["summary"][:1900], "tags": ["call", "u-" + call["user"][:8]], "projects": ["Calls"],
-            "people": [call["contact_name"]] if call["contact_name"] else [], "thread_id": "call-" + call["id"], "tasks": tasks[:30], "extract": False,
-        }
-        try:
-            res = await self.http.post(f"{self.jarvis_url}/api/jarvis/memory", json=body, headers={"X-Owner-Key": self.owner_key}, timeout=30)
-            return str(res.json().get("id") or "") if res.status_code < 300 else ""
-        except (httpx.HTTPError, ValueError):
-            logger.warning("Could not save call %s to Jarvis", call["id"])
-            return ""
 
     def _notes(self, user_id: str, question: str) -> str:
         """The person's own past calls as plain notes. Calls whose words match the question also include what was said."""

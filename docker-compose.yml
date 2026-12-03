@@ -1,4 +1,4 @@
-# Meetings Agent + Jarvis with a fresh Postgres of their own:  docker compose up -d --build   ->  http://localhost:8002
+# DTEK (Meetings Agent + phone app) with a Postgres of its own:  docker compose up -d --build   ->  http://localhost:8002
 services:
   db:
     image: postgres:16-alpine

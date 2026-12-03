@@ -12,30 +12,10 @@ What it does:
 - **Excel:** writes the meeting log into your own Excel file (OneDrive) through Microsoft Graph.
 - **Automatic mode:** optionally watches your Teams calendar and processes finished meetings by itself.
 
-## Jarvis in the same window
+## Jarvis
 
-The full **Jarvis Memory** app (folder `jarvis_memory/`, copied unchanged, never edit it) runs next to the Meetings Agent. The window has two tabs:
-**Meetings** and **Jarvis**. Jarvis keeps its own sign-in (the *owner key*, typed once in the Jarvis tab) and its own Postgres database; the
-Meetings sign-in is never sent to it.
-
-How it is joined (all in this project's own code, none in `jarvis_memory/`):
-- `backend/app/routes/jarvis_proxy.py` forwards `/api/jarvis/*` to the Jarvis backend (default `http://127.0.0.1:8010`, `JARVIS_URL`).
-- The Jarvis dashboard is built with the base path `/jarvis-ui/` and shown in the Jarvis tab.
-- In Docker both processes start from `start.sh`. Without Docker, run Jarvis yourself (see below).
-
-Jarvis needs `DATABASE_URL` (Neon Postgres) and `JM_OWNER_KEY` in the `.env`. `JM_SELF_TICK=0` keeps this copy from sending Jarvis' own scheduled
-e-mails, so it never double-sends next to the live Jarvis.
-
-**Easiest:** `docker compose up -d --build` starts a fresh Postgres for Jarvis plus the app together (needs `JM_OWNER_KEY` and `JARVIS_DB_PASSWORD` in `.env`);
-open <http://localhost:8002>.
-
-Without Docker (dev), two extra steps:
-```powershell
-# Jarvis backend, from jarvis_memory\ with its own venv (pip install -r requirements.txt), on port 8010
-$env:JM_OWNER_KEY="<16+ chars>"; $env:JM_SELF_TICK="0"; uvicorn app.main:create_app --factory --port 8010
-# Jarvis dashboard, built with the /jarvis-ui/ base path into .\jarvis-ui (copy jarvis_memory\web somewhere first so that folder stays untouched)
-npm ci; npx vite build --base=/jarvis-ui/ --outDir <this project>\jarvis-ui --emptyOutDir
-```
+Jarvis Memory is a separate product with its own repository (https://github.com/MADHAVAN-ZIPNOW/Jarvis) and its own Render service
+(https://jarvis-dtek.onrender.com). This project no longer contains or runs any Jarvis code.
 
 ## Access: who signs in and how
 

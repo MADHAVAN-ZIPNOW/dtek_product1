@@ -1,6 +1,6 @@
-"""Accounts for the Jarvis phone app: sign up, sign in, and a signed token the phone sends with every request.
+"""Accounts for the DTEK phone app: sign up, sign in, and a signed token the phone sends with every request.
 
-Nobody ever types an owner key: the server holds it and talks to Jarvis itself. Passwords are stored only as salted scrypt hashes.
+Passwords are stored only as salted scrypt hashes.
 Tokens are HMAC-signed with SESSION_SECRET (user id + expiry), so nothing is looked up or stored per login.
 """
 from __future__ import annotations

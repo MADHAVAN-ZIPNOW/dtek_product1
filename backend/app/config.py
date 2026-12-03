@@ -61,7 +61,6 @@ class Settings:
     admin_users: tuple[str, ...] = ()  # ADMIN_EMAILS: may choose the one Claude account the whole app uses
     claude_notify_to: tuple[str, ...] = ()  # CLAUDE_NOTIFY_TO: who is emailed when the app-wide Claude account changes
     claude_switch_percent: int = 90  # CLAUDE_SWITCH_PERCENT: move to the next account when the 5-hour or weekly limit reaches this
-    jarvis_claude_model: str = "haiku"  # JARVIS_CLAUDE_MODEL: the Claude model that answers Jarvis unless an admin picks another
     default_claude_account: str = ""  # DEFAULT_CLAUDE_ACCOUNT: which pool account is active after a restart
     radar_dir: str = ""
     radar_watchlist: str = "FastAPI, React, Vite, TypeScript, Python, Docker, Render, Azure DevOps, Microsoft Graph API, Microsoft Entra ID (MSAL), Claude API and Claude Code"
@@ -257,7 +256,6 @@ def get_settings() -> Settings:
         admin_users=tuple(u.strip().lower() for u in os.getenv("ADMIN_EMAILS", "").split(",") if u.strip()),
         claude_notify_to=tuple(a.strip() for a in os.getenv("CLAUDE_NOTIFY_TO", "").split(",") if re.fullmatch(r"[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+", a.strip())),
         claude_switch_percent=min(99, max(50, int(os.getenv("CLAUDE_SWITCH_PERCENT", "90") or 90))),
-        jarvis_claude_model=os.getenv("JARVIS_CLAUDE_MODEL", "haiku").strip() or "haiku",
         default_claude_account=os.getenv("DEFAULT_CLAUDE_ACCOUNT", "").strip(),
         allowed_users=tuple(u.strip().lower() for u in os.getenv("ALLOWED_USERS", "").split(",") if u.strip()),
         auth_mode=_auth_mode(os.getenv("AUTH_MODE", "")),

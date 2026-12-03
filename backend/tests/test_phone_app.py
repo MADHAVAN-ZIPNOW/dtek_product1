@@ -1,4 +1,4 @@
-"""The Jarvis phone app backend: accounts, a call from recording to files, the WhatsApp message, and privacy between people."""
+"""The DTEK phone app backend: accounts, a call from recording to files, the WhatsApp message, and privacy between people."""
 import io
 import json
 import time
@@ -46,16 +46,10 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(call_agent, "extract_audio", fake_convert)
     monkeypatch.setattr(app_routes, "_limiter", RateLimiter(max_requests=1000, window_seconds=60))  # each test starts with a fresh rate limit
     monkeypatch.setattr(call_agent, "find_ffmpeg", lambda *a, **k: "ffmpeg")
-    jarvis_seen = []
-
-    def jarvis(request: httpx.Request) -> httpx.Response:
-        jarvis_seen.append((str(request.url), request.headers.get("x-owner-key"), json.loads(request.content)))
-        return httpx.Response(201, json={"id": "mem-1"})
-
-    http = httpx.AsyncClient(transport=httpx.MockTransport(jarvis))
+    http = httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(404)))
     app = FastAPI()
     app.state.users = UserStore(FileStorage(tmp_path), "secret")
-    app.state.calls = CallAgent(FakeClaude(), "haiku", CallStore(FileStorage(tmp_path), "secret"), http, "http://jarvis.test", "owner-key-1234567890", "91")
+    app.state.calls = CallAgent(FakeClaude(), "haiku", CallStore(FileStorage(tmp_path), "secret"), http, "91")
     app.include_router(app_routes.router)
     app.include_router(app_routes.public)
 
@@ -64,7 +58,7 @@ def world(tmp_path, monkeypatch):
 
     app.dependency_overrides[app_routes.get_settings] = lambda: Settings()
     with TestClient(app) as client:  # kept open so the background work of a call can finish between requests
-        yield client, app, jarvis_seen
+        yield client, app, []
 
 
 def sign_up(client, email="a@x.com", name="Asha"):
@@ -113,8 +107,8 @@ def test_tokens_expire_and_cannot_be_forged(tmp_path):
     assert store.verify(f"{uid}.1.{sig}") is None
 
 
-def test_a_call_becomes_notes_files_a_whatsapp_message_and_a_jarvis_memory(world):
-    client, _, jarvis = world
+def test_a_call_becomes_notes_files_and_a_whatsapp_message(world):
+    client, _, _ = world
     h = sign_up(client)
     r = client.post("/api/app/calls", headers=h, files=audio(),
                     data={"contact_name": "Ravi", "phone": "98765 43210", "direction": "incoming", "duration": "120", "started_at": "2026-11-28T10:00:00"})
@@ -129,9 +123,6 @@ def test_a_call_becomes_notes_files_a_whatsapp_message_and_a_jarvis_memory(world
     assert [c.value for c in ws[2]][:3] == ["2026-11-28", "15:30", "Ravi"]  # 10:00 UTC is 15:30 in India
     assert client.get(f"/api/app/calls/{call['id']}/file/docx", headers=h).content[:2] == b"PK"
     assert client.get(f"/api/app/calls/{call['id']}/file/pptx", headers=h).content[:2] == b"PK"
-    url, key, body = jarvis[0]  # Jarvis got a tagged memory, with the owner key added by the server (never by the phone)
-    assert url == "http://jarvis.test/api/jarvis/memory" and key == "owner-key-1234567890"
-    assert body["tags"][0] == "call" and body["people"] == ["Ravi"] and body["tasks"][0]["task"] == "Send the quote" and body["extract"] is False
 
 
 def test_every_call_adds_rows_to_the_same_excel_but_gets_its_own_word_and_powerpoint(world):

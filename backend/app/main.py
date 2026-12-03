@@ -21,7 +21,7 @@ from .auth.microsoft_auth import MicrosoftAuth
 from .azure_devops.client import AzureDevOpsError
 from .claude.claude_code_service import ClaudeCodeService
 from .config import Settings, get_settings
-from .routes import pro_routes, restaurant_routes, circle_routes, app_routes, auth_routes, az_routes, azure_routes, claude_routes, jarvis_llm, jarvis_proxy, meeting_routes, web_phone
+from .routes import pro_routes, restaurant_routes, circle_routes, app_routes, auth_routes, az_routes, azure_routes, claude_routes, meeting_routes, web_phone
 from .services.rate_limit import RateLimiter
 from .services.session_store import PendingFlowStore, SessionStore
 from .services.app_users import UserStore
@@ -66,16 +66,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.auth = MicrosoftAuth(settings, app.state.sessions, app.state.flows)
     app.state.claude = ClaudeCodeService(settings.local_repo_path)
     app.state.settings = settings
-    # --- Claude control (admins): which person's account the app uses, the 90% auto-switch, models, usage, and who answers Jarvis ---
+    # --- Claude control (admins): which person's account the app uses, the 90% auto-switch, models and usage ---
     app.state.claude_limits = LimitsCache()
     app.state.claude_usage = ClaudeUsage(
         [label for label, _ in settings.shared_claude_tokens], settings.default_claude_account, dict(settings.shared_claude_tokens),
         running=lambda: app.state.claude.inflight,
     )
     app.state.claude.model_override = app.state.claude_usage.models.get
-    app.state.jarvis_providers = jarvis_llm.providers_available(settings)
-    if app.state.claude_usage.jarvis_provider not in app.state.jarvis_providers and app.state.jarvis_providers:
-        app.state.claude_usage.jarvis_provider = app.state.jarvis_providers[0]
     app.state.az_pending = {}  # pending az code sign-ins: id -> (started, private az folder)
     app.state.http = httpx.AsyncClient(
         timeout=httpx.Timeout(30.0, connect=10.0), limits=httpx.Limits(max_connections=20)
@@ -98,7 +95,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             asyncio.get_running_loop().create_task(app.state.switcher.check(force=True))  # a refused call: look at the limits right now
 
     app.state.claude.on_event = _on_claude_event
-    # --- the Jarvis phone app: accounts and phone calls (recording -> text -> notes -> Excel/Word/PPT -> WhatsApp message) ---
+    # --- the DTEK phone app: accounts and phone calls (recording -> text -> notes -> Excel/Word/PPT -> WhatsApp message) ---
     call_dir = Path(os.getenv("CALL_DIR") or Path(settings.meeting_dir).parent / "calls")
     storage = make_storage(call_dir, os.getenv("DATABASE_URL", ""))
     logger.info("Phone app accounts and calls are kept in: %s", storage.kind)
@@ -110,7 +107,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.restaurant_agent = RestaurantAgent(app.state.claude, settings.meeting_agent_model, app.state.restaurant, app.state.http)
     app.state.calls = CallAgent(
         app.state.claude, settings.meeting_agent_model, CallStore(storage, settings.session_secret), app.state.http,
-        os.getenv("JARVIS_URL") or "http://127.0.0.1:8010", os.getenv("JM_OWNER_KEY", ""), os.getenv("DEFAULT_COUNTRY_CODE", "91") or "91",
+        os.getenv("DEFAULT_COUNTRY_CODE", "91") or "91",
     )
     app.state.calls.workspace = app.state.workspace  # the calls use the business profile (profession, logo, webhook)
     try:
@@ -216,18 +213,8 @@ def create_app() -> FastAPI:
     app.include_router(circle_routes.router)  # the phone app's People: OTP connect, location, chat, media, calls
     app.include_router(app_routes.router)  # the phone app: sign up / sign in, calls, files, WhatsApp message
     app.include_router(claude_routes.router)
-    app.include_router(jarvis_llm.router)  # the AI behind Jarvis (Claude, Groq or Gemini, chosen by an admin)
-    app.include_router(jarvis_proxy.router)  # Jarvis runs as a second process; this only forwards its API
-    _mount_jarvis_ui(app)
     _mount_frontend(app)
     return app
-
-
-def _mount_jarvis_ui(app: FastAPI) -> None:
-    """The Jarvis dashboard, built with base path /jarvis-ui/ (Docker image, or `npm run jarvis:build`). Shown in the Jarvis tab."""
-    ui = Path(os.getenv("JARVIS_UI_DIR") or Path(__file__).resolve().parents[2] / "jarvis-ui")
-    if (ui / "index.html").is_file():
-        app.mount("/jarvis-ui", StaticFiles(directory=ui, html=True), name="jarvis-ui")
 
 
 def _mount_frontend(app: FastAPI) -> None:
@@ -241,7 +228,7 @@ def _mount_frontend(app: FastAPI) -> None:
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def spa(full_path: str) -> FileResponse:
-        if full_path.startswith(("api/", "auth/", "jarvis-ui")):
+        if full_path.startswith(("api/", "auth/")):
             raise HTTPException(status_code=404, detail="Not found.")
         candidate = (dist / full_path).resolve()
         if full_path and candidate.is_file() and dist.resolve() in candidate.parents:

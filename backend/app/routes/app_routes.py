@@ -1,4 +1,4 @@
-"""The API the Jarvis phone app talks to (everything under /api/app).
+"""The API the DTEK phone app talks to (everything under /api/app).
 
 Sign up / sign in give the phone a signed token; no owner key is ever typed or sent by the phone. Each person only ever sees their own
 calls. Uploading a recording starts the work in the background; the phone checks the call's status and then downloads the files.

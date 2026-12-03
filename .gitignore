@@ -7,9 +7,7 @@ dist/
 *.log
 *.tsbuildinfo
 data/
-jarvis-ui/
 
-jarvis-ui/
 .env.*
 !.env.example
 *.apk

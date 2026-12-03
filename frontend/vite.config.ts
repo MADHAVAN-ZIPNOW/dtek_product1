@@ -16,7 +16,6 @@ export default defineConfig(({ mode }) => {
     strictPort: true,
     proxy: {
       "/api": { target: backend },
-      "/jarvis-ui": { target: backend }, // the Jarvis dashboard is served by the backend
       "/auth/login": { target: backend },
       "/auth/me": { target: backend },
       "/auth/cli": { target: backend },

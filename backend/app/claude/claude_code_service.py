@@ -351,7 +351,7 @@ def build_user_prompt(question: str, context: str) -> str:
     return f"<user_question>\n{question}\n</user_question>\n\n{context}"
 
 
-_FEATURES = (("jarvis", "Jarvis"), ("call_agent", "Phone Calls"), ("meeting", "Meetings"))
+_FEATURES = (("call_agent", "Phone Calls"), ("meeting", "Meetings"))
 
 
 def _feature_name(module: str) -> str:

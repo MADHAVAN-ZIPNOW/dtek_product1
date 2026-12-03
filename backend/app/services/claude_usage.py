@@ -14,7 +14,7 @@ from collections import deque
 
 logger = logging.getLogger(__name__)
 KEY = "claude/usage.json"
-FEATURES = ("Meetings", "Jarvis", "Phone Calls")
+FEATURES = ("Meetings", "Phone Calls")
 
 
 class ClaudeUsage:
@@ -22,7 +22,6 @@ class ClaudeUsage:
         self.labels = labels
         self.events: deque = deque(maxlen=50_000)
         self.started = time.time()
-        self.jarvis_provider = (os.getenv("JARVIS_AI_PROVIDER") or "claude").strip().lower()  # who answers Jarvis: claude | groq | gemini
         self.auto_switch = True  # move to the next account automatically when the active one is nearly full
         self.switch_log: list[dict] = []  # newest last: {ts, from, to, reason}
         self.models: dict[str, str] = {}  # feature -> model id chosen by an admin; missing = the feature's own default
@@ -47,8 +46,6 @@ class ClaudeUsage:
                 self.auto_switch = bool(d.get("auto_switch", self.auto_switch))
                 self.models.update({k: v for k, v in d.get("models", {}).items() if k in FEATURES})
                 self.switch_log = list(d.get("switch_log", []))[-50:]
-                if d.get("jarvis_provider"):
-                    self.jarvis_provider = d["jarvis_provider"]
                 if d.get("active") in self._tokens:
                     self.set_active(d["active"])
         except Exception:  # noqa: BLE001 - a damaged file must never stop the app
@@ -62,7 +59,7 @@ class ClaudeUsage:
             cut = time.time() - 30 * 86400
             keep = [e for e in self.events if e.get("ts", 0) > cut][-5000:]
             self._storage.put(KEY, json.dumps({"events": keep, "active": self.active, "auto_switch": self.auto_switch, "models": self.models,
-                                               "switch_log": self.switch_log[-50:], "jarvis_provider": self.jarvis_provider}).encode())
+                                               "switch_log": self.switch_log[-50:]}).encode())
         except Exception:  # noqa: BLE001
             logger.exception("Could not save the Claude usage")
 

@@ -76,7 +76,7 @@ def world(tmp_path, monkeypatch):
     app = FastAPI()
     storage = FileStorage(tmp_path)
     app.state.users = UserStore(storage, "secret")
-    app.state.calls = CallAgent(FakeClaude(), "haiku", CallStore(storage, "secret"), http, "", "", "91")
+    app.state.calls = CallAgent(FakeClaude(), "haiku", CallStore(storage, "secret"), http, "91")
     app.state.workspace = WorkspaceStore(storage, "secret")
     app.state.calls.workspace = app.state.workspace
 

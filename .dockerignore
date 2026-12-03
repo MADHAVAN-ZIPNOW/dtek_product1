@@ -7,10 +7,6 @@
 **/.pytest_cache
 backend/tests
 *.log
-jarvis/
-jarvis_memory/tests
-jarvis_memory/scheduler
-jarvis-ui/
 data/
 jarvis-android/app/build
 jarvis-android/.gradle

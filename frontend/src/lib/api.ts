@@ -98,13 +98,13 @@ export interface ClaudeDashboard {
   range: string; totals: ClaudeTotals; previous: ClaudeTotals; active: string | null; since: number
   series: { ts: number; requests: number; cost: number; input: number; output: number }[]
   features: ClaudeFeatureStat[]
-  jarvisProvider: string; jarvisProviders: string[]; autoSwitch: boolean; switchPercent: number; switchLog: ClaudeSwitch[]; mailTo: string[]
+  autoSwitch: boolean; switchPercent: number; switchLog: ClaudeSwitch[]; mailTo: string[]
   featureModels: Record<string, string>; defaultModels: Record<string, string>; models: { id: string; label: string }[]
   accounts: ClaudeLiveAccount[]
   jobs: { total: number; ok: number; failed: number; running: number }
 }
 export interface ClaudeUsage {
-  jarvisProvider: string; jarvisProviders: string[]; autoSwitch: boolean; switchPercent: number; switchLog: ClaudeSwitch[]; mailTo: string[]
+  autoSwitch: boolean; switchPercent: number; switchLog: ClaudeSwitch[]; mailTo: string[]
   features: string[]; featureModels: Record<string, string>; defaultModels: Record<string, string>; models: { id: string; label: string }[]; active: string | null; isAdmin: boolean; accounts: ClaudeLiveAccount[] }
 export const api = {
   me: () => request<User>("/auth/me"),
@@ -149,8 +149,6 @@ export const api = {
   setClaudeAuto: (enabled: boolean) =>
     request<void>("/api/claude/auto", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }) }),
   claudeMe: () => request<{ isAdmin: boolean }>("/api/claude/me"),
-  setJarvisProvider: (provider: string) =>
-    request<void>("/api/claude/jarvis-provider", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider }) }),
   organizations: () => request<Organization[]>("/api/azure/organizations"),
   projects: (organization: string) => request<Project[]>(`/api/azure/projects?${qs({ organization })}`),
 };

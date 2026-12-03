@@ -39,10 +39,6 @@ services:
         value: /home/app/data/sessions
       - key: MEETING_DIR
         value: /home/app/data/meetings
-      # Jarvis (second app, same window). Its own database and owner key:
+      # The phone app keeps its accounts, calls and files in Postgres when this is set (otherwise in files, which a free server loses on restart):
       - key: DATABASE_URL
         sync: false
-      - key: JM_OWNER_KEY
-        sync: false
-      - key: JM_SELF_TICK              # 0 = no scheduled Jarvis e-mails from this service
-        value: "0"

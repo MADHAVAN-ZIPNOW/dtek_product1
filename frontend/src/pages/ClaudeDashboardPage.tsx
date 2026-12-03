@@ -414,22 +414,6 @@ function PeopleControl({ accounts, active, reload }: { accounts: ClaudeLiveAccou
       {usage && (
         <div className="mb-2 rounded border border-[#e1dfdd] bg-white p-2 text-[11px] text-[#323130]">
           <label className="flex items-center justify-between gap-2">
-            <span><strong>Who answers Jarvis</strong><br /><span className="text-[#605e5c]">Claude uses the account in use below, so it counts in the usage here.</span></span>
-            <select value={usage.jarvisProvider} disabled={busy} aria-label="AI for Jarvis"
-              onChange={(e) => run(() => api.setJarvisProvider(e.target.value))}
-              className="w-[110px] shrink-0 rounded border border-[#8a8886] bg-white px-1 py-0.5 text-[11px]">
-              {["claude", "groq", "gemini"].map((p) => (
-                <option key={p} value={p} disabled={!usage.jarvisProviders.includes(p)}>
-                  {p[0].toUpperCase() + p.slice(1)}{usage.jarvisProviders.includes(p) ? "" : " (not set up)"}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      )}
-      {usage && (
-        <div className="mb-2 rounded border border-[#e1dfdd] bg-white p-2 text-[11px] text-[#323130]">
-          <label className="flex items-center justify-between gap-2">
             <span><strong>Auto-switch at {usage.switchPercent}%</strong><br /><span className="text-[#605e5c]">5-hour or weekly limit full: move everyone to the account with the most room.</span></span>
             <input type="checkbox" checked={usage.autoSwitch} disabled={busy} onChange={(e) => run(() => api.setClaudeAuto(e.target.checked))} className="h-4 w-4 shrink-0 accent-[#0078d4]" aria-label="Auto-switch accounts" />
           </label>

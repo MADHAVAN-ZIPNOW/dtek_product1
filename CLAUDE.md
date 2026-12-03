@@ -158,7 +158,7 @@ Required for Meetings: `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRE
 - Python is 3.14 on this machine; the backend venv is `backend\.venv`.
 - Prefer small, exact changes. This feature was copied unchanged on purpose; if you refactor it, say so.
 
-## 10. `jarvis/` folder (copied, do not edit)
+## 10. (MOVED OUT 2026-12-03: see section 18; kept as history) `jarvis/` folder (copied, do not edit)
 
 `jarvis/` is an **exact copy** of the owner's other GitHub project **https://github.com/MADHAVAN-ZIPNOW/Jarvis** (branch `main`, commit `8bb228b`),
 pasted here on 2026-11-28. **Never change the Jarvis code, here or in that repo;** only copy it. It is NOT part of the Meetings feature and nothing in
@@ -169,7 +169,7 @@ service (Render service `jarvis-memory`, code in the separate repo `MADHAVAN-ZIP
 sends the check-in / review / team-update e-mails through Gmail SMTP. Its secrets (`JM_URL`, `JM_OWNER_KEY`, `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`) live in
 that repo's GitHub Actions secrets and are NOT copied here. The workflow only runs from a repository root, so inside this folder it is inert.
 
-## 11. `jarvis_memory/` folder (the full Jarvis app, copied, do not edit)
+## 11. (MOVED OUT 2026-12-03: see section 18; kept as history) `jarvis_memory/` folder (the full Jarvis app, copied, do not edit)
 
 `jarvis_memory/` is an **exact copy** of the full **Jarvis Memory** app from the owner's repo **https://github.com/MADHAVAN-ZIPNOW/ELVARN**, branch
 `jarvis-memory` (commit `c62da30`), pasted here on 2026-11-28: 89 files, all of them from that branch's `jarvis_memory/` folder (nothing of ELVARN's own
@@ -186,7 +186,7 @@ Nothing has been installed, run or tested from `jarvis_memory/` here.
 copied unchanged from ELVARN `jarvis-memory` @ `c62da30`; the four original files in that repo were not changed). The ELVARN repo was only read, never modified. The Render service
 `jarvis-memory` still deploys from the ELVARN repo (branch `jarvis-memory`); it has not been re-pointed to the Jarvis repo.
 
-## 12. Jarvis and Meetings in one window (2026-11-28)
+## 12. (MOVED OUT 2026-12-03: see section 18; kept as history) Jarvis and Meetings in one window (2026-11-28)
 
 The owner wants **both apps working in one UI, all features**. Done without touching `jarvis_memory/` (still a pure copy):
 - **UI:** `frontend/src/pages/MainPage.tsx` has two tabs, Meetings and Jarvis. `JarvisPage.tsx` shows the Jarvis dashboard in an iframe at `/jarvis-ui/` and warns if the
@@ -217,7 +217,7 @@ The owner decided Jarvis here is a **new, separate product**: it does **not** sh
 - Jarvis applies its own migrations (0001 to 0009) to the fresh database when it starts. Verified: `/api/jarvis/health` = ok, database true, 401 without the key, 200 with it.
 - The owner will give further Jarvis settings **one by one** (mail, push, and so on); do not guess them.
 
-## 13. Claude control for admins and Claude behind Jarvis (2026-11-28)
+## 13. (MOVED OUT 2026-12-03: see section 18; kept as history) Claude control for admins and Claude behind Jarvis (2026-11-28)
 
 The owner gave Jarvis **Groq and Gemini** keys for its AI, and wants **Claude** as the AI too, with an **admin control like the Claude Monitor** (which person's token, auto-switch). Done
 **without editing `jarvis_memory/`**:
@@ -284,3 +284,12 @@ You CAN deploy. The live site is the Render service **jarvis-calls** (https://ja
 - **Recap pop-up when a call rings (Android only):** `CallRecap.kt`. A `PHONE_STATE` receiver finds the number (incoming, or the newest outgoing entry of the call log), asks `GET /api/app/pro/clients/lookup?fast=1&phone=` (never waits for the AI) and shows a card over the call screen with `SYSTEM_ALERT_WINDOW`. The person turns it on in Settings, Recap when a call starts (phone state and call log permissions, "Display over other apps", a switch). **iPhone does not allow anything over a call**, so the iPhone web version only has the recap inside the app. Some phones (Xiaomi, Oppo, Vivo, Samsung) need an extra "pop-up windows while running in the background" permission. **Not tested on a real phone.**
 - **Decided not to build yet (owner's advice):** team view, compliance mode (needs a lawyer), direct HubSpot or Zoho connection (CSV and webhook stay).
 
+## 18. Jarvis moved out of this project (2026-12-03)
+
+The owner wants this project to hold **only DTEK code**. Jarvis (Memory app, scheduler, dashboard) now lives and runs on its own:
+- **Code:** the repository **https://github.com/MADHAVAN-ZIPNOW/Jarvis** (branch `main`, app in its `jarvis_memory/` folder; its Dockerfile builds from that repository's root). It was byte-identical to the copy that used to be here (checked), so nothing was lost.
+- **Deployment:** Render service **`jarvis-dtek`** (https://jarvis-dtek.onrender.com, free plan, Singapore), auto-deploy from that repository. Settings copied from the DTEK service (names: `DATABASE_URL`, `JM_OWNER_KEY`, `GROQ_API_KEY`) plus `JM_SELF_TICK=0` and `JARVIS_TIMEZONE`. It uses **the same Postgres database** as DTEK (its own tables), so everything saved in Jarvis so far is kept. Its own sign-in is the owner key, typed once in its dashboard. Verified: health ok with database, 401 without the key, 200 with it.
+- **Removed from DTEK:** the folders `jarvis/` and `jarvis_memory/`, the `/api/jarvis` proxy and the internal AI endpoint for Jarvis, the Jarvis tab of the web app, the "who answers Jarvis" admin setting, the Jarvis build stages of the Dockerfile and `start.sh`, and the optional "save every call as a Jarvis memory" step. They are still in the git history of this repository if ever needed.
+- **Jarvis' AI** is now its own Groq key (and Gemini if added); it no longer borrows DTEK's Claude connection, so "Claude answers Jarvis" is gone.
+- **Left in the DTEK Render service** (harmless, DTEK ignores them, delete when convenient): `START_JARVIS`, `JM_OWNER_KEY`, `JM_SELF_TICK`, `JARVIS_AI_PROVIDER`, `JARVIS_CLAUDE_MODEL`.
+- The Android app is still in the folder `jarvis-android/` with the package `com.zipnow.jarvis` (old names only; it is the DTEK app).

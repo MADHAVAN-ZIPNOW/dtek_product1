@@ -2,27 +2,24 @@ import { useEffect, useState } from "react";
 import { api, type User } from "../lib/api";
 import { ClaudeDashboardPage } from "./ClaudeDashboardPage";
 import { Header } from "../components/Header";
-import { JarvisPage } from "./JarvisPage";
 import { MeetingsPage } from "./MeetingsPage";
 
-type Tab = "meetings" | "jarvis" | "claude";
-const TABS: { id: Tab; label: string }[] = [{ id: "meetings", label: "Meetings" }, { id: "jarvis", label: "Jarvis" }, { id: "claude", label: "Claude" }];
+type Tab = "meetings" | "claude";
+const TABS: { id: Tab; label: string }[] = [{ id: "meetings", label: "Meetings" }, { id: "claude", label: "Claude" }];
 
-/** One window, two apps: the Meetings Agent and Jarvis. Both stay mounted, so switching never loses what you were doing. */
+/** The Meetings Agent, and for admins the Claude tab. The meetings page stays mounted, so switching never loses what you were doing. */
 export function MainPage({ user, onLogout }: { user: User; onLogout: () => void }) {
-  const [tab, setTab] = useState<Tab>(() => (window.location.hash === "#/jarvis" ? "jarvis" : window.location.hash === "#/claude" ? "claude" : "meetings"));
+  const [tab, setTab] = useState<Tab>(() => (window.location.hash === "#/claude" ? "claude" : "meetings"));
   const choose = (t: Tab) => {
     setTab(t);
-    window.history.replaceState(null, "", t === "jarvis" ? "#/jarvis" : t === "claude" ? "#/claude" : "#/");
+    window.history.replaceState(null, "", t === "claude" ? "#/claude" : "#/");
   };
-  // The Claude tab (accounts, tokens, models, who answers Jarvis) is for admins only (ADMIN_EMAILS on the server).
+  // The Claude tab (accounts, tokens, models, usage) is for admins only (ADMIN_EMAILS on the server).
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminKnown, setAdminKnown] = useState(false);
   useEffect(() => { api.claudeMe().then((r) => setIsAdmin(r.isAdmin)).catch(() => setIsAdmin(false)).finally(() => setAdminKnown(true)); }, []);
   useEffect(() => { if (adminKnown && !isAdmin && tab === "claude") choose("meetings"); }, [adminKnown, isAdmin, tab]);
-  // Jarvis is mounted the first time it is opened, then kept.
-  const [jarvisOpened, setJarvisOpened] = useState(tab === "jarvis");
-  const open = (t: Tab) => { if (t === "jarvis") setJarvisOpened(true); choose(t); };
+  const open = (t: Tab) => choose(t);
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
@@ -42,7 +39,6 @@ export function MainPage({ user, onLogout }: { user: User; onLogout: () => void 
       </nav>
       <main className={`min-h-0 min-w-0 flex-1 overflow-hidden ${tab === "meetings" ? "" : "hidden"}`}><MeetingsPage /></main>
       {isAdmin && tab === "claude" && <main className="min-h-0 min-w-0 flex-1 overflow-hidden"><ClaudeDashboardPage /></main>}
-      {jarvisOpened && <main className={`min-h-0 min-w-0 flex-1 overflow-hidden ${tab === "jarvis" ? "" : "hidden"}`}><JarvisPage /></main>}
     </div>
   );
 }
