@@ -57,10 +57,10 @@ function proSections(c) {
   if (fields.length) h += proSec("📋 Details", fields.map(([k, v]) => `<div class="line"><div class="n"><small>${esc(proLabel(k))}</small>${esc(v)}</div></div>`).join(""));
   if (ins.score) h += proSec("📈 How the call went", `<div class="line"><div class="n">You spoke <b>${ins.score.talk_pct}%</b> of the words · ${ins.score.questions} question${ins.score.questions === 1 ? "" : "s"}<small>${esc(ins.score.tip)}</small></div></div>` +
     (ins.coaching || []).map((t) => `<div class="faint" style="margin-top:4px">• ${esc(t)}</div>`).join(""));
-  if ((q.items || []).length || q.needed) {
+  {
     const sub = (q.items || []).reduce((s, i) => s + i.qty * i.price, 0);
     h += proSec("💰 Quote", ((q.items || []).length ? (q.items || []).map((i) => `<div class="line"><div class="n">${esc(i.description)}<small>${i.qty} × ${i.price ? rupee(i.price) : "price not said"}</small></div><div>${i.price ? rupee(i.qty * i.price) : "–"}</div></div>`).join("") +
-      `<div class="line"><div class="n"><b>Total before tax</b></div><b>${rupee(sub)}</b></div>` : `<p class="faint">A quote was asked for, but no items were found. Tap Edit quote to add them.</p>`) +
+      `<div class="line"><div class="n"><b>Total before tax</b></div><b>${rupee(sub)}</b></div>` : `<p class="faint">${q.needed ? "A quote was asked for, but no items were found." : "No quote items found in this call."} Tap Edit quote to type the items and prices, then make the quote and invoice.</p>`) +
       `<div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="btn small" id="qEdit">Edit quote</button><button class="btn small primary" id="qMake">${q.no ? "Update Word quote" : "Make Word quote"}</button>${(q.items || []).some((i) => i.price) ? '<button class="btn small ghost" id="qInvoice">Make invoice</button>' : ""}</div>` +
       (q.no ? `<div class="row" style="margin-top:8px;flex-wrap:wrap;align-items:center"><span class="faint">${esc(q.no)} ·</span>${["draft", "sent", "accepted", "lost"].map((s) => `<button class="chip ${q.status === s ? "blue" : ""}" data-qs="${s}">${s[0].toUpperCase() + s.slice(1)}</button>`).join("")}${q.status === "invoiced" ? '<span class="chip green">Invoiced</span>' : ""}</div>
         <div class="row" style="margin-top:8px"><button class="btn small ghost" id="qChase">Write a chase message</button></div>` : ""));
@@ -98,9 +98,9 @@ function proBind(s, c, id, close) {
   if ($("#ntSend", s)) $("#ntSend", s).onclick = () => native("whatsapp", { link: proWa(c, PRO_NOTICE_MSG) });
   if ($("#qEdit", s)) $("#qEdit", s).onclick = () => quoteSheet(c, id, reload);
   if ($("#qMake", s)) $("#qMake", s).onclick = async () => {
-    const items = (c.quote.items || []).map((i) => ({ description: i.description, qty: i.qty, price: i.price }));
+    const items = ((c.quote || {}).items || []).map((i) => ({ description: i.description, qty: i.qty, price: i.price }));
     if (!items.length) { toast("Add the items first (Edit quote)."); return; }
-    try { toast("Making the quote…"); await api("PUT", `/api/app/pro/calls/${id}/quote`, { items, notes: c.quote.notes || "" }); close(); loadCalls(); await openCall(id); await file("quote").catch(() => {}); } catch (e) { toast(e.message); }
+    try { toast("Making the quote…"); await api("PUT", `/api/app/pro/calls/${id}/quote`, { items, notes: (c.quote || {}).notes || "" }); close(); loadCalls(); await openCall(id); await file("quote").catch(() => {}); } catch (e) { toast(e.message); }
   };
   s.querySelectorAll("[data-qs]").forEach((b) => (b.onclick = async () => {
     try { c.quote = { ...c.quote, ...(await api("POST", `/api/app/pro/calls/${id}/quote/status`, { status: b.dataset.qs })) }; proRemind(c); toast(b.dataset.qs === "sent" ? "Marked as sent. Your phone reminds you in 2 days." : "Saved."); reload(); } catch (e) { toast(e.message); }
@@ -140,6 +140,7 @@ function proBind(s, c, id, close) {
 
 // ----- edit the quote lines -----
 function quoteSheet(c, id, done) {
+  c.quote = c.quote || {};
   const items = (c.quote.items || []).map((i) => ({ ...i }));
   if (!items.length) items.push({ description: "", qty: 1, price: 0 });
   const s = sheetOf(`<h2>Quote</h2><p class="muted" style="margin:6px 0 8px">Check the items and prices from the call, then save.</p><div id="qRows"></div>
