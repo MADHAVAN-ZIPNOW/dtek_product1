@@ -23,6 +23,10 @@ object Prefs {
     fun setAutoSave(c: Context, on: Boolean) = sp(c).edit().putBoolean("autoSave", on).apply()
 
     /** Watch for new call recordings. Off until the person finishes setup, and they can turn it off any time. */
+    /** Reminders set from the call cards (id -> title, text, time), kept so they can be set again after a restart of the phone. */
+    fun remindersJson(c: Context): String = sp(c).getString("reminders", "{}") ?: "{}"
+    fun setRemindersJson(c: Context, json: String) = sp(c).edit().putString("reminders", json).apply()
+
     /** Waiter mode: is a shift on (the phone listens for orders), what it heard last, and the Bluetooth printer. */
     fun shift(c: Context): Boolean = sp(c).getBoolean("shift", false)
     fun setShift(c: Context, on: Boolean) = sp(c).edit().putBoolean("shift", on).apply()

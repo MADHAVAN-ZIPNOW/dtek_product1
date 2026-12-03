@@ -107,7 +107,7 @@ def test_tokens_expire_and_cannot_be_forged(tmp_path):
     user = store.sign_up("Asha", "a@x.com", "longenough1")
     token = store.issue(user["id"])
     assert store.verify(token)["id"] == user["id"]
-    assert store.verify(token[:-2] + "00") is None
+    assert store.verify(token[:-2] + ("11" if token[-2:] == "00" else "00")) is None  # always a different ending
     assert UserStore(FileStorage(tmp_path), "other-secret").verify(token) is None
     uid, _, sig = token.split(".")
     assert store.verify(f"{uid}.1.{sig}") is None

@@ -74,6 +74,7 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Watches the call-recording folder the user chose and sends new recordings for notes" />
         </service>
 
+        <receiver android:name=".ReminderReceiver" android:exported="false" />
         <service android:name=".ListenService" android:exported="false" android:foregroundServiceType="microphone" />
         <service android:name=".PlaceService" android:exported="false" android:foregroundServiceType="location" />
         <!-- DTEK in the Share menu: share a WhatsApp voice message (or any audio) to DTEK and it gets notes -->

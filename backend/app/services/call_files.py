@@ -113,6 +113,22 @@ def seed_from_master(master: bytes, call: dict[str, Any]) -> bytes | None:
         return None
 
 
+PROFESSIONS: dict[str, dict[str, Any]] = {
+    "general": {"label": "General", "fields": [], "palette": ("0A1536", "2F7DFF")},
+    "real_estate": {"label": "Real estate", "palette": ("0B3D3A", "D4A017"), "fields": [
+        ("property", "Property or area"), ("budget", "Budget"), ("type", "Property type"), ("size", "Size (BHK or sq ft)"), ("timeline", "When they want to move"),
+        ("financing", "Loan or cash"), ("next_viewing", "Next viewing")]},
+    "recruiting": {"label": "Recruiting", "palette": ("2B1B54", "8B5CF6"), "fields": [
+        ("candidate", "Candidate"), ("role", "Role"), ("employer", "Current employer"), ("current_ctc", "Current CTC"), ("expected_ctc", "Expected CTC"),
+        ("notice", "Notice period"), ("skills", "Key skills"), ("stage", "Interview stage")]},
+    "contracting": {"label": "Contracting", "palette": ("2A2A2A", "FF8A00"), "fields": [
+        ("site", "Site or location"), ("scope", "Work needed"), ("measurements", "Measurements"), ("materials", "Materials"), ("quote_amount", "Quote amount"),
+        ("start", "Start date"), ("payment", "Payment terms"), ("site_visit", "Site visit")]},
+    "consulting": {"label": "Consulting", "palette": ("0A1536", "22D3EE"), "fields": [
+        ("need", "Client need"), ("scope", "Scope"), ("deliverables", "Deliverables"), ("fee", "Fee"), ("timeline", "Timeline"), ("decision_maker", "Decision maker"),
+        ("next_step", "Next step")]},
+}
+
 LOG_SHEET = "Call Log"
 LOG_HEADERS = ["Date", "Time", "Contact", "Phone", "Topic", "Discussion", "Type", "Priority", "Decision", "Next action", "Owner", "Due", "Status", "Via"]
 LOG_WIDTHS = (12, 8, 22, 16, 34, 60, 14, 10, 34, 34, 16, 14, 14, 16)
@@ -149,6 +165,14 @@ def remove_call(existing: bytes, call_id: str) -> bytes:
         for i in range(cs.max_row, 1, -1):
             if call_id and cs.cell(i, 7).value == call_id:
                 cs.delete_rows(i)
+    for name in wb.sheetnames:  # the profession sheet: its last column is the call id
+        if name in (LOG_SHEET, CONV_SHEET):
+            continue
+        other = wb[name]
+        if other.cell(1, other.max_column).value == "ID":
+            for i in range(other.max_row, 1, -1):
+                if call_id and other.cell(i, other.max_column).value == call_id:
+                    other.delete_rows(i)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -210,6 +234,24 @@ def append_to_log(existing: bytes | None, call: dict[str, Any]) -> bytes:
             fill = PatternFill("solid", fgColor=tint[_speaker_kind(call, speaker)])
             for c in cs[cs.max_row]:
                 c.alignment, c.font, c.fill = Alignment(wrap_text=True, vertical="top"), Font(name=FONT, bold=(c.column == 5)), fill
+    prof = PROFESSIONS.get(call.get("profession") or "general")
+    if prof and prof["fields"] and call.get("fields"):  # the details this profession cares about, one row per call, on their own sheet
+        names = [label for _, label in prof["fields"]]
+        if prof["label"] in wb.sheetnames:
+            ps = wb[prof["label"]]
+        else:
+            ps = wb.create_sheet(prof["label"])
+            ps.append(["Date", "Time", "Contact", *names, "ID"])
+            for c in ps[1]:
+                c.font, c.fill = Font(bold=True, color="FFFFFF", name=FONT), PatternFill("solid", fgColor=BLUE)
+                c.alignment = Alignment(vertical="center", wrap_text=True)
+            for i in range(1, len(names) + 4):
+                ps.column_dimensions[ps.cell(1, i).column_letter].width = 16 if i > 3 else (12 if i == 1 else 10 if i == 2 else 22)
+            ps.column_dimensions[ps.cell(1, len(names) + 4).column_letter].hidden = True
+            ps.freeze_panes = "A2"
+        ps.append([date, clock, contact or phone, *[call["fields"].get(k, "") for k, _ in prof["fields"]], call.get("id") or ""])
+        for c in ps[ps.max_row]:
+            c.alignment, c.font = Alignment(wrap_text=True, vertical="top"), Font(name=FONT)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -380,10 +422,11 @@ def build_pptx(call: dict[str, Any]) -> bytes:
     sec = sections(call.get("rows") or [])
     me, them = call.get("owner_name") or "Me", call.get("contact_name") or call.get("phone") or "The other person"
     date = " ".join(when_text(call)).strip()
+    navy, accent = PROFESSIONS.get(call.get("profession") or "general", PROFESSIONS["general"])["palette"]  # a deck style per profession
 
     # 1. title: dark, with coloured circles
-    s1 = slide(NAVY)
-    for (x, y, d, col) in ((9.6, -1.2, 5.2, "2F7DFF"), (11.2, 3.6, 3.6, "8B5CF6"), (-1.0, 5.2, 3.2, "22D3EE"), (7.8, 5.6, 1.6, "FF5AA2")):
+    s1 = slide(navy)
+    for (x, y, d, col) in ((9.6, -1.2, 5.2, accent), (11.2, 3.6, 3.6, "8B5CF6"), (-1.0, 5.2, 3.2, "22D3EE"), (7.8, 5.6, 1.6, "FF5AA2")):
         box(s1, x, y, d, d, col, shape=MSO_SHAPE.OVAL)
     box(s1, 0.8, 2.2, 0.18, 2.3, "22D3EE", radius=0.5)
     text(s1, 1.2, 2.0, 9.5, 1.7, clip(_title(call), 70), 44, "FFFFFF", True, anchor=MSO_ANCHOR.MIDDLE)
@@ -392,7 +435,7 @@ def build_pptx(call: dict[str, Any]) -> bytes:
 
     # 2. summary: counts as coloured chips
     s2 = slide(PAPER)
-    box(s2, 0, 0, 13.333, 1.35, "2F7DFF", shape=MSO_SHAPE.RECTANGLE)
+    box(s2, 0, 0, 13.333, 1.35, accent, shape=MSO_SHAPE.RECTANGLE)
     text(s2, 0.6, 0.25, 12, 0.9, "Summary", 36, "FFFFFF", True, anchor=MSO_ANCHOR.MIDDLE)
     box(s2, 0.6, 1.7, 12.1, 3.0, "FFFFFF", line="C9D8FF")
     text(s2, 0.9, 1.85, 11.5, 2.7, clip(call.get("summary"), 700), 21, INK)
@@ -477,7 +520,7 @@ def build_pptx(call: dict[str, Any]) -> bytes:
             text(sl, 0.6, 3.0, 12, 1.2, "The rest of the conversation is in the Word file.", 28, INK, True, PP_ALIGN.CENTER)
 
     # 5. closing
-    s_end = slide(NAVY)
+    s_end = slide(navy)
     box(s_end, 5.2, 1.6, 2.9, 2.9, "2F7DFF", shape=MSO_SHAPE.OVAL)
     box(s_end, 5.75, 2.15, 1.8, 1.8, "22D3EE", shape=MSO_SHAPE.OVAL)
     text(s_end, 1.5, 4.8, 10.3, 1.0, "Thank you", 40, "FFFFFF", True, PP_ALIGN.CENTER)

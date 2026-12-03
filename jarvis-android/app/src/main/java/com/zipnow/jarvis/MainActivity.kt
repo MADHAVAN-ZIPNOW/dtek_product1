@@ -59,6 +59,7 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra("callId")?.let { id -> web.evaluateJavascript("window.__openCall && window.__openCall(${JSONObject.quote(id)})", null) }
+        intent.getStringExtra("open")?.let { what -> web.evaluateJavascript("window.__openPro && window.__openPro(${JSONObject.quote(what)})", null) }
     }
 
     override fun onResume() {
@@ -246,6 +247,33 @@ class MainActivity : Activity() {
                 if (reply.status != 201) throw IllegalStateException(try { JSONObject(reply.body).optString("detail") } catch (e: Exception) { "" }.ifEmpty { "The menu could not be read." })
                 return reply.body
             }
+            "remind" -> {
+                Reminders.schedule(this, a.getString("id"), a.optString("title"), a.optString("text"), a.getLong("at"), a.optString("callId"), a.optString("open"))
+                return "{}"
+            }
+            "unremind" -> { Reminders.cancel(this, a.getString("id")); return "{}" }
+            "addToCalendar" -> {
+                val i = Intent(Intent.ACTION_INSERT).setData(android.provider.CalendarContract.Events.CONTENT_URI)
+                    .putExtra(android.provider.CalendarContract.Events.TITLE, a.optString("title", "Meeting")).putExtra(android.provider.CalendarContract.Events.DESCRIPTION, a.optString("desc"))
+                    .putExtra(android.provider.CalendarContract.Events.EVENT_LOCATION, a.optString("place"))
+                    .putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, a.getLong("start")).putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, a.getLong("end"))
+                runOnUiThread { try { startActivity(i) } catch (e: ActivityNotFoundException) { } }
+                return "{}"
+            }
+            "pickLogo" -> {
+                val result = startForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"))
+                val uri = result?.data ?: return JSONObject().put("done", false).toString()
+                val reply = contentResolver.openInputStream(uri)?.use { Api.upload(this, "/api/app/pro/workspace/logo", emptyMap(), it, "logo.png", contentResolver.getType(uri) ?: "image/png", "file") }
+                    ?: throw IllegalStateException("Could not read that picture.")
+                if (reply.status != 201) throw IllegalStateException(try { JSONObject(reply.body).optString("detail") } catch (e: Exception) { "" }.ifEmpty { "The logo could not be saved." })
+                return JSONObject().put("done", true).toString()
+            }
+            "saveUrl" -> {  // any file from the server for the signed-in person (the CRM exports): saved in the DTEK folder and opened
+                val bytes = Api.download(this, a.getString("path")) ?: throw IllegalStateException("The file is not ready yet.")
+                val mime = a.optString("mime", "application/octet-stream")
+                val saved = Files.save(this, Files.readable(a.getString("name")), mime, bytes, replace = true) ?: throw IllegalStateException("Could not save the file.")
+                return JSONObject().put("uri", saved.uri.toString()).put("where", saved.where).put("mime", mime).toString()
+            }
             "startCall" -> {
                 runOnUiThread { startActivity(Intent(this, CallActivity::class.java).putExtra("url", a.getString("url")).putExtra("mode", a.optString("mode"))) }
                 return "{}"
@@ -326,14 +354,15 @@ class MainActivity : Activity() {
             }
             "saveFile" -> {
                 val kind = a.getString("kind")
+                val ext = mapOf("quote" to "docx", "invoice" to "docx", "proposal" to "pptx")[kind] ?: kind
                 val bytes = Api.download(this, "/api/app/calls/${a.getString("callId")}/file/$kind") ?: throw IllegalStateException("The file is not ready yet.")
                 val mime = mapOf(
                     "xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                )[kind] ?: "application/octet-stream"
-                val saved = (if (kind == "xlsx") Files.save(this, Files.LOG_NAME + ".xlsx", mime, bytes, replace = true)
-                    else Files.save(this, Files.readable(a.getString("name")) + "." + kind, mime, bytes)) ?: throw IllegalStateException("Could not save the file.")
+                )[ext] ?: "application/octet-stream"
+                val saved = (if (kind == "xlsx") Files.save(this, Files.readable(Files.LOG_NAME + " - " + a.optString("who").ifEmpty { "Unknown contact" }) + ".xlsx", mime, bytes, replace = true)
+                    else Files.save(this, Files.readable(a.getString("name")) + (if (ext != kind) " - $kind" else "") + "." + ext, mime, bytes)) ?: throw IllegalStateException("Could not save the file.")
                 return JSONObject().put("uri", saved.uri.toString()).put("where", saved.where).put("mime", mime).toString()
             }
             "openFile" -> { viewOrShare(a.getString("uri"), a.getString("mime"), false); return "{}" }

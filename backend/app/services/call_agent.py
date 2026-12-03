@@ -24,14 +24,16 @@ import httpx
 from claude_agent_sdk import ClaudeAgentOptions
 from cryptography.fernet import Fernet, InvalidToken
 
-from . import call_files, meeting_log, speech_groq
+from . import call_files, insights, meeting_log, speech_groq
 from .speech_azure import extract_audio, find_ffmpeg
 
 logger = logging.getLogger("pr_assistant.calls")
 ID_RE = re.compile(r"^[0-9a-f]{16}$")
+EXTRA_KINDS = {"quote": "docx", "invoice": "docx", "proposal": "pptx"}  # made on request from the call card; stored like the other files
 FILE_KINDS = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
               "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
               "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation"}
+FILE_KINDS |= {"quote": FILE_KINDS["docx"], "invoice": FILE_KINDS["docx"], "proposal": FILE_KINDS["pptx"]}
 
 SUMMARY_PROMPT = """This is the transcript of {kind} ({direction}) on {date} between the phone's owner ("me") and {who}.
 It is speech-to-text, so words may be wrong, and it may mix Tamil and English. The two voices are not separated.
@@ -133,6 +135,30 @@ class CallStore:
         except (KeyError, InvalidToken, ValueError):
             return None
 
+    def all_calls(self, user_id: str) -> list[dict[str, Any]]:
+        """Every finished call in full (newest first), for the weekly summary, the client memory and the CRM export."""
+        out = []
+        for key, raw in self._storage.items(self._prefix(user_id)):
+            if key.endswith(".json.enc"):
+                try:
+                    c = json.loads(self._fernet.decrypt(raw))
+                except (InvalidToken, ValueError):
+                    continue
+                if c.get("status") == "done":
+                    out.append(c)
+        return sorted(out, key=lambda c: c.get("started_at") or "", reverse=True)
+
+    def get_recap(self, user_id: str, key: str, sig: str) -> dict[str, Any] | None:
+        try:
+            raw = self._storage.get(f"{self._prefix(user_id)}recap-{key}.rcp.enc")
+            d = json.loads(self._fernet.decrypt(raw)) if raw else None
+        except (InvalidToken, ValueError):
+            return None
+        return d["recap"] if d and d.get("sig") == sig else None
+
+    def put_recap(self, user_id: str, key: str, sig: str, recap: dict[str, Any]) -> None:
+        self._storage.put(f"{self._prefix(user_id)}recap-{key}.rcp.enc", self._fernet.encrypt(json.dumps({"sig": sig, "recap": recap}, ensure_ascii=False).encode()))
+
     def list(self, user_id: str) -> list[dict[str, Any]]:
         out = []
         for key, raw in self._storage.items(self._prefix(user_id)):
@@ -143,7 +169,8 @@ class CallStore:
             except (InvalidToken, ValueError):
                 continue
             out.append({k: c.get(k) for k in ("id", "title", "summary", "contact_name", "phone", "started_at", "direction", "duration", "source", "status", "stage", "error", "jarvis_id")}
-                       | {"counts": {k: len(v) for k, v in call_files.sections(c.get("rows") or []).items()}})
+                       | {"counts": {k: len(v) for k, v in call_files.sections(c.get("rows") or []).items()},
+                          "promises_open": sum(1 for p in c.get("promises") or [] if not p.get("done")), "quote_status": (c.get("quote") or {}).get("status", "")})
         return sorted(out, key=lambda c: c.get("started_at") or "", reverse=True)
 
     def recover_interrupted(self) -> int:
@@ -239,6 +266,7 @@ class CallAgent:
         self.claude, self.model, self.store, self.http = claude, model, store, http
         self.jarvis_url, self.owner_key, self.default_country = jarvis_url.rstrip("/"), owner_key, default_country
         self.running: set[str] = set()
+        self.workspace = None  # the business profile store, set by the app: logo, profession, payment link, webhook (None = those extras are off)
         self._one_at_a_time = asyncio.Semaphore(1)  # a free server can only make one call's notes at a time
 
     def _options(self, system: str) -> ClaudeAgentOptions:
@@ -297,6 +325,7 @@ class CallAgent:
             "source": (str(meta.get("source") or "").lower() if str(meta.get("source") or "").lower() in ("whatsapp", "shared") else "phone"),
             "started_at": str(meta.get("started_at") or datetime.now(timezone.utc).isoformat())[:32],
             "title": "", "summary": "", "whatsapp": "", "rows": [], "lines": [], "dialogue": [], "owner_name": str(user.get("name") or ""), "jarvis_id": "",
+            "profession": (self.workspace.get(user["id"])["profession"] if self.workspace else "general"), "promises": [], "insights": {}, "fields": {}, "quote": {},
         }
         if call["source"] != "phone" and call["contact_name"] and not call["phone"]:  # a name typed when sharing: use the number of that person if the owner already talked to them
             call["phone"] = self.store.phone_for(user["id"], call["contact_name"])[:30]
@@ -359,6 +388,17 @@ class CallAgent:
             call["summary"] = str(data.get("summary") or "")[:2000]
             call["whatsapp"] = str(data.get("whatsapp") or "")[:900]
 
+            if self.workspace is not None:
+                await self._stage(call, "Finding promises, objections and next steps")
+                try:
+                    found = await insights.analyze(self.think, call, call.get("profession") or "general")
+                    q = found.pop("quote")
+                    call["promises"], call["fields"] = found.pop("promises"), found.pop("fields")
+                    call["insights"] = found
+                    call["quote"] = {"needed": q["needed"], "items": q["items"], "notes": q["notes"], "status": ""} if (q["needed"] or q["items"]) else {}
+                except Exception as exc:  # noqa: BLE001 - the notes are still made without it
+                    logger.warning("Insights step failed: %s", type(exc).__name__)
+
             await self._stage(call, "Making the Word and PowerPoint files and updating your Excel")
             # Word and PowerPoint are new for every call; the Excel is ONE file per person that every call adds rows to.
             for kind, build in (("docx", call_files.build_docx), ("pptx", call_files.build_pptx)):
@@ -368,6 +408,45 @@ class CallAgent:
             await self._stage(call, "Saving your notes")
             call["jarvis_id"] = await self._to_jarvis(call, transcript)
             call["status"], call["stage"] = "done", "Ready"
+            asyncio.create_task(self.deliver(call, "call.done"))  # the owner's webhook (Google Sheets, a CRM), if one is set
+
+    async def think(self, system: str, user: str, timeout: int = 90) -> str:
+        """One AI answer as text (JSON when asked in the prompt): a fast Groq text model first, Claude as the backup."""
+        key = speech_groq.api_key()
+        if key:
+            for model in [m.strip() for m in os.getenv("PRO_GROQ_MODEL", "openai/gpt-oss-120b,openai/gpt-oss-20b").split(",") if m.strip()]:
+                body = {"model": model, "temperature": 0, "response_format": {"type": "json_object"}, "reasoning_effort": "low", "max_completion_tokens": 3500,
+                        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+                try:
+                    res = await self.http.post("https://api.groq.com/openai/v1/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"}, timeout=timeout)
+                    if res.status_code == 200:
+                        text = str(res.json()["choices"][0]["message"]["content"] or "")
+                        if text.strip():
+                            return text
+                    else:
+                        logger.warning("Groq (%s) answered HTTP %s; trying the next", model, res.status_code)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Groq (%s) failed: %s", model, type(exc).__name__)
+        return await self.claude.run_custom(user, self._options(system), timeout=timeout)
+
+    async def deliver(self, call: dict[str, Any], event: str) -> dict[str, Any]:
+        """Sends the finished call to the owner's webhook (a Google Sheets script, Zapier, a CRM). Best effort: it never affects the call. Only https addresses on the public internet."""
+        from .workspace import public_https
+        if self.workspace is None:
+            return {"ok": False, "detail": "No business profile."}
+        ws = self.workspace.get(call["user"])
+        url = ws.get("webhook_url") or ""
+        if not url:
+            return {"ok": False, "detail": "No webhook is set."}
+        if not await asyncio.to_thread(public_https, url):
+            return {"ok": False, "detail": "That address is not a public https address."}
+        try:
+            res = await self.http.post(url, json=insights.webhook_payload(call, ws, event), headers={"User-Agent": "DTEK"}, timeout=15, follow_redirects=False)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Webhook failed: %s", type(exc).__name__)
+            return {"ok": False, "detail": "The address did not answer."}
+        ok = res.status_code < 400  # Google Apps Script answers a POST with a redirect (302) after it has run: that counts as delivered
+        return {"ok": ok, "status": res.status_code, "detail": "Delivered." if ok else f"The address answered with error {res.status_code}."}
 
     async def _to_jarvis(self, call: dict[str, Any], transcript: str) -> str:
         """Best effort: the call also becomes a Jarvis memory (so Jarvis' chat, tasks and reminders know about it). Never fails the call."""

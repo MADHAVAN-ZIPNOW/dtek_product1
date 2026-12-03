@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from ..config import Settings, get_settings
 from ..services import call_files
 from ..services.app_users import AccountError
-from ..services.call_agent import FILE_KINDS, TONES
+from ..services.call_agent import EXTRA_KINDS, FILE_KINDS, TONES
 from ..services.rate_limit import RateLimiter
 
 router = APIRouter(prefix="/api/app", tags=["phone-app"])
@@ -189,7 +189,7 @@ async def get_call(call_id: str, request: Request, user: User) -> dict:
     call = await _get(request, user, call_id)
     agent = request.app.state.calls
     return {**{k: v for k, v in call.items() if k != "user"}, "sections": call_sections(call), "whatsappLink": agent.whatsapp(call)["link"],
-            "files": [k for k in FILE_KINDS if call["status"] == "done"]}
+            "files": [k for k in FILE_KINDS if call["status"] == "done" and (k in ("xlsx", "docx", "pptx") or k in (call.get("extras") or []))]}
 
 
 def call_sections(call: dict) -> dict:
@@ -207,7 +207,7 @@ async def download(call_id: str, kind: str, request: Request, user: User) -> Res
     if kind == "xlsx":  # one Excel per person the owner talks to, with every call or voice message with that person as rows
         data, name = await asyncio.to_thread(store.get_log, user["id"], call), f"DTEK Call Log - {call_files.contact_label(call)}.xlsx"
     else:
-        data, name = await asyncio.to_thread(store.get_file, user["id"], call_id, kind), f"call-{call_id[:6]}.{kind}"
+        data, name = await asyncio.to_thread(store.get_file, user["id"], call_id, kind), f"call-{call_id[:6]}.{EXTRA_KINDS.get(kind, kind)}"
     if data is None:
         raise HTTPException(status_code=404, detail="The file is not ready yet.")
     return Response(content=data, media_type=FILE_KINDS[kind], headers={"Content-Disposition": f'attachment; filename="{name}"'})

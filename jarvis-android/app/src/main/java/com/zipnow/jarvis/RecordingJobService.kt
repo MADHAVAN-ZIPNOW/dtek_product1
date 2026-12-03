@@ -64,5 +64,6 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         Jobs.schedule(context)
         RecorderService.sync(context)
+        Reminders.restoreAll(context)  // the phone restarted: the reminders are set again
     }
 }

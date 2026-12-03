@@ -278,7 +278,9 @@ const fileBase = (x) => { const d = new Date(x.started_at), p = (n) => String(n)
 const when = (iso) => { try { return new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); } catch (e) { return iso || ""; } };
 async function renderCalls() {
   const c = $("#content");
-  c.innerHTML = `<div class="row" style="margin:6px 0 12px"><button class="btn small" id="sync">Check now</button><button class="btn small ghost" id="manual">Add a recording</button><button class="btn small ghost" id="clearFailed" style="display:none;color:#FF8A8E">Clear failed</button></div><div id="callList"></div>`;
+  c.innerHTML = `<div class="row" style="margin:6px 0 12px;flex-wrap:wrap"><button class="btn small" id="sync">Check now</button><button class="btn small ghost" id="proClients">Clients</button><button class="btn small ghost" id="proWeekly">Weekly</button><button class="btn small ghost" id="manual">Add a recording</button><button class="btn small ghost" id="clearFailed" style="display:none;color:#FF8A8E">Clear failed</button></div><div id="callList"></div>`;
+  $("#proClients").onclick = () => window.clientsSheet && clientsSheet();
+  $("#proWeekly").onclick = () => window.weeklySheet && weeklySheet();
   if (cfg.web) $("#sync").style.display = "none";  // a browser cannot look for recordings by itself
   $("#clearFailed").onclick = async () => {
     const bad = calls.filter((x) => x.status === "failed");
@@ -294,7 +296,7 @@ async function renderCalls() {
   pollTimer = setInterval(() => { if (!sheetOpen && tab === "calls") loadCalls(); }, 5000);  // new calls and WhatsApp voice messages show up on their own
 }
 async function loadCalls() {
-  try { calls = await api("GET", "/api/app/calls"); } catch (e) { const l = $("#callList"); if (l) l.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  try { calls = await api("GET", "/api/app/calls"); if (window.proOnCalls) proOnCalls(calls); } catch (e) { const l = $("#callList"); if (l) l.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const l = $("#callList");
   if (!l) return;
   const cf = $("#clearFailed"); if (cf) cf.style.display = calls.some((x) => x.status === "failed") ? "" : "none";
@@ -328,6 +330,7 @@ async function openCall(id) {
     ${!c.contact_name && !c.phone ? `<div class="sec"><h3>Who was this with?</h3>
       <input class="input" id="whoName" list="whoList" placeholder="Name" autocomplete="off" /><datalist id="whoList">${[...new Set(calls.map((x) => x.contact_name).filter(Boolean))].map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
       <button class="btn" id="whoSave" style="margin-top:8px">Save</button><p class="faint" style="margin-top:6px">WhatsApp does not say who a voice message was with. Saving moves it into that person's Excel.</p></div>` : ""}
+    ${window.proSections ? proSections(c) : ""}
     <div class="sec"><h3>Your files</h3><div class="files">
       <button class="file x" data-k="xlsx"><b>X</b><span>Excel</span></button><button class="file w" data-k="docx"><b>W</b><span>Word</span></button><button class="file p" data-k="pptx"><b>P</b><span>PowerPoint</span></button></div>
       <p class="faint" id="fileNote" style="margin-top:6px">Tap a file to save it (Excel is one file for each person, kept up to date)${cfg.folder ? " in " + esc(cfg.folder) : " in Downloads/DTEK"} and open it.</p></div>
@@ -347,6 +350,7 @@ async function openCall(id) {
   s.onclick = (e) => { if (e.target === s) close(); };
   s.__close = close;
   if (c.status !== "done") return;
+  if (window.proBind) proBind(s, c, id, close);
   if ($("#whoSave", s)) $("#whoSave", s).onclick = async () => {
     const name = $("#whoName", s).value.trim();
     if (!name) { toast("Type a name."); return; }
@@ -355,7 +359,7 @@ async function openCall(id) {
   s.querySelectorAll(".file").forEach((b) => (b.onclick = async () => {
     b.style.opacity = ".5";
     try {
-      const r = await native("saveFile", { callId: id, kind: b.dataset.k, name: fileBase(c) });
+      const r = await native("saveFile", { callId: id, kind: b.dataset.k, name: fileBase(c), who: c.contact_name || c.phone || "" });
       $("#fileNote", s).innerHTML = "Saved in <b>" + esc(r.where) + "</b>.";
       await native("openFile", { uri: r.uri, mime: r.mime }).catch(() => {});
     } catch (e) { toast(e.message); }
@@ -372,7 +376,7 @@ async function openCall(id) {
 
 // ----- files -----
 async function fileAction(callId, kind, name, share) {
-  const r = await native("saveFile", { callId, kind, name });
+  const r = await native("saveFile", { callId, kind, name, who: name });
   await native(share ? "shareFile" : "openFile", { uri: r.uri, mime: r.mime });
   return r;
 }
@@ -462,6 +466,7 @@ async function renderSettings() {
       <div class="setrow"><div class="t"><b>WhatsApp voice messages: automatic</b><small id="waAutoT">Checking…</small></div><button class="btn small" id="waAutoB">Allow</button></div>
       <div class="setrow"><div class="t"><b>WhatsApp voice messages: choose the folder yourself</b><small id="waf">${cfg.waFolder ? "Folder: " + esc(cfg.waFolder) + " · new voice messages (sent and received) get notes" : "Not set. Tap Choose, open Android › media › com.whatsapp › WhatsApp › Media › WhatsApp Voice Notes, then Use this folder."}</small></div><button class="btn small" id="pickWa">Choose</button></div>
       <div class="setrow"><div class="t"><b>Pick up recordings instantly</b><small>Reacts the moment a recording is saved and checks every 3 seconds. Shows a small notification and uses a little more battery.</small></div><button class="switch ${cfg.recWatch ? "on" : ""}" id="tRec" aria-label="Watch the recordings folder closely"></button></div>
+      <div class="setrow"><div class="t"><b>Business and integrations</b><small>Logo, profession, GST, payment link, Google Sheets, HubSpot, Zoho.</small></div><button class="btn small" id="proBiz">Open</button></div>
       <div class="setrow"><div class="t"><b>Troubleshoot</b><small>See why a call is not showing up.</small></div><button class="btn small" id="trb">Open</button></div>
       <div class="setrow"><div class="t"><b>Call recorder help</b><small>Steps to turn on your phone's automatic call recording.</small></div><button class="btn small" id="rec">Show</button></div>
     </div>
@@ -484,6 +489,7 @@ async function renderSettings() {
   $("#pickWa").onclick = async () => { try { const r = await native("pickWaFolder"); cfg.waFolder = r.folder; $("#waf").textContent = r.folder ? "Folder: " + r.folder + " · new voice messages (sent and received) get notes" : "Not set."; if (r.folder) toast("WhatsApp voice messages will get notes from now on."); } catch (e) { toast(e.message); } };
   $("#tRec").onclick = async (e) => { cfg.recWatch = !cfg.recWatch; await native("setRecWatch", { on: cfg.recWatch }); e.target.classList.toggle("on", cfg.recWatch); };
   if ($("#keep")) $("#keep").onclick = () => renderSetup(5);
+  $("#proBiz").onclick = () => window.businessSheet && businessSheet();
   $("#perm").onclick = async () => { await native("requestPerms"); await native("batteryExempt").catch(() => {}); renderSettings(); };
   $("#srv2").onclick = serverSheet;
   native("checkUpdate").then((u) => { const v = $("#ver"); if (v) v.textContent = "Version " + u.current + (u.available ? " (new version " + u.versionName + " ready)" : " (newest)"); }).catch(() => {});
