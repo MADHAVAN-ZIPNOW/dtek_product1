@@ -4,7 +4,7 @@ ICON.orders = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke
 let curSym = "₹";
 const symOf = (c) => (!c || c === "Rs" ? "₹" : c);
 const rupee = (n) => curSym + Number(n || 0).toLocaleString(curSym === "₹" ? "en-IN" : undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-let ordersBusy = false, lastState = null, autoPrinted = new Set(), menuPromptShown = false;
+let ordersBusy = false, ordersSig = "", lastState = null, autoPrinted = new Set(), menuPromptShown = false;
 
 async function renderOrders() {
   const c = $("#content");
@@ -21,9 +21,11 @@ async function renderOrders() {
     try { const r = await api("POST", "/api/app/restaurant/say", { text: t }); toast(r.changes.length ? r.changes.join(", ") : "Nothing to add from that."); lastState = r.state; drawTables(); } catch (err) { toast(err.message); }
   };
   menuPromptShown = false;
+  ordersSig = "";
   await drawOrders();
   if (lastState && !lastState.menuCount) menuPrompt();  // no menu yet: ask for one straight away
-  pollTimer = setInterval(() => { if (!document.hidden && tab === "orders" && !sheetOpen) drawOrders(); }, 1500);
+  let tick = 0;
+  pollTimer = setInterval(() => { if (document.hidden || tab !== "orders" || sheetOpen) return; tick++; if ((lastState && lastState.heard && lastState.heard.some((x) => x.status === "working")) || tick % 2 === 0) drawOrders(); }, 1000);  // every 2 s, every second while a spoken order is being read; the screen is only redrawn when something changed
 }
 
 async function drawOrders() {
@@ -31,6 +33,9 @@ async function drawOrders() {
   ordersBusy = true;
   try {
     const [st, sh] = await Promise.all([api("GET", "/api/app/restaurant/state"), native("shiftState")]);
+    const sig = JSON.stringify([st, sh, Math.floor(Date.now() / 60000)]);
+    if (sig === ordersSig && $("#tables").firstChild) { ordersBusy = false; return; }  // nothing changed: leave the screen alone (no flicker, no lost taps, no wasted work)
+    ordersSig = sig;
     lastState = st;
     curSym = symOf(st.profile.currency);
     drawShift(sh);
@@ -69,11 +74,11 @@ function drawTables() {
   const open = lastState.open;
   if (!open.length) { box.innerHTML = `<div class="glass empty" style="margin-top:12px"><p><b>No open tables.</b></p><p>Say "table 5" and then the order. Each table gets its own bill.</p></div>`; return; }
   box.innerHTML = open.map((o) => `<div class="glass pad table" data-id="${o.id}">
-      <div class="head"><b>${o.table ? "Table " + o.table : "No table yet"}${lastState.current === o.id ? ' <span class="chip blue">listening here</span>' : ""}</b>${o.bill_requested ? '<span class="bill-req">Bill asked</span>' : ""}<span class="amt">${rupee(o.totals.total)}</span></div>
+      <div class="head"><b>${o.table ? "Table " + o.table : "New order"}${lastState.current === o.id ? ' <span class="chip blue">listening here</span>' : ""}</b>${o.bill_requested ? '<span class="bill-req">Bill asked</span>' : ""}<span class="amt">${rupee(o.totals.total)}</span></div>
       ${o.items.map((i) => `<div class="line"><div class="n"><a class="fix" data-fix="${esc(i.name)}">${esc(i.name)} ✎</a>${i.note ? `<small>${esc(i.note)}</small>` : ""}${i.known ? "" : `<small class="warn">Not on the menu: add it to the menu Excel</small>`}</div>
         <div class="qty"><button data-q="-1" data-n="${esc(i.name)}">−</button><span>${i.qty}</span><button data-q="1" data-n="${esc(i.name)}">+</button></div><div style="min-width:64px;text-align:right">${rupee(i.qty * i.price)}</div></div>`).join("") || `<div class="faint" style="padding:8px 0">Nothing ordered yet.</div>`}
-      <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="btn small ${o.bill_requested ? "primary" : "green"}" data-bill="${o.id}">Bill and print</button>
-        <button class="btn small ghost" data-name="${o.id}" data-t="${o.table}">Table no.</button><button class="btn small ghost" data-cancel="${o.id}" style="color:#FF8A8E">Cancel</button></div></div>`).join("");
+      <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="btn small" data-kot="${o.id}">Kitchen slip</button><button class="btn small ${o.bill_requested ? "primary" : "green"}" data-bill="${o.id}">Bill and print</button>
+        <button class="btn small ${o.table ? "ghost" : "primary"}" data-name="${o.id}" data-t="${o.table}">${o.table ? "Change table" : "Set table (optional)"}</button><button class="btn small ghost" data-cancel="${o.id}" style="color:#FF8A8E">Cancel</button></div></div>`).join("");
   box.querySelectorAll("[data-q]").forEach((b) => (b.onclick = async () => {
     const id = b.closest(".table").dataset.id, o = lastState.open.find((x) => x.id === id), line = o && o.items.find((i) => i.name === b.dataset.n);
     if (!line) return;
@@ -81,6 +86,11 @@ function drawTables() {
     ordersBusy = false; drawOrders();
   }));
   box.querySelectorAll("[data-fix]").forEach((b) => (b.onclick = () => fixSheet(b.closest(".table").dataset.id, b.dataset.fix)));
+  box.querySelectorAll("[data-kot]").forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    try { const out = await api("POST", `/api/app/restaurant/orders/${b.dataset.kot}/kot`); await native("printBill", { lines: out.lines }); toast("Sent to the kitchen: " + out.kot.items.map((i) => i.qty + " " + i.name).join(", ")); } catch (e) { toast(e.message); }
+    b.disabled = false;
+  }));
   box.querySelectorAll("[data-bill]").forEach((b) => (b.onclick = () => billSheet(b.dataset.bill)));
   box.querySelectorAll("[data-name]").forEach((b) => (b.onclick = () => {
     const s = sheetOf(`<h2>Table number</h2><input class="input" id="tbNo" inputmode="numeric" maxlength="3" placeholder="5" value="${b.dataset.t !== "0" ? esc(b.dataset.t) : ""}" style="margin-top:10px;font-size:22px;text-align:center" />
@@ -245,9 +255,10 @@ function menuLine(st) {
 function heardList() {
   const h = (lastState && lastState.heard) || [];
   if (!h.length) return "";
-  return `<div style="margin-top:8px">${h.slice(0, 3).map((x) => {
+  return `<div class="heard">${h.slice(0, 3).map((x) => {
+    const cls = x.status === "working" ? "work" : x.changes.length ? "ok" : "bad";
     const what = x.status === "working" ? "reading it…" : x.changes.length ? esc(x.changes.join(", ")) : x.status === "failed" ? "could not be understood: say it again" : "not understood: say it again, or type it";
-    return `<small style="display:block;margin-top:3px">“${esc(x.text)}” → <b style="color:${x.changes.length ? "#6EE08A" : x.status === "working" ? "inherit" : "#FF8A8E"}">${what}</b></small>`;
+    return `<div class="hrow ${cls}"><span class="q">“${esc(x.text)}”</span><b>${what}</b></div>`;
   }).join("")}</div>`;
 }
 

@@ -196,19 +196,28 @@ class RestaurantStore:
     def __init__(self, storage, secret: str) -> None:
         self._storage = storage
         self._fernet = Fernet(base64.urlsafe_b64encode(hashlib.sha256(("restaurant:" + secret).encode()).digest()))
+        self._raw: dict[str, tuple[float, bytes | None]] = {}  # key -> (when read, stored bytes): the Orders screen asks every 2 s, so reads within 2 s come from memory
 
     def _key(self, user_id: str, name: str) -> str:
         return f"rest/{hashlib.sha256(user_id.encode()).hexdigest()[:24]}/{name}.enc"
 
     def _read(self, user_id: str, name: str, default: Any) -> Any:
         try:
-            raw = self._storage.get(self._key(user_id, name))
+            key = self._key(user_id, name)
+            hit = self._raw.get(key)
+            if hit and time.monotonic() - hit[0] < 2.0:
+                raw = hit[1]
+            else:
+                raw = self._storage.get(key)
+                self._raw[key] = (time.monotonic(), raw)
             return json.loads(self._fernet.decrypt(raw)) if raw else default
         except (InvalidToken, ValueError):
             return default
 
     def _write(self, user_id: str, name: str, value: Any) -> None:
-        self._storage.put(self._key(user_id, name), self._fernet.encrypt(json.dumps(value, ensure_ascii=False).encode()))
+        key, blob = self._key(user_id, name), self._fernet.encrypt(json.dumps(value, ensure_ascii=False).encode())
+        self._storage.put(key, blob)
+        self._raw[key] = (time.monotonic(), blob)  # the next read sees this write at once
 
     # ---- restaurant details and menu ----
     def profile(self, user_id: str) -> dict[str, Any]:
@@ -285,7 +294,7 @@ class RestaurantStore:
     # ---- orders ----
     def _doc(self, user_id: str) -> dict[str, Any]:
         doc = self._read(user_id, "orders", {})
-        return {"orders": doc.get("orders", []), "current": doc.get("current"), "counter": doc.get("counter", {"day": "", "n": 0})}
+        return {"orders": doc.get("orders", []), "current": doc.get("current"), "counter": doc.get("counter", {"day": "", "n": 0}), "kot_n": doc.get("kot_n", 0)}
 
     def _save(self, user_id: str, doc: dict[str, Any]) -> None:
         billed = [o for o in doc["orders"] if o["status"] == "billed"]
@@ -534,7 +543,51 @@ class RestaurantStore:
         return order["bill"]
 
 
+    def kot(self, user_id: str, order_id: str, again: bool = False) -> dict[str, Any]:
+        """The kitchen slip: only what has NOT been sent to the kitchen yet (so a second round of dishes prints just the new dishes). again=True prints the whole table."""
+        doc = self._doc(user_id)
+        order = next((o for o in doc["orders"] if o["id"] == order_id and o["status"] == "open"), None)
+        if order is None:
+            raise RestaurantError("That table is not open.", 404)
+        items = []
+        for i in order["items"]:
+            sent = 0 if again else min(int(i.get("kot", 0)), i["qty"])
+            if i["qty"] > sent:
+                items.append({"name": i["name"], "qty": i["qty"] - sent, "note": i.get("note", "")})
+            i["kot"] = i["qty"]
+        if not items:
+            raise RestaurantError("Nothing new for the kitchen: every dish was already sent.", 409)
+        doc["kot_n"] = int(doc.get("kot_n", 0)) + 1
+        self._save(user_id, doc)
+        return {"table": order["table"], "time": _now().strftime("%H:%M"), "no": doc["kot_n"], "items": items}
+
+
 # ------------------------------------------------------------------ the bill on paper
+def kot_lines(kot: dict[str, Any], width: int = 32) -> list[dict[str, Any]]:
+    """The kitchen slip as styled printer lines: the table big, each dish with its quantity. Letters only (printers cannot print Tamil)."""
+    out: list[dict[str, Any]] = []
+
+    def add(text: str = "", align: str = "left", bold: bool = False, big: bool = False) -> None:
+        text = ascii_text(text) if text else ""
+        size = width // 2 if big else width
+        for part in (textwrap.wrap(text, size) or [""]) if len(text) > size else [text]:
+            out.append({"t": part, "align": align, "bold": bold, "big": big})
+
+    add("=" * width)
+    add("KITCHEN ORDER", "center", True)
+    add(("TABLE " + str(kot["table"])) if kot["table"] else "NO TABLE", "center", True, True)
+    add(f"#{kot['no']}   {kot['time']}", "center")
+    add("-" * width)
+    for it in kot["items"]:
+        add(f"{it['qty']} x {ascii_text(it['name']) or 'Item'}", bold=True, big=True)
+        if it.get("note"):
+            add("   (" + it["note"] + ")")
+    add("=" * width)
+    add("")
+    add("")
+    return out
+
+
 def receipt_lines(bill: dict[str, Any], width: int = 32) -> list[dict[str, Any]]:
     """The bill as styled lines for a thermal printer ({"t": text, "align": left|center, "bold": bool, "big": bool}). Plain letters only: printers cannot print Tamil."""
     r = bill["restaurant"]

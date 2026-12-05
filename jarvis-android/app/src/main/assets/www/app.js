@@ -250,13 +250,26 @@ function renderSetup(step) {
 }
 
 // ---------- home ----------
+// the side bar: each screen is named for what it does
+const TABS = [["calls", "Call Notes", "Phone calls and WhatsApp audio, written up"], ["files", "Documents", "Excel, Word and PowerPoint"], ["orders", "Waiter Orders", "Voice orders, tables and bills"],
+  ["people", "Connections", "Chat and share with people"], ["chat", "Assistant", "Ask anything, search the web"], ["settings", "Settings", "Account, WhatsApp, updates"]];
+const tabName = (k) => (TABS.find((x) => x[0] === k) || [0, ""])[1];
+function drawer(open) {
+  const d = $("#drawer");
+  if (d) d.classList.toggle("open", open);
+}
 function renderHome() {
   setTimeout(() => { if (window.askWhatsApp) askWhatsApp(); }, 1200);  // once after each sign-in: offer to pick up WhatsApp voice messages automatically
+  const items = TABS.filter(([k]) => !(cfg.web && (k === "people" || k === "orders")));
   app.innerHTML = `<section class="screen">
-    <div class="top"><div class="mini">${orb(44, "idle", "miniOrb")}</div><div class="grow"><b>Hi ${esc((user && user.name || "").split(" ")[0])}</b><div class="faint" id="subline"></div></div><span class="pill" id="watchPill"></span></div>
+    <div class="top"><button class="burger" id="burger" aria-label="Menu"><i></i><i></i><i></i></button><div class="grow"><b id="tabTitle"></b><div class="faint" id="subline"></div></div><span class="pill" id="watchPill"></span></div>
     <div class="content" id="content"></div>
-    <nav class="nav">${[["calls", "Calls"], ["files", "Files"], ["orders", "Orders"], ["people", "People"], ["chat", "Chat"], ["settings", "Settings"]].filter(([k]) => !(cfg.web && (k === "people" || k === "orders"))).map(([k, t]) => `<button data-t="${k}">${ICON[k]}<span>${t}</span></button>`).join("")}</nav></section>`;
-  app.querySelectorAll(".nav button").forEach((b) => (b.onclick = () => showTab(b.dataset.t)));
+    <div class="drawer" id="drawer"><div class="scrim" id="scrim"></div>
+      <aside class="side"><div class="sidehead"><div class="mini">${orb(44, "idle", "miniOrb")}</div><div class="grow"><b>Hi ${esc((user && user.name || "").split(" ")[0])}</b><div class="faint">DTEK</div></div></div>
+        <nav class="sidenav">${items.map(([k, t, d]) => `<button data-t="${k}">${ICON[k]}<span class="lbl"><b>${t}</b><small>${d}</small></span></button>`).join("")}</nav></aside></div></section>`;
+  app.querySelectorAll(".sidenav button").forEach((b) => (b.onclick = () => { drawer(false); if (b.dataset.t !== tab || !$("#content").firstChild) showTab(b.dataset.t); }));
+  $("#burger").onclick = () => drawer(true);
+  $("#scrim").onclick = () => drawer(false);
   updatePill();
   $("#watchPill").onclick = async () => { if (!cfg.watching) { try { await native("setWatching", { on: true }); cfg.watching = true; updatePill(); toast("Call notes are on."); } catch (e) { toast(e.message); } } };
   showTab(tab);
@@ -269,7 +282,9 @@ function updatePill() {
 }
 function showTab(t) {
   tab = t;
-  app.querySelectorAll(".nav button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
+  app.querySelectorAll(".sidenav button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
+  const tt = $("#tabTitle"); if (tt) tt.textContent = tabName(t);
+  const sl = $("#subline"); if (sl) sl.textContent = "";
   clearInterval(pollTimer);
   ({ calls: renderCalls, files: renderFiles, orders: renderOrders, people: renderPeople, chat: renderChat, settings: renderSettings })[t]();
 }
@@ -280,7 +295,9 @@ const fileBase = (x) => { const d = new Date(x.started_at), p = (n) => String(n)
 const when = (iso) => { try { return new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); } catch (e) { return iso || ""; } };
 async function renderCalls() {
   const c = $("#content");
-  c.innerHTML = `<div class="row" style="margin:6px 0 12px;flex-wrap:wrap"><button class="btn small" id="sync">Check now</button><button class="btn small ghost" id="proClients">Clients</button><button class="btn small ghost" id="proWeekly">Weekly</button><button class="btn small ghost" id="manual">Add a recording</button><button class="btn small ghost" id="clearFailed" style="display:none;color:#FF8A8E">Clear failed</button></div><div id="callList"></div>`;
+  c.innerHTML = `<div class="row" style="margin:6px 0 12px;flex-wrap:wrap"><button class="btn small" id="sync">Check now</button><button class="btn small ghost" id="proClients">Clients</button><button class="btn small ghost" id="proWeekly">Weekly</button><button class="btn small ghost" id="manual">Add a recording</button><button class="btn small ghost" id="clearFailed" style="display:none;color:#FF8A8E">Clear failed</button></div>
+    <input class="input" id="callSearch" type="search" placeholder="Search calls: a name, number or word" autocomplete="off" style="margin-bottom:14px" value="${esc(window.__q || "")}" /><div id="followups"></div><div id="callList"></div>`;
+  let qTimer; $("#callSearch").oninput = (e) => { window.__q = e.target.value.trim().toLowerCase(); clearTimeout(qTimer); qTimer = setTimeout(loadCalls, 200); };
   $("#proClients").onclick = () => window.clientsSheet && clientsSheet();
   $("#proWeekly").onclick = () => window.weeklySheet && weeklySheet();
   if (cfg.web) $("#sync").style.display = "none";  // a browser cannot look for recordings by itself
@@ -294,22 +311,51 @@ async function renderCalls() {
   $("#manual").onclick = async () => {
     try { const r = await native("pickRecording", {}); if (r.id) { toast("Sent. Your notes will be ready in a minute."); loadCalls(); } } catch (e) { toast(e.message); }
   };
+  if (!calls.length) { try { calls = JSON.parse(localStorage.getItem("callsCache") || "[]"); } catch (e) { calls = []; } if (calls.length) { window.__callsSig = ""; drawCalls(); } }  // the last list shows at once; the fresh one replaces it when the server answers
   await loadCalls();
-  pollTimer = setInterval(() => { if (!document.hidden && !sheetOpen && tab === "calls") loadCalls(); }, 5000);  // new calls and WhatsApp voice messages show up on their own
+  loadFollowups();
+  pollTimer = setInterval(() => { if (!document.hidden && !sheetOpen && tab === "calls") { loadCalls(); loadFollowups(); } }, 5000);  // new calls and WhatsApp voice messages show up on their own
+}
+// the promises still open, from every call: what to remember today
+async function loadFollowups() {
+  const box = $("#followups");
+  if (!box) return;
+  let list = [];
+  try { list = await api("GET", "/api/app/pro/followups"); } catch (e) { return; }
+  const sig = JSON.stringify(list);
+  if (sig === window.__fuSig) return;
+  window.__fuSig = sig;
+  if (!list.length) { box.innerHTML = ""; return; }
+  const today = new Date().toISOString().slice(0, 10);
+  box.innerHTML = `<div class="glass pad fu"><b>To remember</b><small class="faint" style="display:block;margin:2px 0 6px">What you promised or must do, from your calls</small>
+    ${list.slice(0, 6).map((f) => `<div class="fuRow"><button class="fuTick" data-c="${f.call_id}" data-n="${f.n}" aria-label="Done"></button><div class="t"><span>${esc(f.what)}</span><small>${esc(f.name)}${f.due ? " · " + (f.overdue ? '<b class="late">overdue ' : "<b>") + (f.due === today ? "today" : esc(f.due)) + "</b>" : ""}</small></div></div>`).join("")}
+    ${list.length > 6 ? `<small class="faint">and ${list.length - 6} more</small>` : ""}</div>`;
+  box.querySelectorAll(".fuTick").forEach((b) => (b.onclick = async () => {
+    b.classList.add("done");
+    try { await api("PUT", `/api/app/pro/calls/${b.dataset.c}/promises/${b.dataset.n}`, { done: true }); } catch (e) { toast(e.message); b.classList.remove("done"); return; }
+    window.__fuSig = ""; loadFollowups();
+  }));
 }
 async function loadCalls() {
-  try { calls = await api("GET", "/api/app/calls"); if (window.proOnCalls) proOnCalls(calls); } catch (e) { const l = $("#callList"); if (l) l.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  try { calls = await api("GET", "/api/app/calls"); if (window.proOnCalls) proOnCalls(calls); } catch (e) { const l = $("#callList"); if (l && !calls.length) l.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  try { localStorage.setItem("callsCache", JSON.stringify(calls.slice(0, 40))); } catch (e) { /* storage full: skip */ }
+  drawCalls();
+}
+function drawCalls() {
   const l = $("#callList");
   if (!l) return;
   const cf = $("#clearFailed"); if (cf) cf.style.display = calls.some((x) => x.status === "failed") ? "" : "none";
-  const sig = JSON.stringify(calls.map((x) => [x.id, x.status, x.stage, x.title, x.contact_name, x.phone, x.promises_open, x.quote_status, x.started_at]));
+  const q = window.__q || "";
+  const shown = q ? calls.filter((x) => [x.title, x.summary, x.contact_name, x.phone].some((v) => (v || "").toLowerCase().includes(q))) : calls;
+  const sig = q + JSON.stringify(calls.map((x) => [x.id, x.status, x.stage, x.title, x.contact_name, x.phone, x.promises_open, x.quote_status, x.started_at]));
   if (sig === window.__callsSig && l.childElementCount) return;  // nothing changed since the last look: do not redraw the list (saves battery and avoids flicker)
   window.__callsSig = sig;
   const sub = $("#subline");
   if (sub) sub.textContent = calls.length ? calls.length + " call" + (calls.length === 1 ? "" : "s") + " noted" : "Ready for your first call";
+  if (calls.length && !shown.length) { l.innerHTML = `<div class="glass empty"><p><b>No call matches “${esc(q)}”.</b></p><p>Try a name, a number or a word from the summary.</p></div>`; return; }
   if (!calls.length) { l.innerHTML = `<div class="glass empty">${orb(90, "idle")}<p style="margin-top:12px"><b>No calls yet.</b></p><p>${cfg.web ? "Tap <b>Add a recording</b> and pick a call recording from your Files or Voice Memos." : "Make or take a call with call recording on. DTEK picks the recording up as soon as it is saved,"} Your notes, files and WhatsApp message appear here a minute or two later.</p><button class="btn small" id="trouble" style="margin-top:12px">Not showing? Troubleshoot</button></div>`;
     const tb = $("#trouble"); if (tb && cfg.web) tb.remove(); else if (tb) tb.onclick = troubleshoot; return; }
-  l.innerHTML = calls.map((c) => {
+  l.innerHTML = shown.map((c) => {
     const who = esc(c.contact_name || c.phone || "Unknown caller");
     const cnt = c.counts || {};
     const body = c.status === "processing" ? `<div class="sub"><span class="spin"></span>${esc(c.stage || "Working")}</div>`
@@ -520,7 +566,7 @@ async function renderSettings() {
 async function signOut(silent) {
   await native("signOut");
   try { localStorage.removeItem("waAsked"); } catch (e) { /* ask again at the next sign-in */ }
-  cfg.token = ""; user = null; calls = []; clearInterval(pollTimer);
+  cfg.token = ""; user = null; calls = []; try { localStorage.removeItem("callsCache"); } catch (e) { } clearInterval(pollTimer);
   if (!silent) toast("Signed out.");
   renderAuth("in");
 }
@@ -614,9 +660,23 @@ window.addEventListener("unhandledrejection", (e) => { toast((e.reason && e.reas
 window.__back = () => {
   const s = document.querySelector(".sheet");
   if (s) { (s.__close || (() => s.remove()))(); sheetOpen = false; return true; }
+  const d = document.getElementById("drawer");
+  if (d && d.classList.contains("open")) { drawer(false); return true; }  // back closes the side bar first
   if (user && tab !== "calls") { showTab("calls"); return true; }
   return false;
 };
+// swipe in from the left edge to open the side bar, swipe it left to close
+(function () {
+  let x0 = null, y0 = 0;
+  document.addEventListener("touchstart", (e) => { const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; }, { passive: true });
+  document.addEventListener("touchend", (e) => {
+    if (x0 === null || !user || !document.getElementById("drawer")) { x0 = null; return; }
+    const t = e.changedTouches[0], dx = t.clientX - x0, dy = Math.abs(t.clientY - y0), open = document.getElementById("drawer").classList.contains("open");
+    if (!open && x0 < 24 && dx > 70 && dy < 60 && !document.querySelector(".sheet")) drawer(true);
+    else if (open && dx < -70 && dy < 60) drawer(false);
+    x0 = null;
+  }, { passive: true });
+})();
 window.__resume = () => { if (user && tab === "calls") loadCalls(); checkUpdate(false); if (window.watchIncoming) watchIncoming(); if (window.__resumeWa && document.getElementById('waAutoT')) window.__resumeWa(); };
 window.__openCall = (id) => { if (user) { showTab("calls"); openCall(id); } };
 

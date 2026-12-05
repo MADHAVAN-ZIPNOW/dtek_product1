@@ -163,3 +163,10 @@ def test_tamil_heard_as_malayalam_is_read_again_as_tamil_and_the_names_go_in_the
     lines, _ = asyncio.run(speech_groq.transcribe_full(str(f), "ffmpeg", names="Madhavan, Ravi."))
     assert lines[0]["text"] == "மாதவன் சொன்னது சரி" and ("ta", seen[0][1]) in seen
     assert seen[0][1].endswith("Madhavan, Ravi.")
+
+
+def test_weak_spans_join_close_unsure_parts_worst_first():
+    from app.services.speech_groq import weak_spans
+    out = weak_spans([(0.0, 2.0, -1.0), (3.0, 5.0, -1.2), (40.0, 42.0, -2.0)])
+    assert out[0][0] == 40.0 and len(out) == 2
+    assert out[1][:2] == (0.0, 5.0) and abs(out[1][2] + 1.1) < 1e-9

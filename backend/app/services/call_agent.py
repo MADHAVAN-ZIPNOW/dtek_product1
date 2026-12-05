@@ -98,7 +98,8 @@ Text to turn into a dialogue:
 {chunk}
 """
 KIND = {"phone": "a phone call between two people", "whatsapp": "WhatsApp voice messages (one or two people)", "shared": "an audio recording (one or more people)"}
-NOTE = {"whatsapp": "\n- A voice message is often ONE person talking alone. If the text reads like a single speaker, give every turn to the same speaker (\"me\" for a message the owner sent, otherwise \"them\"); never invent a second person.",
+NOTE = {"phone": "\n- Many phones record only ONE side of a call. If the text reads like one person talking with the other side missing (answers to questions nobody asked, half a conversation), give those turns to the person who is heard and never invent the other person's words.",
+        "whatsapp": "\n- A voice message is often ONE person talking alone. If the text reads like a single speaker, give every turn to the same speaker (\"me\" for a message the owner sent, otherwise \"them\"); never invent a second person.",
         "shared": "\n- If the text reads like one person talking, give every turn to the same speaker; never invent a second person."}
 TONES = {"friendly": "warm and friendly", "formal": "polite and formal", "short": "very short (at most 3 lines)"}
 
@@ -348,6 +349,11 @@ VOICE_HINT = {
                 "Never make a row with no real content. Every row must have a clear 'type' and a 'priority'.",
 }
 VOICE_HINT["shared"] = VOICE_HINT["whatsapp"]
+VOICE_HINT["phone"] = (
+    "\n\nThis is a phone call. Write plain sentences that state the CONTENT directly; no reporting frames ('X said that', 'X mentioned', in Tamil never 'சொன்னார்', 'சொன்னாங்க', 'கூறினார்'). "
+    "KEEP EVERYTHING: every point, problem, question, request, number, amount, name, date, place, decision and promise that was said in the call must appear in some row; nothing may be lost. "
+    "Do not shorten away details; a row's summary may be up to 5 sentences. One row per distinct point (do not merge different points, do not repeat the same point). "
+    "NEVER write a row about the recording or transcript quality (unclear, could not hear); if a part is unclear, leave that part out. Never make a row with no real content.")
 
 
 class CallAgent:

@@ -57,7 +57,25 @@ def echoes_hint(text: str, hint: str, run: int = 5) -> bool:
     return len(words) >= run and any(tuple(words[i:i + run]) in grams for i in range(len(words) - run + 1))
 
 
-GAP_SECONDS = 5.0       # a stretch this long with no words in it is looked at again
+WEAK_LOGPROB = -0.9       # a part Whisper scores below this is "unsure" (clear speech scores about -0.2 to -0.5)
+MAX_WEAK_REQUESTS = 10    # at most this many unsure stretches are read again (four requests each)
+MAX_WEAK_SPAN = 45.0
+
+
+def weak_spans(weak: list[tuple[float, float, float]]) -> list[tuple[float, float, float]]:
+    """Unsure parts that are close together (within 3 s) become one stretch (start, end, mean confidence), worst first; none is longer than 45 s."""
+    out: list[list[float]] = []
+    for a, b, lp in sorted(weak):
+        if out and a - out[-1][1] <= 3.0 and b - out[-1][0] <= MAX_WEAK_SPAN:
+            out[-1][1] = max(out[-1][1], b)
+            out[-1][2].append(lp)  # type: ignore[attr-defined]
+        else:
+            out.append([a, b, [lp]])  # type: ignore[list-item]
+    res = [(a, b, sum(l) / len(l)) for a, b, l in out]  # type: ignore[misc]
+    return sorted(res, key=lambda x: x[2])
+
+
+GAP_SECONDS = 3.5       # a stretch this long with no words in it is looked at again
 MAX_GAP_REQUESTS = 24   # at most this many re-reads per recording (the free plan has request limits)
 MAX_GAP_TOTAL = 1500.0   # and at most this many seconds in total
 
@@ -87,10 +105,16 @@ async def _duration(audio: str, ffmpeg: str) -> float:
         return Path(audio).stat().st_size / 8000.0
 
 
-async def _cut(audio: str, start: float, end: float, dst: Path, ffmpeg: str) -> bool:
+# For noisy stretches: keep only the band where speech lives, remove steady noise (traffic, fan, hiss, crowd hum), lift quiet voices and
+# even out loud bursts so a shout or a horn does not drown the words around it.
+ENHANCE = "highpass=f=150,lowpass=f=3800,afftdn=nr=18:nf=-30:tn=1,speechnorm=e=12:r=0.0005:l=1,dynaudnorm=f=100:g=15:p=0.9"
+
+
+async def _cut(audio: str, start: float, end: float, dst: Path, ffmpeg: str, enhance: bool = False) -> bool:
+    af = ["-af", ENHANCE] if enhance else []
     proc = await asyncio.create_subprocess_exec(
         ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{max(0.0, start):.2f}", "-t", f"{max(1.0, end - start):.2f}", "-i", audio,
-        "-ac", "1", "-ar", "16000", "-b:a", "64k", str(dst), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        "-ac", "1", "-ar", "16000", *af, "-b:a", "64k", str(dst), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
     await proc.wait()
     return proc.returncode == 0 and dst.is_file() and dst.stat().st_size > 0
 
@@ -203,7 +227,9 @@ async def transcribe_full(audio: str, ffmpeg: str, on_progress: Callable[[float,
         args = [path, key] + ([lang] if lang else [])
         return _send(http, *args, **({"hint": hint} if names.strip() else {}))
 
-    def keep(result: dict[str, Any], offset: float, lo: float, hi: float) -> list[tuple[float, float, str]]:
+    weak: list[tuple[float, float, float]] = []  # (start, end, confidence) of parts Whisper was unsure about
+
+    def keep(result: dict[str, Any], offset: float, lo: float, hi: float, collect: bool = False) -> list[tuple[float, float, str]]:
         out: list[tuple[float, float, str]] = []
         for sg in result.get("segments") or []:
             text = collapse_repeats(str(sg.get("text") or "").strip())
@@ -214,6 +240,8 @@ async def transcribe_full(audio: str, ffmpeg: str, on_progress: Callable[[float,
             a0 = offset + float(sg.get("start", 0))
             if text and not echoes_hint(text, hint) and lo <= a0 <= hi:
                 out.append((a0, offset + float(sg.get("end", 0)), text))
+                if collect and sg.get("avg_logprob") is not None and float(sg["avg_logprob"]) < WEAK_LOGPROB:
+                    weak.append((a0, offset + float(sg.get("end", 0)), float(sg["avg_logprob"])))
         if not result.get("segments") and str(result.get("text") or "").strip() and lo <= offset <= hi:
             out.append((offset, offset, collapse_repeats(str(result["text"]).strip())))
         return out
@@ -243,7 +271,7 @@ async def transcribe_full(audio: str, ffmpeg: str, on_progress: Callable[[float,
                             result = again
                     except MediaError:
                         pass  # keep the first reading
-                segs += keep(result, start, 0.0, float("inf"))
+                segs += keep(result, start, 0.0, float("inf"), collect=True)
                 if on_progress:
                     on_progress(float(i), float(len(parts)))
             # a second look at every stretch that came back empty
@@ -259,6 +287,10 @@ async def transcribe_full(audio: str, ffmpeg: str, on_progress: Callable[[float,
                     if not await _cut(audio, lo, g1 + 1.0, piece, ffmpeg):
                         continue
                     found = keep(await send(piece), lo, g0 - 1.0, g1 + 1.0)
+                    if not found:  # nothing in plain sound: try again with the noise removed and the quiet voice lifted
+                        clean = workdir / f"gap_{n}_clean.mp3"
+                        if await _cut(audio, lo, g1 + 1.0, clean, ffmpeg, enhance=True):
+                            found = keep(await send(clean), lo, g0 - 1.0, g1 + 1.0)
                 except MediaError:
                     continue
                 have = {t for _, _, t in segs}
@@ -266,6 +298,29 @@ async def transcribe_full(audio: str, ffmpeg: str, on_progress: Callable[[float,
                 if added:
                     logger.info("Second look at %.0f-%.0f s found %d more part(s)", g0, g1, len(added))
                     segs += added
+            # a second reading of the parts Whisper was unsure about (these are where words get wrong or lost): each stretch is read again
+            # in Tamil and in auto-detect, and the reading it is more sure of replaces the first one
+            if os.getenv("WHISPER_LANGUAGE", "auto").strip().lower() not in ("en", "english"):
+                for n, (w0, w1, conf) in enumerate(weak_spans(weak)[:MAX_WEAK_REQUESTS]):
+                    piece = workdir / f"weak_{n}.mp3"
+                    lo = max(0.0, w0 - 1.0)
+                    try:
+                        if not await _cut(audio, lo, w1 + 1.0, piece, ffmpeg):
+                            continue
+                        tries = [await send(piece, "ta"), await send(piece)]
+                        clean = workdir / f"weak_{n}_clean.mp3"  # the same stretch with the noise taken out: often the only way to hear the words
+                        if await _cut(audio, lo, w1 + 1.0, clean, ffmpeg, enhance=True):
+                            tries += [await send(clean, "ta"), await send(clean)]
+                    except MediaError:
+                        continue
+                    best = max(tries, key=mean_confidence)
+                    if mean_confidence(best) < conf + 0.12:
+                        continue  # no clearly better reading: keep the first one
+                    fresh = keep(best, lo, w0 - 0.5, w1 + 0.5)
+                    old = sum(len(t) for a, _, t in segs if w0 - 0.5 <= a <= w1 + 0.5)
+                    if fresh and sum(len(t) for _, _, t in fresh) >= 0.8 * old:  # never swap in a reading that has fewer words
+                        logger.info("Second reading of %.0f-%.0f s is more sure (%.2f vs %.2f)", w0, w1, mean_confidence(best), conf)
+                        segs = [x for x in segs if not (w0 - 0.5 <= x[0] <= w1 + 0.5)] + fresh
             unread = sum(g1 - g0 for g0, g1 in find_gaps(segs, duration))
         return _lines(sorted(segs)), {"seconds": round(duration), "unread": round(unread)}
     finally:

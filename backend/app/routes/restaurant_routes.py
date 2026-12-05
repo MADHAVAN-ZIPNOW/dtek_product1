@@ -199,6 +199,14 @@ async def _bill_out(request: Request, user: dict, bill: dict) -> dict:
     return {"bill": bill, "lines": rs.receipt_lines(bill, prof["paper"]), "text": rs.receipt_text(bill, prof["paper"])}
 
 
+@router.post("/orders/{order_id}/kot")
+async def kitchen_slip(order_id: str, request: Request, user: User, again: bool = False) -> dict:
+    """The kitchen slip for the dishes not yet sent to the kitchen, ready to print."""
+    kot = await _do(_store(request).kot, user["id"], order_id, again)
+    prof = await asyncio.to_thread(_store(request).profile, user["id"])
+    return {"kot": kot, "lines": rs.kot_lines(kot, prof["paper"])}
+
+
 @router.post("/orders/{order_id}/bill")
 async def make_bill(order_id: str, request: Request, user: User) -> dict:
     """Finishes the table and returns the bill, ready to print (styled lines for the thermal printer) and to read."""

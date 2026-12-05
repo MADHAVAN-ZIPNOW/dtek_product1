@@ -180,3 +180,109 @@ button, a, label, .call, .nav button, .switch, .chip { touch-action: manipulatio
 /* background scenes that are not showing, and everything while the app is in the background, stop working */
 .scene-layer { visibility: hidden; transition: opacity .9s ease, visibility 0s .9s; } .scene-layer.on { visibility: visible; transition: opacity .9s ease, visibility 0s 0s; }
 html.paused *, html.paused *::before, html.paused *::after { animation-play-state: paused !important; }
+
+/* ---- Orders: space, bigger tap targets, calm and smooth ---- */
+#content > .glass + #tables, #tables { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
+#tables .table { margin: 0; padding: 18px; animation: tIn .22s ease-out both; }
+@keyframes tIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.table .head { padding-bottom: 12px; margin-bottom: 4px; flex-wrap: wrap; row-gap: 6px; }
+.table .head b { font-size: 18px; line-height: 1.3; }
+.table .amt { font-size: 19px; }
+.line { gap: 12px; padding: 14px 0; font-size: 15px; line-height: 1.4; }
+.line .n { padding-right: 4px; }
+.qty { gap: 10px; }
+.qty button { width: 40px; height: 40px; font-size: 22px; transition: transform .1s, background .15s; touch-action: manipulation; }
+.qty button:active { transform: scale(.9); background: rgba(255, 255, 255, .18); }
+.qty span { min-width: 24px; font-size: 16px; }
+.table .row { gap: 10px; margin-top: 16px !important; }
+.table .btn.small { min-height: 42px; padding: 0 16px; touch-action: manipulation; }
+#shift { padding: 18px; }
+.shift { gap: 16px; }
+.shift .t small { line-height: 1.5; margin-top: 6px; }
+.heard { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.hrow { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, .06); border-left: 3px solid var(--stroke); font-size: 13px; line-height: 1.4; }
+.hrow .q { color: var(--text-3); } .hrow.ok { border-left-color: #6EE08A; } .hrow.ok b { color: #6EE08A; } .hrow.bad { border-left-color: #FF8A8E; } .hrow.bad b { color: #FF8A8E; } .hrow.work { border-left-color: var(--amber); }
+#setup, #today { padding: 18px; margin-top: 14px !important; }
+#typeForm { gap: 10px; }
+#typeForm .input { min-height: 46px; }
+#today .stats { gap: 12px; margin: 14px 0; } #today .stat { padding: 14px 6px; }
+.setrow { padding: 16px 0; gap: 14px; }
+.pulse { box-shadow: 0 0 0 0 rgba(47, 191, 85, .5); }
+
+/* ---- Whole app: more room, bigger touch targets, smoother movement ---- */
+html { scroll-behavior: smooth; }
+#content, .panel, .sheet .panel { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.call { padding: 16px 18px; margin-bottom: 12px; }
+.call .title { margin-bottom: 4px; line-height: 1.35; } .call .sub { line-height: 1.5; margin-top: 2px; }
+.btn { min-height: 46px; padding: 13px 18px; line-height: 1.3; }
+.btn.small { min-height: 40px; padding: 9px 16px; }
+.input { min-height: 46px; padding: 13px 16px; }
+.sec { margin-top: 22px; } .sec h3 { margin-bottom: 10px; }
+.chip { padding: 5px 11px; line-height: 1.3; }
+.nav button { padding: 12px 4px 14px; gap: 4px; min-height: 58px; }
+.sheet .panel { padding: 20px 18px; padding-bottom: calc(26px + env(safe-area-inset-bottom)); }
+.sheet .panel h2 { margin-bottom: 12px; line-height: 1.3; }
+.glass.pad, .pad { padding: 18px; }
+.empty { padding: 36px 20px; }
+.btn, .call, .nav button, .switch, .qty button { transition: transform .12s ease, background-color .15s ease, opacity .15s ease; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+/* ---- Roomy layout for every screen (the spacing scale in tokens.css is larger too) ---- */
+.top { padding: 16px 20px; }
+.content { padding: 4px 20px 28px; }
+.content > * + * { margin-top: 16px; }
+.content > .call + .call { margin-top: 0; }
+.content > #tables, .content > .sec { margin-top: 18px; }
+.glass + .glass { margin-top: 16px; }
+.perm { padding: 16px 0; gap: 16px; }
+.setup { padding: 20px; gap: 16px; }
+.item { padding: 14px 0; line-height: 1.55; font-size: 15px; }
+.item small { margin-top: 4px; line-height: 1.5; }
+.bubble { padding: 13px 16px; line-height: 1.6; }
+.composer { padding: 10px 20px 16px; gap: 10px; }
+.file { padding: 16px 8px; }
+.notice { padding: 12px 14px; line-height: 1.55; }
+ol.how { line-height: 1.8; } ol.how li { margin: 8px 0; }
+.stats { gap: 12px; }
+.pill { padding: 6px 12px; }
+h1, h2, h3 { line-height: 1.3; }
+p { line-height: 1.55; }
+p + p { margin-top: 10px; }
+/* smoother: only cheap properties move, never `all` */
+.seg button, .steps i { transition: background-color .2s ease, color .2s ease, box-shadow .2s ease, width .2s ease; }
+.sheet .panel { will-change: transform; }
+.bubble { animation-duration: .2s; }
+
+/* ---- Side bar (replaces the bottom tabs) ---- */
+.nav { display: none; }
+.top .grow b { font-size: 18px; letter-spacing: .01em; }
+.burger { flex: none; width: 46px; height: 46px; border-radius: 14px; border: 1px solid var(--stroke); background: var(--surface); display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 5px; touch-action: manipulation; transition: transform .12s ease, background-color .15s; }
+.burger:active { transform: scale(.92); background: var(--surface-2); }
+.burger i { display: block; width: 20px; height: 2px; border-radius: 2px; background: var(--text); }
+.drawer { position: fixed; inset: 0; z-index: 30; pointer-events: none; }
+.drawer .scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, .55); opacity: 0; transition: opacity .22s ease; }
+.drawer .side { position: absolute; top: 0; bottom: 0; left: 0; width: 82%; max-width: 330px; background: #0B0F1D; border-right: 1px solid var(--stroke-hi); transform: translateX(-102%); transition: transform .26s var(--ease); display: flex; flex-direction: column; padding: calc(20px + env(safe-area-inset-top)) 14px calc(20px + env(safe-area-inset-bottom)); overflow-y: auto; will-change: transform; }
+.drawer.open { pointer-events: auto; } .drawer.open .scrim { opacity: 1; } .drawer.open .side { transform: none; }
+.sidehead { display: flex; align-items: center; gap: 14px; padding: 4px 8px 20px; border-bottom: 1px solid var(--stroke); margin-bottom: 12px; }
+.sidehead .mini { width: 44px; height: 44px; flex: none; position: relative; } .sidehead .mini .hero { margin: 0; } .sidehead b { font-size: 18px; }
+.sidenav { display: flex; flex-direction: column; gap: 6px; }
+.sidenav button { display: flex; align-items: center; gap: 16px; text-align: left; border: 0; background: none; color: var(--text-2); padding: 14px 14px; border-radius: 16px; min-height: 62px; touch-action: manipulation; transition: background-color .15s ease, color .15s ease; }
+.sidenav button:active { background: var(--surface-2); }
+.sidenav button.on { background: linear-gradient(135deg, rgba(47, 125, 255, .22), rgba(139, 92, 246, .18)); color: var(--text); box-shadow: inset 0 0 0 1px var(--stroke-hi); }
+.sidenav svg { width: 26px; height: 26px; flex: none; } .sidenav button.on svg { color: var(--blue-hi); }
+.sidenav .lbl { min-width: 0; } .sidenav .lbl b { display: block; font-size: 16px; font-weight: 600; line-height: 1.3; } .sidenav .lbl small { display: block; font-size: 12px; color: var(--text-3); margin-top: 2px; line-height: 1.35; }
+
+/* ---- To remember (follow-ups) ---- */
+.fu { margin-bottom: 16px; }
+.fuRow { display: flex; gap: 14px; align-items: flex-start; padding: 12px 0; border-top: 1px solid var(--stroke); }
+.fuRow .t { flex: 1; min-width: 0; line-height: 1.45; } .fuRow .t small { display: block; color: var(--text-3); margin-top: 3px; } .fuRow .late { color: #FF8A8E; }
+.fuTick { flex: none; width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--stroke-hi); background: none; margin-top: 1px; transition: background-color .15s, border-color .15s; touch-action: manipulation; }
+.fuTick.done { background: var(--green); border-color: var(--green); }
+
+/* ---- Speed: nothing animates all the time on the working screens ---- */
+:root { --shadow-card: 0 4px 14px rgba(0, 0, 0, .32); }
+.hero[data-state="idle"], .hero[data-state="idle"] * { animation: none !important; }  /* the spinning cube moves only while the assistant is working or listening */
+.sc-stars svg { animation: none !important; }
+.screen { animation-duration: .2s; }
+.scene-layer { transition-duration: .3s; }
+.call, .fuRow, .item, .setrow { contain: layout style; }

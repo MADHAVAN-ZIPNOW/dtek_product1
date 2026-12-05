@@ -191,6 +191,22 @@ async def analyze_again(call_id: str, request: Request, user: User) -> dict:
     return {"promises": call["promises"], "insights": call["insights"], "fields": call["fields"], "quote": call.get("quote") or {}}
 
 
+@router.get("/followups")
+async def followups(request: Request, user: User) -> list[dict]:
+    """Every promise not done yet, from all calls: the things to remember (overdue first, then by due date). The Calls screen shows them at the top."""
+    today = _today()
+    out = []
+    for c in await asyncio.to_thread(_store(request).all_calls, user["id"]):
+        for n, p in enumerate(c.get("promises") or []):
+            if p.get("done"):
+                continue
+            due = str(p.get("due") or "")[:10]
+            out.append({"call_id": c["id"], "n": n, "who": p.get("who", ""), "what": p.get("what", ""), "due": due, "overdue": bool(due) and due < today,
+                        "name": c.get("contact_name") or c.get("phone") or "Unknown caller"})
+    out.sort(key=lambda x: (x["due"] or "9999", x["name"]))
+    return out[:30]
+
+
 @router.put("/calls/{call_id}/promises/{n}")
 async def promise_done(call_id: str, n: int, body: Done, request: Request, user: User) -> dict:
     call = await _get(request, user, call_id)
