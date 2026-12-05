@@ -19,8 +19,8 @@ android {
         applicationId = "com.dtek.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 43
-        versionName = "1.0.42"
+        versionCode = 44
+        versionName = "1.0.43"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }  // only real phones: keeps the on-device "Hi DTEK" listener small
         buildConfigField("String", "DEFAULT_SERVER", "\"${project.findProperty("jarvisServerUrl") ?: "http://10.0.2.2:8002"}\"")
     }

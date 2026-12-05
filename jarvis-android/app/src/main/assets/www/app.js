@@ -516,6 +516,7 @@ function renderChat() {
   };
   if (!cfg.web) { api("GET", "/api/app/assistant/turns?after=0").then((t) => { lastVoice = t.reduce((m, x) => Math.max(m, x.id), 0); pullVoice(); }).catch(() => pullVoice()); pollTimer = setInterval(pullVoice, 2500); }
   $("#msgs").addEventListener("click", (e) => { const a = e.target.closest("a[data-ext]"); if (a) { e.preventDefault(); native("openUrl", { url: a.dataset.ext }); } });
+  $("#chatIn").addEventListener("focus", () => setTimeout(() => { const f = $("#chatForm"); if (f) f.scrollIntoView({ block: "end" }); }, 350));  // keep the box in view when the keyboard opens
   $("#chatIn").addEventListener("input", (e) => { e.target.style.height = "auto"; e.target.style.height = Math.min(120, e.target.scrollHeight) + "px"; });
   $("#chatForm").onsubmit = async (e) => {
     e.preventDefault();

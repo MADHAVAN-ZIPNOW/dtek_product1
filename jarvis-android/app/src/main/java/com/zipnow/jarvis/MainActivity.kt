@@ -39,6 +39,16 @@ class MainActivity : Activity() {
         web.settings.allowFileAccess = true
         web.settings.mediaPlaybackRequiresUserGesture = true
         web.setBackgroundColor(0xFFF4F5FA.toInt())
+        // Android 15 and newer draw apps edge to edge: nothing resizes for the keyboard and the screen runs under the status bar. Keep the page clear of the
+        // status bar, the navigation bar and the keyboard, so the text being typed is always visible.
+        if (Build.VERSION.SDK_INT >= 35) {
+            web.setOnApplyWindowInsetsListener { v, insets ->
+                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
+                v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+                android.view.WindowInsets.CONSUMED
+            }
+        }
         web.webViewClient = WebViewClient()
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         web.webChromeClient = object : WebChromeClient() {
