@@ -75,6 +75,9 @@ async def current_user(request: Request) -> dict:
     user = await asyncio.to_thread(request.app.state.users.verify, token) if token else None
     if user is None:
         raise HTTPException(status_code=401, detail="Please sign in again.")
+    stats = getattr(request.app.state, "stats", None)
+    if stats is not None:
+        stats.seen(user["id"])
     return user
 
 
@@ -84,6 +87,13 @@ User = Annotated[dict, Depends(current_user)]
 def _guard(request: Request) -> None:
     if not _limiter.check(request.client.host if request.client else "unknown"):
         raise HTTPException(status_code=429, detail="Too many attempts. Wait a minute and try again.")
+
+
+def _dial(user: dict) -> str | None:
+    """The phone code of the person's country, for WhatsApp links to numbers saved without a country code."""
+    from ..services import countries as cc
+    c = cc.get(user.get("country", ""))
+    return c["dial"] if c else None
 
 
 async def _account(request: Request, action) -> dict:
@@ -111,6 +121,31 @@ async def sign_in(body: SignIn, request: Request) -> dict:
     return await _account(request, lambda: request.app.state.users.sign_in(body.email, body.password))
 
 
+class CountryIn(BaseModel):
+    code: str = Field(min_length=2, max_length=2)
+    apply_to_bills: bool = True
+
+
+@router.get("/countries")
+async def countries() -> dict:
+    """The countries a person can choose, with their money, tax, date style and the call-recording guidance."""
+    from ..services import countries as cc
+    return {"countries": cc.all_countries(), "guidance": cc.GROUPS}
+
+
+@router.put("/country")
+async def set_country(body: CountryIn, request: Request, user: User) -> dict:
+    """The person's country: it sets the phone code for WhatsApp links and (when asked) the money, tax and date style on the restaurant bills."""
+    from ..services import countries as cc
+    c = cc.get(body.code)
+    if c is None:
+        raise HTTPException(status_code=422, detail="That country is not in the list.")
+    me = await asyncio.to_thread(request.app.state.users.set_country, user["id"], c["code"])
+    if body.apply_to_bills:
+        await asyncio.to_thread(request.app.state.restaurant.set_profile, user["id"], {"currency": c["currency"], "tax_label": c["tax_label"], "gst_percent": c["tax_rate"], "date_format": c["date_format"]})
+    return {"user": me, "country": c}
+
+
 class DeleteAccount(BaseModel):
     password: str
 
@@ -129,9 +164,23 @@ async def delete_account(body: DeleteAccount, request: Request, user: User) -> d
     return {"deleted": True, "deleted_calls": deleted}
 
 
+def _is_admin(user: dict, settings: Settings) -> bool:
+    return (user.get("email") or "").lower() in set(getattr(settings, "admin_users", ()))
+
+
 @router.get("/me")
-async def me(user: User) -> dict:
-    return user
+async def me(user: User, settings: Annotated[Settings, Depends(get_settings)]) -> dict:
+    return {**user, "is_admin": _is_admin(user, settings)}
+
+
+@router.get("/admin/stats")
+async def admin_stats(request: Request, user: User, settings: Annotated[Settings, Depends(get_settings)]) -> dict:
+    """For the owner of the app (the e-mails in ADMIN_EMAILS): how many people use it and how many downloaded it. Counts only."""
+    if not _is_admin(user, settings):
+        raise HTTPException(status_code=403, detail="Only the owner of the app can see this.")
+    users = await asyncio.to_thread(request.app.state.users._load, True)
+    calls = await asyncio.to_thread(lambda: sum(1 for k in request.app.state.calls.store._storage.keys("calls/") if k.endswith(".json.enc")))
+    return await asyncio.to_thread(request.app.state.stats.snapshot, users, calls)
 
 
 @router.post("/calls", status_code=202)
@@ -231,7 +280,7 @@ async def assistant_turns(request: Request, user: User, after: int = 0) -> list[
 async def get_call(call_id: str, request: Request, user: User) -> dict:
     call = await _get(request, user, call_id)
     agent = request.app.state.calls
-    return {**{k: v for k, v in call.items() if k != "user"}, "sections": call_sections(call), "whatsappLink": agent.whatsapp(call)["link"],
+    return {**{k: v for k, v in call.items() if k != "user"}, "sections": call_sections(call), "whatsappLink": agent.whatsapp(call, _dial(user))["link"],
             "files": [k for k in FILE_KINDS if call["status"] == "done" and (k in ("xlsx", "docx", "pptx") or k in (call.get("extras") or []))]}
 
 
@@ -268,7 +317,7 @@ async def set_contact(call_id: str, body: Contact, request: Request, user: User)
 
 @router.get("/calls/{call_id}/whatsapp")
 async def whatsapp(call_id: str, request: Request, user: User) -> dict:
-    return request.app.state.calls.whatsapp(await _get(request, user, call_id))
+    return request.app.state.calls.whatsapp(await _get(request, user, call_id), _dial(user))
 
 
 @router.post("/calls/{call_id}/whatsapp")
@@ -281,7 +330,7 @@ async def reword_whatsapp(call_id: str, body: Tone, request: Request, user: User
         raise HTTPException(status_code=409, detail="The call is still being processed.")
     agent = request.app.state.calls
     await agent.reword(call, body.tone)
-    return agent.whatsapp(call)
+    return agent.whatsapp(call, _dial(user))
 
 
 @router.delete("/calls/{call_id}", status_code=204)
@@ -305,16 +354,24 @@ def _version() -> dict:
 async def latest_version(request: Request) -> dict:
     """The newest app version available. The app compares versionCode with its own and offers the update."""
     v = _version()
-    v["url"] = str(request.base_url).rstrip("/") + "/download/DTEK.apk"
+    v["url"] = str(request.base_url).rstrip("/") + "/download/DTEK.apk?src=app"  # the app's own update: counted as an update, not a new download
     v["available"] = (DOWNLOADS / "DTEK.apk").is_file() and v["versionCode"] > 0
     return v
 
 
 @public.get("/download/DTEK.apk")
-async def download_apk() -> FileResponse:
+async def download_apk(request: Request, src: str = "") -> FileResponse:
     f = DOWNLOADS / "DTEK.apk"
     if not f.is_file():
         raise HTTPException(status_code=404, detail="The app is not published yet.")
+    rng = request.headers.get("range", "")
+    stats = getattr(request.app.state, "stats", None)
+    if stats is not None and (not rng or rng.startswith("bytes=0-")):  # count a download once, not every resumed piece
+        try:
+            version = str(json.loads((DOWNLOADS / "version.json").read_text(encoding="utf8")).get("versionName", ""))
+        except (OSError, ValueError):
+            version = ""
+        await asyncio.to_thread(stats.download, version, src == "app")
     return FileResponse(f, media_type="application/vnd.android.package-archive", filename="DTEK.apk")
 
 

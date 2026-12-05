@@ -278,9 +278,11 @@ const PRO_REGIONS = {
   uk: ["United Kingdom", "A business may record calls for lawful reasons but must tell people, and look after the recording under UK GDPR. Say at the start that the call is recorded."],
   eu: ["European Union", "Tell people before you record and have a lawful reason (GDPR). They can ask you to delete the recording and notes."],
   in: ["India", "Tell the other person that you record the call. Recording without their knowledge can break their privacy."],
+  ca: ["Canada", "You may record a call you take part in, but if you use it for business you must tell people and look after it under privacy law (PIPEDA or your province's law). Say at the start that the call is recorded."],
+  au: ["Australia and New Zealand", "The rules differ by state or territory, and in many places everyone on a private call must agree to be recorded. Say at the start that the call is recorded and wait for a yes."],
   other: ["Somewhere else", "Rules differ by country. Always tell people that the call is recorded."],
 };
-function proGuessRegion() { const l = (navigator.language || "").toLowerCase(); return l.endsWith("-us") ? "us" : l.endsWith("-gb") ? "uk" : l.endsWith("-in") || l.startsWith("ta") || l.startsWith("hi") ? "in" : "other"; }
+function proGuessRegion() { if (window.__countryGroup && PRO_REGIONS[window.__countryGroup]) return window.__countryGroup; const l = (navigator.language || "").toLowerCase(); return l.endsWith("-us") ? "us" : l.endsWith("-gb") ? "uk" : l.endsWith("-in") || l.startsWith("ta") || l.startsWith("hi") ? "in" : "other"; }
 async function proConsentGate() {
   if (typeof user === "undefined" || !user || document.querySelector(".sheet")) return;
   let w;

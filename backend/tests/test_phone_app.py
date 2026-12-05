@@ -252,7 +252,7 @@ def test_app_update_check_download_and_install_page(world, tmp_path, monkeypatch
     (tmp_path / "dtek-logo.png").write_bytes(b"png")
     monkeypatch.setattr(app_routes, "DOWNLOADS", tmp_path)
     v = client.get("/api/app/version").json()  # open to the phone before anyone signs in
-    assert v["available"] is True and v["versionCode"] == 7 and v["versionName"] == "1.2.0" and v["url"].endswith("/download/DTEK.apk")
+    assert v["available"] is True and v["versionCode"] == 7 and v["versionName"] == "1.2.0" and v["url"].endswith("/download/DTEK.apk?src=app")
     assert client.get("/download/DTEK.apk").content == b"PK-fake-apk"
     assert client.get("/download/DTEK.apk").headers["content-type"] == "application/vnd.android.package-archive"
     page = client.get("/get")

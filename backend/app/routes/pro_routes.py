@@ -100,6 +100,12 @@ async def _ai(request: Request, coro):
         raise HTTPException(status_code=502, detail="The assistant could not do that just now. Please try again in a moment.") from exc
 
 
+def _dial(user: dict) -> str | None:
+    from ..services import countries as cc
+    c = cc.get(user.get("country", ""))
+    return c["dial"] if c else None
+
+
 def _today() -> str:
     return datetime.now().strftime("%Y-%m-%d")
 
@@ -320,7 +326,7 @@ async def nudge(call_id: str, request: Request, user: User) -> dict:
     call = _done_call(await _get(request, user, call_id))
     ws = await asyncio.to_thread(_ws(request).get, user["id"])
     text = await insights.chase_text(request.app.state.calls.think, call, ws)
-    return {"text": text, "link": request.app.state.calls.whatsapp({**call, "whatsapp": text})["link"]}
+    return {"text": text, "link": request.app.state.calls.whatsapp({**call, "whatsapp": text}, _dial(user))["link"]}
 
 
 @router.post("/calls/{call_id}/translate")
@@ -333,7 +339,7 @@ async def translate_message(call_id: str, body: Lang, request: Request, user: Us
     if not out["message"]:
         raise HTTPException(status_code=502, detail="The translation did not work. Please try again.")
     await asyncio.to_thread(_ws(request).remember_language, user["id"], call_files.contact_key(call), body.language)
-    return {**out, "link": request.app.state.calls.whatsapp({**call, "whatsapp": out["message"]})["link"], "language": body.language}
+    return {**out, "link": request.app.state.calls.whatsapp({**call, "whatsapp": out["message"]}, _dial(user))["link"], "language": body.language}
 
 
 # ------------------------------------------------------------------ client memory

@@ -44,6 +44,7 @@ const EYE = {
   off: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.9 17.9A10.9 10.9 0 0 1 12 19c-7 0-11-7-11-7a19.8 19.8 0 0 1 5.1-5.9M9.9 4.2A10.7 10.7 0 0 1 12 4c7 0 11 7 11 7a19.9 19.9 0 0 1-3.2 4.2M14.1 14.1a3 3 0 1 1-4.2-4.2"/><path d="M1 1l22 22"/></svg>',
 };
 const ICON = {
+  admin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>',
   calls: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>',
   chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg>',
   settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
@@ -252,7 +253,7 @@ function renderSetup(step) {
 // ---------- home ----------
 // the side bar: each screen is named for what it does
 const TABS = [["calls", "Call Notes", "Phone calls and WhatsApp audio, written up"], ["files", "Documents", "Excel, Word and PowerPoint"], ["orders", "Waiter Orders", "Voice orders, tables and bills"],
-  ["people", "Connections", "Chat and share with people"], ["chat", "Assistant", "Ask anything, search the web"], ["settings", "Settings", "Account, WhatsApp, updates"]];
+  ["people", "Connections", "Chat and share with people"], ["chat", "Assistant", "Ask anything, search the web"], ["settings", "Settings", "Account, WhatsApp, updates"], ["admin", "Admin", "Users, downloads and usage"]];
 const tabName = (k) => (TABS.find((x) => x[0] === k) || [0, ""])[1];
 function drawer(open) {
   const d = $("#drawer");
@@ -260,7 +261,7 @@ function drawer(open) {
 }
 function renderHome() {
   setTimeout(() => { if (window.askWhatsApp) askWhatsApp(); }, 1200);  // once after each sign-in: offer to pick up WhatsApp voice messages automatically
-  const items = TABS.filter(([k]) => !(cfg.web && (k === "people" || k === "orders")));
+  const items = TABS.filter(([k]) => !(cfg.web && (k === "people" || k === "orders")) && (k !== "admin" || (user && user.is_admin)));
   app.innerHTML = `<section class="screen">
     <div class="top"><button class="burger" id="burger" aria-label="Menu"><i></i><i></i><i></i></button><div class="grow"><b id="tabTitle"></b><div class="faint" id="subline"></div></div><span class="pill" id="watchPill"></span></div>
     <div class="content" id="content"></div>
@@ -271,6 +272,7 @@ function renderHome() {
   $("#burger").onclick = () => drawer(true);
   $("#scrim").onclick = () => drawer(false);
   updatePill();
+  api("GET", "/api/app/me").then(async (u) => { user = u; addAdminTab(); const c = await applyCountry(u.country); window.__countryName = c ? c.name : ""; if (!u.country) setTimeout(() => { if (!document.querySelector(".sheet")) countrySheet(true); }, 600); }).catch(() => {});
   $("#watchPill").onclick = async () => { if (!cfg.watching) { try { await native("setWatching", { on: true }); cfg.watching = true; updatePill(); toast("Call notes are on."); } catch (e) { toast(e.message); } } };
   showTab(tab);
 }
@@ -286,7 +288,7 @@ function showTab(t) {
   const tt = $("#tabTitle"); if (tt) tt.textContent = tabName(t);
   const sl = $("#subline"); if (sl) sl.textContent = "";
   clearInterval(pollTimer);
-  ({ calls: renderCalls, files: renderFiles, orders: renderOrders, people: renderPeople, chat: renderChat, settings: renderSettings })[t]();
+  ({ calls: renderCalls, files: renderFiles, orders: renderOrders, people: renderPeople, chat: renderChat, settings: renderSettings, admin: renderAdmin })[t]();
 }
 
 // ----- calls -----
@@ -542,6 +544,7 @@ function renderWebSettings() {
       <button class="btn" id="recHelp" style="margin:6px 0">How to record my calls</button>
       <button class="btn" id="webBiz" style="margin:6px 0">Business and integrations</button>
       <button class="btn" id="webPrivacy" style="margin:6px 0">Privacy and your data</button>
+      <button class="btn" id="ctBtn" style="margin:6px 0">Country and recording advice</button>
       <button class="btn ghost" id="delAcct" style="margin:6px 0;color:#F0868A">Delete my account</button>
       <p class="faint" style="margin:8px 0;line-height:1.5"><b>On an iPhone:</b> tap the Share button in Safari, then <b>Add to Home Screen</b>, so it opens like an app.</p></div>
     <p class="faint" style="text-align:center;margin:14px 0">DTEK web · Only the recordings you add are used. Nothing is sent without your account.</p>`;
@@ -549,6 +552,7 @@ function renderWebSettings() {
   $("#recHelp").onclick = () => renderSetup(2);
   $("#webBiz").onclick = () => window.businessSheet && businessSheet();
   $("#webPrivacy").onclick = () => window.privacySheet && privacySheet();
+  if ($("#ctBtn")) $("#ctBtn").onclick = () => countrySheet(false);
   $("#delAcct").onclick = deleteAccountSheet;
 }
 async function renderSettings() {
@@ -568,6 +572,7 @@ async function renderSettings() {
       <div class="setrow"><div class="t"><b>WhatsApp voice messages: choose the folder yourself</b><small id="waf">${cfg.waFolder ? "Folder: " + esc(cfg.waFolder) + " · new voice messages (sent and received) get notes" : "Not set. Tap Choose, open Android › media › com.whatsapp › WhatsApp › Media › WhatsApp Voice Notes, then Use this folder."}</small></div><button class="btn small" id="pickWa">Choose</button></div>
       <div class="setrow"><div class="t"><b>Pick up recordings instantly</b><small>Reacts the moment a recording is saved and checks every 3 seconds. Shows a small notification and uses a little more battery.</small></div><button class="switch ${cfg.recWatch ? "on" : ""}" id="tRec" aria-label="Watch the recordings folder closely"></button></div>
       <div class="setrow"><div class="t"><b>Privacy and your data</b><small>Where your data is kept, the recording notice, export and delete.</small></div><button class="btn small" id="proPrivacy">Open</button></div>
+      <div class="setrow"><div class="t"><b>Country</b><small>${esc(window.__countryName || (user && user.country) || "Not chosen yet")}: money, tax, dates, phone code and recording advice.</small></div><button class="btn small" id="ctBtn">Change</button></div>
       <div class="setrow"><div class="t"><b>Delete my account</b><small>Removes your login and everything kept about you: calls, files, Excel and orders. This cannot be undone.</small></div><button class="btn small ghost" id="delAcct" style="color:#F0868A">Delete</button></div>
       <div class="setrow"><div class="t"><b>Recap when a call starts</b><small>A small card over the call screen with what is still open with that person.</small></div><button class="btn small" id="proRecap">Set up</button></div>
       <div class="setrow"><div class="t"><b>Business and integrations</b><small>Logo, profession, GST, payment link, Google Sheets, HubSpot, Zoho.</small></div><button class="btn small" id="proBiz">Open</button></div>
@@ -601,12 +606,83 @@ async function renderSettings() {
   if ($("#keep")) $("#keep").onclick = () => renderSetup(5);
   $("#proBiz").onclick = () => window.businessSheet && businessSheet();
   $("#proPrivacy").onclick = () => window.privacySheet && privacySheet();
+  if ($("#ctBtn")) $("#ctBtn").onclick = () => countrySheet(false);
   $("#delAcct").onclick = deleteAccountSheet;
   $("#proRecap").onclick = () => window.recapSheet && recapSheet();
   $("#perm").onclick = async () => { await native("requestPerms"); await native("batteryExempt").catch(() => {}); renderSettings(); };
   $("#srv2").onclick = serverSheet;
   native("checkUpdate").then((u) => { const v = $("#ver"); if (v) v.textContent = "Version " + u.current + (u.available ? " (new version " + u.versionName + " ready)" : " (newest)"); }).catch(() => {});
   $("#upd").onclick = () => checkUpdate(true);
+}
+
+// ----- admin: for the owner of the app only (the server checks it too) -----
+function addAdminTab() {
+  const nav = document.querySelector(".sidenav");
+  if (!nav || !user || !user.is_admin || nav.querySelector('[data-t="admin"]')) return;
+  const t = TABS.find((x) => x[0] === "admin");
+  nav.insertAdjacentHTML("beforeend", `<button data-t="admin">${ICON.admin}<span class="lbl"><b>${t[1]}</b><small>${t[2]}</small></span></button>`);
+  const b = nav.querySelector('[data-t="admin"]');
+  b.onclick = () => { drawer(false); showTab("admin"); };
+}
+async function renderAdmin() {
+  const c = $("#content");
+  c.style.cssText = "";
+  c.innerHTML = `<div id="adm"><div class="empty">Loading…</div></div>`;
+  let d;
+  try { d = await api("GET", "/api/app/admin/stats"); } catch (e) { $("#adm").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const card = (n, label, sub) => `<div class="stat"><b>${n}</b><span>${label}</span>${sub ? `<small class="faint" style="display:block;margin-top:2px">${sub}</small>` : ""}</div>`;
+  const max = Math.max(1, ...d.series.map((x) => Math.max(x.downloads, x.signups)));
+  const vers = Object.entries(d.downloads.versions).sort((a, b) => b[1] - a[1]);
+  const ctry = Object.entries(d.countries).sort((a, b) => b[1] - a[1]);
+  $("#adm").innerHTML = `
+    <div class="glass pad"><b>People</b><div class="stats" style="flex-wrap:wrap">${card(d.users.total, "Signed up", "+" + d.users.today + " today")}${card(d.users.active_today, "Active today")}${card(d.users.active7, "Active 7 days")}${card(d.users.last30, "New in 30 days")}</div></div>
+    <div class="glass pad"><b>Downloads</b><div class="stats" style="flex-wrap:wrap">${card(d.downloads.total, "Downloads", "+" + d.downloads.today + " today")}${card(d.downloads.last7, "Last 7 days")}${card(d.downloads.last30, "Last 30 days")}${card(d.downloads.updates, "App updates")}</div>
+      ${vers.length ? `<div style="margin-top:12px">${vers.map(([v, n]) => `<div class="setrow" style="padding:8px 0"><div class="t"><b>Version ${esc(v)}</b></div><b>${n}</b></div>`).join("")}</div>` : ""}</div>
+    <div class="glass pad"><b>Last 14 days</b><div class="bars">${d.series.map((x) => `<div class="bar" title="${x.day}: ${x.downloads} downloads, ${x.signups} sign-ups"><i style="height:${Math.round((x.downloads / max) * 100)}%"></i><i class="b2" style="height:${Math.round((x.signups / max) * 100)}%"></i><span>${x.day.slice(8)}</span></div>`).join("")}</div>
+      <small class="faint"><span class="dotk"></span> downloads <span class="dotk b2"></span> sign-ups</small></div>
+    <div class="glass pad"><b>Use</b><div class="stats">${card(d.calls.total, "Calls noted")}${card(ctry.length, "Countries")}</div>
+      ${ctry.slice(0, 8).map(([k, n]) => `<div class="setrow" style="padding:8px 0"><div class="t"><b>${esc(k)}</b></div><b>${n}</b></div>`).join("")}</div>
+    <div class="glass pad"><b>Newest people</b>${d.recent.map((r) => `<div class="setrow" style="padding:8px 0"><div class="t"><b>${esc(r.name)}</b><small>${esc(r.country || "country not chosen")}</small></div><small class="faint">${esc(r.when)}</small></div>`).join("") || '<div class="faint">Nobody yet.</div>'}</div>
+    <p class="faint" style="margin:12px 4px">Only counts are kept. Downloads are counted when the app file is fetched from the install page; updates inside the app are counted separately. Play Store installs are not included.</p>`;
+}
+
+// ----- country: money, tax, date style, phone code and the call-recording guidance follow it -----
+let countryList = null;
+async function loadCountries() {
+  if (countryList) return countryList;
+  try { countryList = await api("GET", "/api/app/countries"); try { localStorage.setItem("countries", JSON.stringify(countryList)); } catch (e) { /* full */ } }
+  catch (e) { try { countryList = JSON.parse(localStorage.getItem("countries") || "null"); } catch (e2) { countryList = null; } }
+  return countryList;
+}
+async function applyCountry(code) {
+  const l = await loadCountries();
+  const c = l && l.countries.find((x) => x.code === code);
+  window.__countryGroup = c ? c.group : "other";
+  return c;
+}
+async function countrySheet(first) {
+  const l = await loadCountries();
+  if (!l) { toast("Could not load the countries. Check your connection."); return; }
+  const s = sheetOf(`<h2>${first ? "Where are you?" : "Your country"}</h2><p class="muted" style="margin:6px 0 12px;line-height:1.5">This sets the money, tax and date style on your bills, the phone code for WhatsApp links, and the call-recording advice. You can change it any time.</p>
+    <input class="input" id="ctQ" type="search" placeholder="Search a country" autocomplete="off" /><div id="ctList" style="margin-top:12px;max-height:48vh;overflow-y:auto"></div>
+    ${first ? `<p class="faint" style="margin-top:8px">Not in the list? Pick the nearest and change the tax and currency yourself in Waiter Orders → Restaurant on the bill.</p>` : ""}`, true);
+  if (first) s.onclick = null;
+  const draw = () => {
+    const q = $("#ctQ", s).value.trim().toLowerCase();
+    $("#ctList", s).innerHTML = l.countries.filter((c) => !q || c.name.toLowerCase().includes(q) || c.code.toLowerCase() === q).map((c) =>
+      `<button class="glass call" data-c="${c.code}" style="margin-bottom:8px;padding:12px 16px"><div class="title">${esc(c.name)}${user && user.country === c.code ? " ✓" : ""}</div><div class="faint">${esc(c.currency)} · ${esc(c.tax_label)}${c.tax_rate ? " " + c.tax_rate + "%" : ""} · +${c.dial}</div></button>`).join("") || `<div class="empty">No country matches.</div>`;
+    s.querySelectorAll("[data-c]").forEach((b) => (b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const r = await api("PUT", "/api/app/country", { code: b.dataset.c, apply_to_bills: true });
+        user = r.user; window.__countryGroup = r.country.group; ordersSig = "";
+        s.__close(); toast("Country set: " + r.country.name + ".");
+        if (tab === "settings") renderSettings();
+      } catch (e) { toast(e.message); b.disabled = false; }
+    }));
+  };
+  $("#ctQ", s).oninput = draw;
+  draw();
 }
 
 // delete the account for good: the password is asked again, then the login and all data are removed

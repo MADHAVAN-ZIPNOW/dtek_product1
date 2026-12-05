@@ -578,8 +578,8 @@ class CallAgent:
         options.disallowed_tools = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "NotebookEdit", "Task", "TodoWrite"]
         return (await self.claude.run_custom(prompt, options, timeout=180)).strip()
 
-    def whatsapp(self, call: dict[str, Any]) -> dict[str, str]:
-        return {"phone": call["phone"], "text": call["whatsapp"], "link": call_files.whatsapp_link(call["phone"], call["whatsapp"], self.default_country)}
+    def whatsapp(self, call: dict[str, Any], dial: str | None = None) -> dict[str, str]:
+        return {"phone": call["phone"], "text": call["whatsapp"], "link": call_files.whatsapp_link(call["phone"], call["whatsapp"], dial or self.default_country)}
 
     async def reword(self, call: dict[str, Any], tone: str) -> str:
         answer = await self.claude.run_custom(

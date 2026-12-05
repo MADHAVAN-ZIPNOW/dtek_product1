@@ -84,6 +84,15 @@ class UserStore:
             raise AccountError("Email or password is not right.", 401)
         return self.public(user)
 
+    def set_country(self, user_id: str, code: str) -> dict:
+        with self._lock:
+            users = dict(self._load(fresh=True))
+            if user_id not in users:
+                raise AccountError("Account not found.", 404)
+            users[user_id] = {**users[user_id], "country": code}
+            self._save(users)
+            return self.public(users[user_id])
+
     def delete_account(self, user_id: str, password: str) -> None:
         """Removes the login itself (after the password is checked). The person's calls and files are removed by the caller."""
         with self._lock:
@@ -100,7 +109,7 @@ class UserStore:
 
     @staticmethod
     def public(u: dict) -> dict:
-        return {"id": u["id"], "name": u["name"], "email": u["email"]}
+        return {"id": u["id"], "name": u["name"], "email": u["email"], "country": u.get("country", "")}
 
     # -- tokens ----------------------------------------------------------------------------------------------------
     def _sig(self, body: str) -> str:

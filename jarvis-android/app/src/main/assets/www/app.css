@@ -339,3 +339,12 @@ body { background: var(--bg); }
 .bc-it .q { background: #E3F5EE; color: #0E8A6B; }
 .billcard { color: #17261F; }
 .logo { filter: drop-shadow(0 0 12px rgba(16, 163, 127, .45)); }
+
+/* ---- Admin ---- */
+#adm .glass { margin-bottom: 14px; }
+#adm .stats { gap: 10px; } #adm .stat { min-width: calc(50% - 5px); flex: 1 1 calc(50% - 5px); }
+.bars { display: flex; align-items: flex-end; gap: 4px; height: 120px; margin: 14px 0 6px; }
+.bar { flex: 1; height: 100%; display: flex; align-items: flex-end; gap: 1px; position: relative; padding-bottom: 16px; }
+.bar i { flex: 1; background: var(--blue); border-radius: 3px 3px 0 0; min-height: 2px; } .bar i.b2 { background: var(--amber); }
+.bar span { position: absolute; bottom: 0; left: 0; right: 0; text-align: center; font-size: 9px; color: var(--text-3); }
+.dotk { display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--blue); margin: 0 4px 0 8px; } .dotk.b2 { background: var(--amber); }

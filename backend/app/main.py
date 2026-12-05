@@ -110,6 +110,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         os.getenv("DEFAULT_COUNTRY_CODE", "91") or "91",
     )
     app.state.calls.workspace = app.state.workspace  # the calls use the business profile (profession, logo, webhook)
+    from .services.stats import AppStats
+    app.state.stats = AppStats(storage)  # how many people and downloads: counts only
     from .services.voice_assistant import VoiceAssistant
     app.state.voice = VoiceAssistant(app.state.calls, app.state.http)  # hands-free: "Hi DTEK"
     try:
