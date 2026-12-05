@@ -218,6 +218,9 @@ def append_to_log(existing: bytes | None, call: dict[str, Any]) -> bytes:
         head.font, head.fill = Font(bold=True, color="FFFFFF", name=FONT), PatternFill("solid", fgColor=BLUE)
         head.alignment = Alignment(vertical="center", wrap_text=True)
         ws.column_dimensions["N"].width = LOG_WIDTHS[-1]
+        for i in range(2, ws.max_row + 1):  # rows made before the column existed were all phone calls
+            if ws.cell(i, 1).value:
+                ws.cell(i, len(LOG_HEADERS), "Phone call").font = Font(name=FONT)
     if ws.cell(1, ID_COL).value != "ID":  # a hidden column that says which call a row came from, so rows can be moved to another person later
         ws.cell(1, ID_COL, "ID")
         ws.column_dimensions["O"].hidden = True

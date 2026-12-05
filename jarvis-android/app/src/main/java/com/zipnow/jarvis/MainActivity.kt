@@ -421,7 +421,11 @@ class MainActivity : Activity() {
                 return "{}"
             }
             "waAuto" -> return JSONObject().put("on", FolderWatcher.waAutoAllowed(this)).toString()
-            "waNames" -> return JSONObject().put("on", WaNames.allowed(this)).toString()
+            "waNames" -> return JSONObject().put("on", WaNames.allowed(this)).put("chat", WaNames.chatAllowed(this)).toString()
+            "openAccessibility" -> {
+                runOnUiThread { try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (e: Exception) { } }
+                return "{}"
+            }
             "openNotifAccess" -> {
                 runOnUiThread { try { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (e: Exception) { } }
                 return "{}"

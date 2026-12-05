@@ -257,8 +257,19 @@ class CallStore:
 
     def append_to_log(self, user_id: str, call: dict[str, Any]) -> None:
         """Adds this call's rows to the Excel file of the person it was with (made the first time; never a new file for the same person)."""
+        if call_files.contact_key(call) == "unknown":
+            return  # nobody to file it under: it is never mixed into another person's Excel; it is filed the moment the owner says who it was with
         key = self._log_key(user_id, call)
         current = self._read(key)
+        if current is None and call.get("phone") and call.get("contact_name"):
+            # the same person may already have a file made from their name alone (a WhatsApp voice message before any phone call): continue THAT file, never start a second one
+            by_name = self._log_key(user_id, {"contact_name": call["contact_name"]})
+            current = self._read(by_name)
+            if current is not None and by_name != key:
+                try:
+                    self._storage.delete(by_name)
+                except KeyError:
+                    pass
         if current is None:  # first time for this person: start from their rows in the old single file, if they are there
             old = self._read(f"{self._prefix(user_id)}call-log.xlsx.enc")
             current = call_files.seed_from_master(old, call) if old else None
@@ -291,6 +302,8 @@ class CallStore:
             data = self._read(self._log_key(user_id, call))
             if data is not None:
                 return data
+            if call_files.contact_key(call) == "unknown" and call.get("status") == "done":
+                return call_files.append_to_log(None, call)  # not filed under anybody yet: just this one call
         return self._read(f"{self._prefix(user_id)}call-log.xlsx.enc")
 
     def save_file(self, user_id: str, call_id: str, kind: str, data: bytes) -> None:
@@ -320,6 +333,15 @@ class CallStore:
         self._index.clear()
         self._lite.clear()
         return self._storage.prune("calls/", time.time() - days * 86400)
+
+
+VOICE_HINT = {
+    "whatsapp": "\n\nThis is a WhatsApp voice conversation, not a meeting. Write like a person making notes for themselves: clear, short, plain sentences about the THING discussed, "
+                "not 'X said that...' for every line (say who only when it matters). Make as few rows as the content needs (usually 1 to 5): one row per real topic, joining "
+                "related points instead of splitting them. NEVER write a row about the recording or transcript quality (unclear, could not hear, not clear): if a part is "
+                "unclear, leave it out. Never make a row with no real content. Every row must have a clear 'type' and a 'priority'.",
+}
+VOICE_HINT["shared"] = VOICE_HINT["whatsapp"]
 
 
 class CallAgent:
@@ -453,7 +475,7 @@ class CallAgent:
 
             # the rows, the summary and the insights each need only the transcript, so they run together: the call is ready after the slowest one, not after the sum of all three
             rows, answer, found = await asyncio.gather(
-                meeting_log.analyze(self.claude, self._options(meeting_log.SYSTEM), speaker_lines, call["started_at"][:10], [], allow_empty=True, hint=language_hint(transcript)),
+                meeting_log.analyze(self.claude, self._options(meeting_log.SYSTEM), speaker_lines, call["started_at"][:10], [], allow_empty=True, hint=language_hint(transcript) + VOICE_HINT.get(call.get("source"), "")),
                 self.claude.run_custom(summary_prompt, self._options("You write short, accurate call notes. Answer with one JSON object only."), timeout=180),
                 found_insights(), return_exceptions=True)
             for failed in (rows, answer):

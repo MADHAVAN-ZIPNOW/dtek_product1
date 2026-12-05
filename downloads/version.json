@@ -1,1 +1,1 @@
-{"versionCode": 35, "versionName": "1.0.34", "notes": "WhatsApp voice messages you receive now go into the Excel of the name you saved in WhatsApp, not 'Unknown'. Turn it on in Settings: WhatsApp voice messages, who they are from.", "mandatory": false}
+{"versionCode": 36, "versionName": "1.0.35", "notes": "WhatsApp voice messages you send now go to the chat that is open (turn on in Settings). Each person keeps one Excel that is updated, never a new one; Via says Phone call or WhatsApp audio. Cleaner notes for WhatsApp audio.", "mandatory": false}

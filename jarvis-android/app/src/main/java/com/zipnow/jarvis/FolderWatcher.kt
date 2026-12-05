@@ -108,7 +108,11 @@ object FolderWatcher {
         val dupKey = "wa|" + name.lowercase() + "|" + size  // the same message seen through two routes is sent once
         if (Prefs.sentNames(c).contains(dupKey)) { Prefs.addUploadedDoc(c, key); return false }
         // WhatsApp's own notification said who the voice message came from (the name as saved in the phone); a message the person sent has no notification
-        val who = if (sent) "" else nameFor.getOrPut(key) { WaNames.take(c, modifiedSec * 1000) }  // kept per file, so a failed try is repeated with the same name
+        val who = nameFor.getOrPut(key) {
+            val fileMs = modifiedSec * 1000
+            // received: WhatsApp's notification names the sender (no notification when that chat is open, so then the open chat); sent: the chat that was open
+            if (sent) WaNames.chatAt(fileMs) else WaNames.take(c, fileMs).ifEmpty { WaNames.chatAt(fileMs) }
+        }  // kept per file, so a failed try is repeated with the same name
         val fields = HashMap<String, String>().apply {
             put("source", "whatsapp"); put("direction", if (sent) "sent" else "received"); put("started_at", java.time.Instant.ofEpochSecond(modifiedSec).toString())
             if (who.isNotEmpty()) put("contact_name", who)
@@ -183,7 +187,7 @@ object FolderWatcher {
             val key = f.path + "|" + f.lastModified()
             if (done.contains(key) || (failedAt[key] ?: 0L) + 60_000 > now) continue
             if (now - f.lastModified() < 3_000) continue  // still being written: the next look (3 seconds later) sends it
-            if (!wasSent && WaNames.awaiting(c, f.lastModified())) continue  // give WhatsApp's notification a few seconds to arrive, so the name is known
+            if (WaNames.awaiting(c, f.lastModified(), wasSent)) continue  // give WhatsApp's notification a few seconds to arrive, so the name is known
             val ok = synchronized(Uploader.LOCK) { uploadWhatsApp(c, f.name, "audio/ogg", f.lastModified() / 1000, wasSent, f.length(), key) { try { f.inputStream() } catch (e: Exception) { null } } }
             if (ok) sent++ else failedAt[key] = now
         }

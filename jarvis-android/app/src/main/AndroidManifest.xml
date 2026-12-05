@@ -83,6 +83,13 @@
             <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
         </service>
 
+        <!-- Reads only the NAME of the WhatsApp chat that is open, so a voice message the person sends is filed under that chat -->
+        <service android:name=".WaChatService" android:exported="true" android:label="DTEK"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/wa_chat_service" />
+        </service>
+
         <receiver android:name=".ReminderReceiver" android:exported="false" />
         <receiver android:name=".CallRecapReceiver" android:exported="true">
             <intent-filter><action android:name="android.intent.action.PHONE_STATE" /></intent-filter>
