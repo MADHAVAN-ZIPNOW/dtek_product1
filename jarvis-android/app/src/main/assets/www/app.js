@@ -274,6 +274,7 @@ function renderHome() {
   $("#burger").onclick = () => drawer(true);
   $("#scrim").onclick = () => drawer(false);
   updatePill();
+  if (window.__updAvail) updBanner(window.__updAvail);
   api("GET", "/api/app/me").then(async (u) => { user = u; addAdminTab(); const c = await applyCountry(u.country); window.__countryName = c ? c.name : ""; if (!u.country) setTimeout(() => { if (!document.querySelector(".sheet")) countrySheet(true); }, 600); }).catch(() => {});
   $("#watchPill").onclick = async () => { if (!cfg.watching) { try { await native("setWatching", { on: true }); cfg.watching = true; updatePill(); toast("Call notes are on."); } catch (e) { toast(e.message); } } };
   showTab(tab);
@@ -783,14 +784,31 @@ async function troubleshoot() {
 let updateShown = false, lastUpdateCheck = 0;
 window.__updateResult = (msg) => { const e = document.getElementById("updErr"); if (e) e.textContent = msg; const g = document.getElementById("updGo"); if (g) g.disabled = false; const p = document.getElementById("updProg"); if (p) p.style.display = "none"; };
 window.__updateProgress = (pct) => { const b = document.getElementById("updBar"); if (b) b.style.width = pct + "%"; const t = document.getElementById("updPct"); if (t) t.textContent = pct + "%"; };
+let updRetries = 0;
+function retryUpdate() { if (updRetries < 5) { updRetries++; setTimeout(() => checkUpdate(false), 15000 * updRetries); } }  // the free server may be waking up: try again soon
+// a bar under the top of the screen that stays until the app is updated (the pop-up can be missed or put off)
+function updBanner(u) {
+  let b = $("#updBanner");
+  if (!u) { if (b) b.remove(); return; }
+  if (!b) { const top = document.querySelector(".top"); if (!top) return; top.insertAdjacentHTML("afterend", `<button class="updbar" id="updBanner"></button>`); b = $("#updBanner"); }
+  b.innerHTML = `New version ${esc(u.versionName)} is ready · <b>Update now</b>`;
+  b.onclick = () => showUpdateSheet(u);
+}
 async function checkUpdate(manual) {
+  if (updateShown || (!manual && Date.now() - lastUpdateCheck < 5 * 60 * 1000)) return;
+  let u;
+  try { u = await native("checkUpdate"); } catch (e) { if (manual) toast(e.message); retryUpdate(); return; }
+  if (u.ok === false) { if (manual) toast("Could not reach the server. Try again in a moment."); retryUpdate(); return; }
+  lastUpdateCheck = Date.now(); updRetries = 0;
+  window.__updAvail = u.available ? u : null;
+  if (!u.available) { updBanner(null); if (manual) toast("You have the newest version (" + u.current + ")."); return; }
+  updBanner(u);
   let snooze = 0;
   try { snooze = Number(localStorage.getItem("updSnooze") || 0); } catch (e) { /* storage blocked */ }
-  if (updateShown || (!manual && (Date.now() - lastUpdateCheck < 30 * 60 * 1000 || Date.now() < snooze))) return;
-  lastUpdateCheck = Date.now();
-  let u;
-  try { u = await native("checkUpdate"); } catch (e) { if (manual) toast(e.message); return; }
-  if (!u.available) { if (manual) toast("You have the newest version (" + u.current + ")."); return; }
+  if (manual || u.mandatory || Date.now() >= snooze) showUpdateSheet(u);  // the pop-up; "Later" quiets it for an hour, the bar stays
+}
+function showUpdateSheet(u) {
+  if (updateShown) return;
   updateShown = true;
   const s = document.createElement("div");
   s.className = "sheet";
@@ -845,6 +863,7 @@ window.__resume = () => { if (user && tab === "calls") loadCalls(); checkUpdate(
 window.__openCall = (id) => { if (user) { showTab("calls"); openCall(id); } };
 
 (async function init() {
+  setTimeout(() => checkUpdate(false), 1200);  // as soon as the app is open (also on the sign-in screen)
   try { cfg = await native("config"); } catch (e) { app.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   try { user = cfg.user ? JSON.parse(cfg.user) : null; } catch (e) { user = null; }
   if (!cfg.token || !user) return renderAuth("in");

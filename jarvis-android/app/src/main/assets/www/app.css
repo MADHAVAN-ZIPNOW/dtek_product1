@@ -365,3 +365,7 @@ body, .scene { background: var(--bg); }
 #toast { background: #1B2033; color: #fff; border: 0; }
 :root { --shadow-card: 0 1px 2px rgba(20, 24, 40, .06), 0 4px 14px rgba(20, 24, 40, .07); }
 .screen { background: transparent; }
+
+/* ---- update bar ---- */
+.updbar { display: block; margin: 0 20px 6px; width: calc(100% - 40px); padding: 12px 16px; border: 0; border-radius: 14px; background: linear-gradient(135deg, #5B52F0, #4338CA); color: #fff; font-size: 14px; text-align: left; box-shadow: 0 4px 14px rgba(79, 70, 229, .25); touch-action: manipulation; }
+.updbar b { text-decoration: underline; }

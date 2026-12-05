@@ -18,7 +18,7 @@ object Updater {
     /** {available, versionName, notes, mandatory, url} for the screen. */
     fun check(c: Context): JSONObject {
         val r = Api.request(c, "GET", "/api/app/version")
-        val out = JSONObject().put("available", false).put("current", BuildConfig.VERSION_NAME)
+        val out = JSONObject().put("available", false).put("current", BuildConfig.VERSION_NAME).put("ok", r.status == 200)  // ok=false: the server did not answer (it may be waking up), so the screen tries again soon
         if (r.status != 200) return out
         val v = JSONObject(r.body)
         if (v.optBoolean("available") && v.optInt("versionCode") > BuildConfig.VERSION_CODE) {
