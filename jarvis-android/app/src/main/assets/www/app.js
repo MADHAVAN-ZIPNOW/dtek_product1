@@ -863,7 +863,15 @@ window.__back = () => {
 window.__resume = () => { if (user && tab === "calls") loadCalls(); checkUpdate(false); if (window.watchIncoming) watchIncoming(); if (window.__resumeWa && document.getElementById('waAutoT')) window.__resumeWa(); };
 window.__openCall = (id) => { if (user) { showTab("calls"); openCall(id); } };
 
+window.__showUpdate = () => { if (window.__updAvail) showUpdateSheet(window.__updAvail); else checkUpdate(true); };
 (async function init() {
+  // what the server said last time (kept by the phone, also refreshed by a background check every ~15 minutes): shown at once, with no waiting for the network
+  native("updateCached").then((u) => {
+    if (!u || !u.available) return;
+    window.__updAvail = u; updBanner(u);
+    let snooze = 0; try { snooze = Number(localStorage.getItem("updSnooze") || 0); } catch (e) { /* storage blocked */ }
+    if (u.mandatory || Date.now() >= snooze) showUpdateSheet(u);
+  }).catch(() => {});
   setTimeout(() => checkUpdate(false), 1200);  // as soon as the app is open (also on the sign-in screen)
   try { cfg = await native("config"); } catch (e) { app.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   try { user = cfg.user ? JSON.parse(cfg.user) : null; } catch (e) { user = null; }

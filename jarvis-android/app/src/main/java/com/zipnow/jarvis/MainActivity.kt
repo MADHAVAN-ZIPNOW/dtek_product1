@@ -69,6 +69,7 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.getBooleanExtra("update", false)) web.evaluateJavascript("window.__showUpdate && window.__showUpdate()", null)  // tapped the "new version" notification
         intent.getStringExtra("callId")?.let { id -> web.evaluateJavascript("window.__openCall && window.__openCall(${JSONObject.quote(id)})", null) }
         intent.getStringExtra("open")?.let { what -> web.evaluateJavascript("window.__openPro && window.__openPro(${JSONObject.quote(what)})", null) }
     }
@@ -483,6 +484,7 @@ class MainActivity : Activity() {
             "diagnose" -> return Uploader.diagnose(this).put("wa", FolderWatcher.waDiagnose(this)).toString()
             "setAllAudio" -> { Prefs.setAllAudio(this, a.getBoolean("on")); return "{}" }
             "checkUpdate" -> return Updater.check(this).toString()
+            "updateCached" -> return Updater.cached(this).toString()
             "installUpdate" -> {
                 val r = Updater.downloadAndInstall(this, a.getString("url")) { p -> runOnUiThread { web.evaluateJavascript("window.__updateProgress && window.__updateProgress($p)", null) } }
                 return JSONObject().put("result", r).toString()

@@ -31,6 +31,12 @@ object Prefs {
     fun remindersJson(c: Context): String = sp(c).getString("reminders", "{}") ?: "{}"
     fun setRemindersJson(c: Context, json: String) = sp(c).edit().putString("reminders", json).apply()
 
+    /** The newest version the server last said it has (so the app can show "update ready" the moment it opens), and the version already announced in a notification. */
+    fun updInfo(c: Context): String = sp(c).getString("updInfo", "") ?: ""
+    fun setUpdInfo(c: Context, json: String) = sp(c).edit().putString("updInfo", json).apply()
+    fun updNotified(c: Context): Int = sp(c).getInt("updNotified", 0)
+    fun setUpdNotified(c: Context, code: Int) = sp(c).edit().putInt("updNotified", code).apply()
+
     /** Hands-free Talkwise ("Hi Talkwise"): is it on, and what was said last. */
     fun assist(c: Context): Boolean = sp(c).getBoolean("assist", false)
     fun setAssist(c: Context, on: Boolean) = sp(c).edit().putBoolean("assist", on).apply()

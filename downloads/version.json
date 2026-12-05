@@ -1,1 +1,1 @@
-{"versionCode": 45, "versionName": "1.0.44", "notes": "The logo now fits a phone screen: smaller and cleaner on the sign-in screen and in empty screens. Fixed the typing box hidden by the keyboard. Updates show up by themselves.", "mandatory": false}
+{"versionCode": 46, "versionName": "1.0.45", "notes": "Updates now appear instantly: a notification on your phone as soon as a new version is out, and the update pop-up shows the moment you open the app.", "mandatory": false}

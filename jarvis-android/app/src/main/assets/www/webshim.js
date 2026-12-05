@@ -91,6 +91,7 @@
     perms: async () => allPerms,
     requestPerms: async () => allPerms,
     checkUpdate: async () => ({ available: false, current: "web" }),
+    updateCached: async () => ({ available: false, current: "web" }),
     pickRecording: async () => pickRecording(),
     saveFile,
     openFile: async () => ({}),

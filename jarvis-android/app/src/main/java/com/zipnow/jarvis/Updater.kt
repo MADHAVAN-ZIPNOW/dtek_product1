@@ -21,11 +21,42 @@ object Updater {
         val out = JSONObject().put("available", false).put("current", BuildConfig.VERSION_NAME).put("ok", r.status == 200)  // ok=false: the server did not answer (it may be waking up), so the screen tries again soon
         if (r.status != 200) return out
         val v = JSONObject(r.body)
+        if (v.optBoolean("available")) Prefs.setUpdInfo(c, r.body) else Prefs.setUpdInfo(c, "")  // remembered, so the next start shows it with no waiting
+        return fromServer(v, out)
+    }
+
+    private fun fromServer(v: JSONObject, out: JSONObject): JSONObject {
         if (v.optBoolean("available") && v.optInt("versionCode") > BuildConfig.VERSION_CODE) {
             out.put("available", true).put("versionName", v.optString("versionName")).put("notes", v.optString("notes"))
-                .put("mandatory", v.optBoolean("mandatory")).put("url", v.optString("url"))
+                .put("mandatory", v.optBoolean("mandatory")).put("url", v.optString("url")).put("versionCode", v.optInt("versionCode"))
         }
         return out
+    }
+
+    /** What the server said last time, with no network: {available, versionName, ...}. Already-installed versions are never offered again. */
+    fun cached(c: Context): JSONObject {
+        val out = JSONObject().put("available", false).put("current", BuildConfig.VERSION_NAME).put("ok", true)
+        val raw = Prefs.updInfo(c)
+        if (raw.isEmpty()) return out
+        return try { fromServer(JSONObject(raw), out) } catch (e: Exception) { out }
+    }
+
+    /** Called by the background job (every ~15 minutes): when a new version exists, a notification says so, once for each version. */
+    fun notifyIfNew(c: Context) {
+        try {
+            val u = check(c)
+            val code = u.optInt("versionCode")
+            if (!u.optBoolean("available") || code <= Prefs.updNotified(c)) return
+            val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            if (!nm.areNotificationsEnabled()) return
+            nm.createNotificationChannel(android.app.NotificationChannel("update", "App updates", android.app.NotificationManager.IMPORTANCE_DEFAULT))
+            val open = android.app.PendingIntent.getActivity(c, 7, Intent(c, MainActivity::class.java).putExtra("update", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+            val n = android.app.Notification.Builder(c, "update").setSmallIcon(android.R.drawable.stat_sys_download_done).setContentTitle("A new version of Talkwise is ready")
+                .setContentText("Version " + u.optString("versionName") + ". Tap to update.").setContentIntent(open).setAutoCancel(true).build()
+            nm.notify(1810, n)
+            Prefs.setUpdNotified(c, code)
+        } catch (e: Exception) { /* the next run tries again */ }
     }
 
     /** Downloads the update inside the app (progress goes to onProgress), then opens the system installer. Returns "ok" or "permission". */

@@ -20,6 +20,7 @@ class RecordingJobService : JobService() {
             try {
                 Uploader.run(applicationContext)
                 FolderWatcher.pollOnce(applicationContext)
+                Updater.notifyIfNew(applicationContext)  // a new version of the app: a notification, even when the app is closed
             } catch (e: Exception) {
                 // never crash the phone's job runner; the next run will try again
             } finally {
