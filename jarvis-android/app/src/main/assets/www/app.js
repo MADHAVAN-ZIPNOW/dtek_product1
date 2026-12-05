@@ -96,9 +96,9 @@ function renderAuth(mode = "in") {
   app.innerHTML = `<section class="screen auth">
     <div class="cube-scene"><div class="cube c1"><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="cube c2"><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="cube c3"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
     <div class="stage" id="stage">
-      <div class="orbwrap">${orb(190, "idle", "authOrb")}</div>
+      
       <div class="glass card">
-        <img class="logo" src="logo-icon.png" alt="Talkwise" />
+        <img class="logo" src="logo-icon.png" alt="Talkwise" width="72" height="72" /><div class="wordmark">Talkwise</div>
         <p class="tagline">Your phone calls, turned into notes, Excel, Word and PowerPoint files, and a WhatsApp message.</p>
         <div class="seg"><button data-m="in" class="${mode === "in" ? "on" : ""}">Sign in</button><button data-m="up" class="${mode === "up" ? "on" : ""}">Create account</button></div>
         <form id="authForm" class="stack" autocomplete="on">
@@ -179,7 +179,7 @@ function renderSetup(step) {
   if (cfg && cfg.web && step !== 0 && step !== 2) return renderHome();  // browser version: only the welcome and the call-recording help
   const total = 6;
   const dots = `<div class="steps">${Array.from({ length: total }, (_, i) => `<i class="${i <= step ? "on" : ""}"></i>`).join("")}</div>`;
-  const head = (title, sub) => `<div style="text-align:center">${orb(120, step === 5 ? "success" : "idle", "setOrb")}</div>${dots}<h2 style="text-align:center">${title}</h2><p class="muted" style="text-align:center;line-height:1.5">${sub}</p>`;
+  const head = (title, sub) => `<div style="text-align:center">${orb(80, step === 5 ? "success" : "idle", "setOrb")}</div>${dots}<h2 style="text-align:center">${title}</h2><p class="muted" style="text-align:center;line-height:1.5">${sub}</p>`;
   let body = "";
   if (step === 0) {
     body = `${head("Welcome, " + esc((user && user.name || "").split(" ")[0]), "Talkwise listens to your phone calls for you: it writes what was said, finds the ideas, decisions and tasks, makes your files and prepares a WhatsApp message.")}
@@ -358,7 +358,7 @@ function drawCalls() {
   const sub = $("#subline");
   if (sub) sub.textContent = calls.length ? calls.length + " call" + (calls.length === 1 ? "" : "s") + " noted" : "Ready for your first call";
   if (calls.length && !shown.length) { l.innerHTML = `<div class="glass empty"><p><b>No call matches “${esc(q)}”.</b></p><p>Try a name, a number or a word from the summary.</p></div>`; return; }
-  if (!calls.length) { l.innerHTML = `<div class="glass empty">${orb(90, "idle")}<p style="margin-top:12px"><b>No calls yet.</b></p><p>${cfg.web ? "Tap <b>Add a recording</b> and pick a call recording from your Files or Voice Memos." : "Make or take a call with call recording on. Talkwise picks the recording up as soon as it is saved,"} Your notes, files and WhatsApp message appear here a minute or two later.</p><button class="btn small" id="trouble" style="margin-top:12px">Not showing? Troubleshoot</button></div>`;
+  if (!calls.length) { l.innerHTML = `<div class="glass empty">${orb(72, "idle")}<p style="margin-top:12px"><b>No calls yet.</b></p><p>${cfg.web ? "Tap <b>Add a recording</b> and pick a call recording from your Files or Voice Memos." : "Make or take a call with call recording on. Talkwise picks the recording up as soon as it is saved,"} Your notes, files and WhatsApp message appear here a minute or two later.</p><button class="btn small" id="trouble" style="margin-top:12px">Not showing? Troubleshoot</button></div>`;
     const tb = $("#trouble"); if (tb && cfg.web) tb.remove(); else if (tb) tb.onclick = troubleshoot; return; }
   l.innerHTML = shown.map((c) => {
     const who = esc(c.contact_name || c.phone || "Unknown caller");
@@ -468,7 +468,7 @@ function renderChat() {
   const draw = () => {
     const m = $("#msgs");
     if (!m) return;
-    m.innerHTML = chat.length ? chat.map((x) => `<div class="bubble ${x.role === "user" ? "me" : "ai"}">${fmt(x.text)}</div>`).join("") : `<div class="empty">${orb(110, "idle")}<p style="margin-top:12px"><b>Ask me anything.</b></p><p>I can search the web, and I remember what was said in your calls.</p></div>`;
+    m.innerHTML = chat.length ? chat.map((x) => `<div class="bubble ${x.role === "user" ? "me" : "ai"}">${fmt(x.text)}</div>`).join("") : `<div class="empty">${orb(76, "idle")}<p style="margin-top:12px"><b>Ask me anything.</b></p><p>I can search the web, and I remember what was said in your calls.</p></div>`;
     m.scrollTop = m.scrollHeight;
     $("#sugg").innerHTML = chat.length ? "" : ["What did I agree on my last call?", "What are my open tasks?", "Search the latest tech news"].map((s) => `<button class="chip" type="button">${esc(s)}</button>`).join("");
     $("#sugg").querySelectorAll(".chip").forEach((b) => (b.onclick = () => { $("#chatIn").value = b.textContent; $("#chatForm").requestSubmit(); }));
@@ -813,7 +813,7 @@ function showUpdateSheet(u) {
   updateShown = true;
   const s = document.createElement("div");
   s.className = "sheet";
-  s.innerHTML = `<div class="panel"><div class="grab"></div><div style="text-align:center">${orb(110, "success")}</div>
+  s.innerHTML = `<div class="panel"><div class="grab"></div><div style="text-align:center">${orb(80, "success")}</div>
     <h2 style="text-align:center;margin-top:8px">A new version is ready</h2><p class="muted" style="text-align:center;margin:6px 0">Talkwise ${esc(u.versionName)}</p>
     <p class="muted" style="text-align:center;margin:0">You have ${esc(u.current)} &rarr; new ${esc(u.versionName)}</p>
     ${u.notes ? `<p style="text-align:center;line-height:1.5">${esc(u.notes)}</p>` : ""}

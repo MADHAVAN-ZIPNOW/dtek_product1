@@ -374,3 +374,13 @@ body, .scene { background: var(--bg); }
 .composer { align-items: flex-end; background: var(--bg); border-top: 1px solid var(--stroke); }
 .composer .input { field-sizing: content; min-height: 46px; max-height: 140px; line-height: 1.4; padding: 12px 16px; overflow-y: auto; background: #fff; color: var(--text); }
 .chatbar textarea, textarea.input { field-sizing: content; }
+
+/* ---- logo sizes that fit a phone ---- */
+.auth { padding: 20px 16px; }
+.auth .stage { max-width: 380px; }
+.auth .card { padding: 22px 18px; }
+.logo { width: 72px; height: 72px; border-radius: 18px; margin: 0 auto 10px; box-shadow: 0 6px 16px rgba(79, 70, 229, .25); }
+.auth .tagline { font-size: 14px; margin: 4px 0 16px; }
+.hero { max-width: 100%; }
+.wordmark { text-align: center; font-size: 24px; font-weight: 800; letter-spacing: .01em; color: var(--text); margin: 0 0 2px; }
+.auth .card { background: #fff; }
