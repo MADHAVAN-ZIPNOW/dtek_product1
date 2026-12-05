@@ -348,3 +348,4 @@ body { background: var(--bg); }
 .bar i { flex: 1; background: var(--blue); border-radius: 3px 3px 0 0; min-height: 2px; } .bar i.b2 { background: var(--amber); }
 .bar span { position: absolute; bottom: 0; left: 0; right: 0; text-align: center; font-size: 9px; color: var(--text-3); }
 .dotk { display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--blue); margin: 0 4px 0 8px; } .dotk.b2 { background: var(--amber); }
+.logo { width: 96px; height: 96px; border-radius: 24px; margin: 2px auto 10px; filter: none; box-shadow: 0 8px 22px rgba(16, 163, 127, .35); }

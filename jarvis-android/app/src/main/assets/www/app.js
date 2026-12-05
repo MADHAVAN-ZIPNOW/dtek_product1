@@ -98,7 +98,7 @@ function renderAuth(mode = "in") {
     <div class="stage" id="stage">
       <div class="orbwrap">${orb(190, "idle", "authOrb")}</div>
       <div class="glass card">
-        <img class="logo" src="dtek-logo.png" alt="DTEK" />
+        <img class="logo" src="logo-icon.png" alt="DTEK" />
         <p class="tagline">Your phone calls, turned into notes, Excel, Word and PowerPoint files, and a WhatsApp message.</p>
         <div class="seg"><button data-m="in" class="${mode === "in" ? "on" : ""}">Sign in</button><button data-m="up" class="${mode === "up" ? "on" : ""}">Create account</button></div>
         <form id="authForm" class="stack" autocomplete="on">
@@ -108,12 +108,14 @@ function renderAuth(mode = "in") {
           <div class="err" id="authErr"></div>
           <button class="btn primary" id="authBtn">${mode === "in" ? "Sign in" : "Create my account"}</button>
         </form>
+        ${mode === "in" ? `<p style="text-align:center;margin-top:10px"><button class="link" id="forgot" type="button">Forgot password?</button></p>` : ""}
         <p class="faint" style="text-align:center;margin-top:12px">Your calls stay private to your account. <button class="link" id="srv">Server settings</button></p>
       </div>
     </div></section>`;
   enableTilt($("#stage"));
   app.querySelectorAll(".seg button").forEach((b) => (b.onclick = () => renderAuth(b.dataset.m)));
   $("#srv").onclick = serverSheet;
+  if ($("#forgot")) $("#forgot").onclick = () => forgotSheet(document.querySelector('#authForm [name="email"]').value.trim());
   $("#eye").onclick = () => {
     const i = $("#pwIn"), show = i.type === "password";
     i.type = show ? "text" : "password";
@@ -613,6 +615,32 @@ async function renderSettings() {
   $("#srv2").onclick = serverSheet;
   native("checkUpdate").then((u) => { const v = $("#ver"); if (v) v.textContent = "Version " + u.current + (u.available ? " (new version " + u.versionName + " ready)" : " (newest)"); }).catch(() => {});
   $("#upd").onclick = () => checkUpdate(true);
+}
+
+// ----- forgot password: a code by e-mail, then a new password -----
+function forgotSheet(email0) {
+  const s = sheetOf(`<h2>Reset your password</h2>
+    <div id="fp1"><p class="muted" style="margin:6px 0 10px;line-height:1.5">Type your e-mail. We send a 6-digit code to it.</p>
+      <input class="input" id="fpMail" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" value="${esc(email0 || "")}" />
+      <div class="row" style="margin-top:12px"><button class="btn primary" id="fpSend">Send the code</button></div></div>
+    <div id="fp2" style="display:none"><p class="muted" style="margin:6px 0 10px;line-height:1.5">If there is an account with that e-mail, a code is on its way. It works for 15 minutes.</p>
+      <input class="input" id="fpCode" inputmode="numeric" maxlength="8" autocomplete="one-time-code" placeholder="6-digit code" />
+      <input class="input" id="fpPw" type="password" autocomplete="new-password" placeholder="New password (at least 8 characters)" style="margin-top:8px" />
+      <div class="row" style="margin-top:12px"><button class="btn primary" id="fpSave">Change my password</button></div></div>`);
+  $("#fpSend", s).onclick = async () => {
+    const email = $("#fpMail", s).value.trim();
+    if (!email) { toast("Type your e-mail."); return; }
+    $("#fpSend", s).disabled = true;
+    try { await api("POST", "/api/app/password/forgot", { email }); $("#fp1", s).style.display = "none"; $("#fp2", s).style.display = ""; }
+    catch (e) { toast(e.message); $("#fpSend", s).disabled = false; }
+  };
+  $("#fpSave", s).onclick = async () => {
+    const email = $("#fpMail", s).value.trim(), code = $("#fpCode", s).value.trim(), pw = $("#fpPw", s).value;
+    if (!code || pw.length < 8) { toast("Type the code and a new password of at least 8 characters."); return; }
+    $("#fpSave", s).disabled = true;
+    try { await api("POST", "/api/app/password/reset", { email, code, new_password: pw }); s.__close(); toast("Password changed. Sign in with the new one."); const m = document.querySelector('#authForm [name="email"]'); if (m) m.value = email; }
+    catch (e) { toast(e.message); $("#fpSave", s).disabled = false; }
+  };
 }
 
 // ----- admin: for the owner of the app only (the server checks it too) -----

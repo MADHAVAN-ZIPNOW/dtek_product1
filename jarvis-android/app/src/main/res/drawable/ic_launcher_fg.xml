@@ -1,5 +1,3 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The DTEK logo, centred inside the safe area of an adaptive icon. -->
-<inset xmlns:android="http://schemas.android.com/apk/res/android"
-    android:drawable="@drawable/dtek_logo"
-    android:insetLeft="17dp" android:insetRight="17dp" android:insetTop="38dp" android:insetBottom="38dp" />
+<!-- The logo mark (speech bubble with a voice wave), centred inside the safe area of the adaptive icon. -->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android" android:src="@drawable/ic_mark" android:gravity="center" />

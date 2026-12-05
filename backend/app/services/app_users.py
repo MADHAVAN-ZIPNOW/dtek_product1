@@ -84,6 +84,74 @@ class UserStore:
             raise AccountError("Email or password is not right.", 401)
         return self.public(user)
 
+    # -- forgotten password: a 6-digit code by e-mail, valid for 15 minutes, 5 tries ---------------------------------------
+    def start_reset(self, email: str) -> tuple[dict, str] | None:
+        """(the person, the code to e-mail) or None when there is no such account. The caller answers the same either way."""
+        email = email.strip().lower()
+        with self._lock:
+            users = dict(self._load(fresh=True))
+            u = next((x for x in users.values() if x["email"] == email), None)
+            if u is None:
+                return None
+            code = f"{secrets.randbelow(1_000_000):06d}"
+            salt = secrets.token_hex(8)
+            users[u["id"]] = {**u, "reset": {"salt": salt, "hash": hashlib.sha256((salt + code).encode()).hexdigest(), "exp": time.time() + 900, "tries": 0}}
+            self._save(users)
+            return self.public(u), code
+
+    def finish_reset(self, email: str, code: str, new_password: str) -> None:
+        email = email.strip().lower()
+        if len(new_password) < 8:
+            raise AccountError("Choose a password of at least 8 characters.")
+        with self._lock:
+            users = dict(self._load(fresh=True))
+            u = next((x for x in users.values() if x["email"] == email), None)
+            r = (u or {}).get("reset")
+            if not u or not r or r["exp"] < time.time() or r["tries"] >= 5:
+                raise AccountError("That code is not valid any more. Ask for a new one.", 400)
+            if not hmac.compare_digest(hashlib.sha256((r["salt"] + code.strip()).encode()).hexdigest(), r["hash"]):
+                users[u["id"]] = {**u, "reset": {**r, "tries": r["tries"] + 1}}
+                self._save(users)
+                raise AccountError("That code is not right.", 400)
+            salt = secrets.token_bytes(16)
+            users[u["id"]] = {k: v for k, v in u.items() if k != "reset"} | {"salt": salt.hex(), "hash": _hash(new_password, salt)}
+            self._save(users)
+
+    # -- forgot password: a 6-digit code by e-mail, valid 15 minutes, 5 tries ----------------------------------------
+    RESET_MINUTES, RESET_TRIES = 15, 5
+
+    def start_reset(self, email: str) -> tuple[dict, str] | None:
+        """(person, code) for a known e-mail, else None. The caller e-mails the code and answers the same either way."""
+        email = email.strip().lower()
+        with self._lock:
+            users = dict(self._load(fresh=True))
+            u = next((x for x in users.values() if x["email"] == email), None)
+            if u is None:
+                return None
+            code = f"{secrets.randbelow(10**6):06d}"
+            users[u["id"]] = {**u, "reset": {"hash": hashlib.sha256((code + u["salt"]).encode()).hexdigest(), "exp": time.time() + self.RESET_MINUTES * 60, "tries": 0}}
+            self._save(users)
+            return self.public(u), code
+
+    def finish_reset(self, email: str, code: str, new_password: str) -> None:
+        email = email.strip().lower()
+        bad = AccountError("That code is not right or has expired. Ask for a new one.", 400)
+        if len(new_password) < 8:
+            raise AccountError("Choose a password of at least 8 characters.")
+        with self._lock:
+            users = dict(self._load(fresh=True))
+            u = next((x for x in users.values() if x["email"] == email), None)
+            r = (u or {}).get("reset")
+            if not u or not r or r["exp"] < time.time() or r["tries"] >= self.RESET_TRIES:
+                raise bad
+            if not hmac.compare_digest(hashlib.sha256((code.strip() + u["salt"]).encode()).hexdigest(), r["hash"]):
+                users[u["id"]] = {**u, "reset": {**r, "tries": r["tries"] + 1}}
+                self._save(users)
+                raise bad
+            salt = secrets.token_bytes(16)
+            users[u["id"]] = {k: v for k, v in u.items() if k != "reset"} | {"salt": salt.hex(), "hash": _hash(new_password, salt)}
+            self._save(users)
+
     def set_country(self, user_id: str, code: str) -> dict:
         with self._lock:
             users = dict(self._load(fresh=True))

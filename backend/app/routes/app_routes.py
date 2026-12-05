@@ -6,6 +6,7 @@ calls. Uploading a recording starts the work in the background; the phone checks
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import os
 import shutil
@@ -119,6 +120,87 @@ async def sign_up(body: SignUp, request: Request) -> dict:
 @router.post("/signin")
 async def sign_in(body: SignIn, request: Request) -> dict:
     return await _account(request, lambda: request.app.state.users.sign_in(body.email, body.password))
+
+
+class ForgotIn(BaseModel):
+    email: str = Field(max_length=120)
+
+
+class ResetIn(BaseModel):
+    email: str = Field(max_length=120)
+    code: str = Field(min_length=4, max_length=10)
+    new_password: str = Field(min_length=8, max_length=200)
+
+
+@router.post("/password/forgot")
+async def password_forgot(body: ForgotIn, request: Request) -> dict:
+    """E-mails a 6-digit code. The answer is the same whether or not the address has an account, so nobody can use this to find out who is signed up."""
+    _guard(request)
+    mailer = getattr(request.app.state, "mailer", None)
+    if mailer is None or not mailer.sender:
+        raise HTTPException(status_code=503, detail="E-mail is not set up on the server yet, so a code cannot be sent. Please contact support.")
+    found = await asyncio.to_thread(request.app.state.users.start_reset, body.email)
+    if found:
+        user, code = found
+        page = (f"<p>Hi {html.escape(user['name'].split()[0])},</p><p>Your code to choose a new password:</p>"
+                f"<p><b style=\"font-size:24px;letter-spacing:4px\">{code}</b></p><p>It works for 15 minutes. If you did not ask for this, ignore this e-mail: your password has not changed.</p>")
+        try:
+            await mailer.send_message("Your password code", page, [body.email.strip()])
+        except Exception as exc:  # noqa: BLE001 - the reason goes to the log, not to a stranger
+            import logging
+            logging.getLogger("uvicorn.error").warning("password e-mail failed: %s", type(exc).__name__)
+    return {"ok": True}
+
+
+@router.post("/password/reset")
+async def password_reset(body: ResetIn, request: Request) -> dict:
+    _guard(request)
+    try:
+        await asyncio.to_thread(request.app.state.users.finish_reset, body.email, body.code, body.new_password)
+    except AccountError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+    return {"ok": True}
+
+
+class ForgotIn(BaseModel):
+    email: str = Field(max_length=120)
+
+
+class ResetIn(BaseModel):
+    email: str = Field(max_length=120)
+    code: str = Field(min_length=4, max_length=12)
+    new_password: str = Field(min_length=8, max_length=200)
+
+
+@router.post("/password/forgot")
+async def password_forgot(body: ForgotIn, request: Request) -> dict:
+    """Sends a 6-digit code to the e-mail if there is an account with it. The answer is the same either way (nobody can use this to find out who has an account)."""
+    _guard(request)
+    mailer = getattr(request.app.state, "mailer", None)
+    if mailer is None or not mailer.sender:
+        raise HTTPException(status_code=503, detail="E-mail is not set up on the server yet, so a code cannot be sent. Please contact support.")
+    found = await asyncio.to_thread(request.app.state.users.start_reset, body.email)
+    if found:
+        user, code = found
+        page = (f"<p>Hi {html.escape(user['name'].split()[0])},</p><p>Your password reset code: <b style=\"font-size:22px;letter-spacing:3px\">{code}</b></p>"
+                "<p>It works for 15 minutes. If you did not ask for this, ignore this e-mail: your password has not changed.</p>")
+        try:
+            await mailer.send_message("Your password reset code", page, [user["email"]])
+        except Exception as exc:  # noqa: BLE001 - the reason stays in the server log
+            import logging
+            logging.getLogger("uvicorn.error").warning("reset e-mail failed: %s", type(exc).__name__)
+            raise HTTPException(status_code=502, detail="The e-mail could not be sent just now. Try again in a minute.") from exc
+    return {"ok": True}
+
+
+@router.post("/password/reset")
+async def password_reset(body: ResetIn, request: Request) -> dict:
+    _guard(request)
+    try:
+        await asyncio.to_thread(request.app.state.users.finish_reset, body.email, body.code, body.new_password)
+    except AccountError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+    return {"ok": True}
 
 
 class CountryIn(BaseModel):

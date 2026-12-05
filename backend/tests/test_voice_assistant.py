@@ -74,3 +74,28 @@ def test_account_can_be_deleted_with_the_password():
     assert users.get(u["id"]) is None
     with pytest.raises(AccountError):
         users.sign_in("ravi@example.com", "longpassword1")
+
+
+def test_password_reset_with_an_emailed_code():
+    import pytest
+    from app.services.app_users import AccountError, UserStore
+
+    class Mem:
+        def __init__(self): self.d = {}
+        def get(self, k): return self.d.get(k)
+        def put(self, k, v): self.d[k] = v
+
+    users = UserStore(Mem(), "secret")
+    u = users.sign_up("Ravi Kumar", "ravi@example.com", "longpassword1")
+    assert users.start_reset("nobody@example.com") is None
+    _, code = users.start_reset("RAVI@example.com")
+    with pytest.raises(AccountError):
+        users.finish_reset("ravi@example.com", "000000" if code != "000000" else "111111", "newpassword9")
+    with pytest.raises(AccountError):
+        users.finish_reset("ravi@example.com", code, "short")
+    users.finish_reset("ravi@example.com", code, "newpassword9")
+    assert users.sign_in("ravi@example.com", "newpassword9")["id"] == u["id"]
+    with pytest.raises(AccountError):
+        users.sign_in("ravi@example.com", "longpassword1")
+    with pytest.raises(AccountError):  # the code works once
+        users.finish_reset("ravi@example.com", code, "another12345")
