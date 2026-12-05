@@ -24,6 +24,7 @@ object FolderWatcher {
 
     private val sizes = HashMap<String, Pair<Long, Long>>()  // key -> (size, when this size was first seen)
     private val failedAt = HashMap<String, Long>()
+    private val nameFor = HashMap<String, String>()  // voice file key -> the chat name WhatsApp's notification gave it
     private val EXT = setOf("m4a", "mp3", "aac", "wav", "amr", "ogg", "opus", "3gp", "3gpp", "mp4", "flac", "awb")
 
     fun treeUri(c: Context): Uri? = Prefs.recFolder(c).takeIf { it.isNotEmpty() }?.let { Uri.parse(it) }
@@ -106,7 +107,12 @@ object FolderWatcher {
     private fun uploadWhatsApp(c: Context, name: String, mime: String, modifiedSec: Long, sent: Boolean, size: Long, key: String, open: () -> java.io.InputStream?): Boolean {
         val dupKey = "wa|" + name.lowercase() + "|" + size  // the same message seen through two routes is sent once
         if (Prefs.sentNames(c).contains(dupKey)) { Prefs.addUploadedDoc(c, key); return false }
-        val fields = mapOf("source" to "whatsapp", "direction" to if (sent) "sent" else "received", "started_at" to java.time.Instant.ofEpochSecond(modifiedSec).toString())
+        // WhatsApp's own notification said who the voice message came from (the name as saved in the phone); a message the person sent has no notification
+        val who = if (sent) "" else nameFor.getOrPut(key) { WaNames.take(c, modifiedSec * 1000) }  // kept per file, so a failed try is repeated with the same name
+        val fields = HashMap<String, String>().apply {
+            put("source", "whatsapp"); put("direction", if (sent) "sent" else "received"); put("started_at", java.time.Instant.ofEpochSecond(modifiedSec).toString())
+            if (who.isNotEmpty()) put("contact_name", who)
+        }
         val ext = name.substringAfterLast('.', "").lowercase().takeIf { it in EXT } ?: "opus"
         val reply = open()?.use { Api.upload(c, "/api/app/calls", fields, it, "voice.$ext", mime.ifEmpty { "audio/ogg" }) } ?: return false
         if (reply.status != 202) {
@@ -116,8 +122,9 @@ object FolderWatcher {
         }
         Prefs.addUploadedDoc(c, key)
         Prefs.addSentName(c, dupKey)
+        nameFor.remove(key)
         Prefs.addPending(c, JSONObject(reply.body).getString("id"))
-        Prefs.setLastRun(c, "Sent a WhatsApp voice message")
+        Prefs.setLastRun(c, "Sent a WhatsApp voice message" + if (who.isNotEmpty()) " from $who" else "")
         return true
     }
 
@@ -171,11 +178,12 @@ object FolderWatcher {
         val files = ArrayList<Pair<File, Boolean>>()
         try { roots.forEach { walkFiles(it, 0, false, files) } } catch (e: Exception) { return 0 }
         var sent = 0
-        for ((f, wasSent) in files) {
+        for ((f, wasSent) in files.sortedBy { it.first.lastModified() }) {  // oldest first, so names from the notifications are handed out in order
             if (f.extension.lowercase() !in EXT || f.length() <= 0 || f.lastModified() / 1000 <= baseline) continue
             val key = f.path + "|" + f.lastModified()
             if (done.contains(key) || (failedAt[key] ?: 0L) + 60_000 > now) continue
             if (now - f.lastModified() < 3_000) continue  // still being written: the next look (3 seconds later) sends it
+            if (!wasSent && WaNames.awaiting(c, f.lastModified())) continue  // give WhatsApp's notification a few seconds to arrive, so the name is known
             val ok = synchronized(Uploader.LOCK) { uploadWhatsApp(c, f.name, "audio/ogg", f.lastModified() / 1000, wasSent, f.length(), key) { try { f.inputStream() } catch (e: Exception) { null } } }
             if (ok) sent++ else failedAt[key] = now
         }

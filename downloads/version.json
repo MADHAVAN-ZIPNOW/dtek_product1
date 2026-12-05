@@ -1,1 +1,1 @@
-{"versionCode": 34, "versionName": "1.0.33", "notes": "The Quote section now shows on every finished call, so you can type items and prices and make a quote and invoice even for older calls.", "mandatory": false}
+{"versionCode": 35, "versionName": "1.0.34", "notes": "WhatsApp voice messages you receive now go into the Excel of the name you saved in WhatsApp, not 'Unknown'. Turn it on in Settings: WhatsApp voice messages, who they are from.", "mandatory": false}

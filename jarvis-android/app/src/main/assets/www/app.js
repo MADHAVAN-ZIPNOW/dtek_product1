@@ -471,6 +471,7 @@ async function renderSettings() {
       <div class="setrow"><div class="t"><b>Where my files go</b><small id="fol">${cfg.folder ? esc(cfg.folder) : "Downloads/DTEK"}</small></div><button class="btn small" id="pick">Change</button></div>
       <div class="setrow"><div class="t"><b>Call recordings folder</b><small id="recf">${cfg.recFolder ? esc(cfg.recFolder) : "Not chosen (DTEK also looks for call recordings on its own)"}</small></div><button class="btn small" id="pickRec2">Change</button></div>
       <div class="setrow"><div class="t"><b>WhatsApp voice messages: automatic</b><small id="waAutoT">Checking…</small></div><button class="btn small" id="waAutoB">Allow</button></div>
+      <div class="setrow"><div class="t"><b>WhatsApp voice messages: who they are from</b><small id="waNameT">Checking…</small></div><button class="btn small" id="waNameB">Allow</button></div>
       <div class="setrow"><div class="t"><b>WhatsApp voice messages: choose the folder yourself</b><small id="waf">${cfg.waFolder ? "Folder: " + esc(cfg.waFolder) + " · new voice messages (sent and received) get notes" : "Not set. Tap Choose, open Android › media › com.whatsapp › WhatsApp › Media › WhatsApp Voice Notes, then Use this folder."}</small></div><button class="btn small" id="pickWa">Choose</button></div>
       <div class="setrow"><div class="t"><b>Pick up recordings instantly</b><small>Reacts the moment a recording is saved and checks every 3 seconds. Shows a small notification and uses a little more battery.</small></div><button class="switch ${cfg.recWatch ? "on" : ""}" id="tRec" aria-label="Watch the recordings folder closely"></button></div>
       <div class="setrow"><div class="t"><b>Privacy and your data</b><small>Where your data is kept, the recording notice, export and delete.</small></div><button class="btn small" id="proPrivacy">Open</button></div>
@@ -494,7 +495,10 @@ async function renderSettings() {
   const waState = async () => { try { const r = await native("waAuto"); $("#waAutoT").textContent = r.on ? "On. Every new WhatsApp voice message you send or get is picked up and gets notes." : "Off. Tap Allow, switch on 'Allow access to manage all files' for DTEK, then come back."; $("#waAutoB").textContent = r.on ? "On" : "Allow"; $("#waAutoB").disabled = r.on; } catch (e) { $("#waAutoT").textContent = e.message; } };
   waState();
   $("#waAutoB").onclick = async () => { await native("openAllFiles"); toast("Switch it on for DTEK, then come back."); };
-  window.__resumeWa = waState;
+  const waNameState = async () => { try { const r = await native("waNames"); $("#waNameT").textContent = r.on ? "On. A voice message you receive goes into the Excel of the name you saved in WhatsApp. Ones you send yourself ask you to choose the person." : "Off, so voice messages land in 'Unknown'. Tap Allow, switch on DTEK under notification access, then come back. Only the chat name and time of WhatsApp voice messages are read, never the text."; $("#waNameB").textContent = r.on ? "On" : "Allow"; $("#waNameB").disabled = r.on; } catch (e) { $("#waNameT").textContent = e.message; } };
+  waNameState();
+  $("#waNameB").onclick = async () => { await native("openNotifAccess"); toast("Switch DTEK on, then come back."); };
+  window.__resumeWa = () => { waState(); waNameState(); };
   $("#pickWa").onclick = async () => { try { const r = await native("pickWaFolder"); cfg.waFolder = r.folder; $("#waf").textContent = r.folder ? "Folder: " + r.folder + " · new voice messages (sent and received) get notes" : "Not set."; if (r.folder) toast("WhatsApp voice messages will get notes from now on."); } catch (e) { toast(e.message); } };
   $("#tRec").onclick = async (e) => { cfg.recWatch = !cfg.recWatch; await native("setRecWatch", { on: cfg.recWatch }); e.target.classList.toggle("on", cfg.recWatch); };
   if ($("#keep")) $("#keep").onclick = () => renderSetup(5);

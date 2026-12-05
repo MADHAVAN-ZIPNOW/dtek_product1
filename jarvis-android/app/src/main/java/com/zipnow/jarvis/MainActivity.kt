@@ -421,6 +421,11 @@ class MainActivity : Activity() {
                 return "{}"
             }
             "waAuto" -> return JSONObject().put("on", FolderWatcher.waAutoAllowed(this)).toString()
+            "waNames" -> return JSONObject().put("on", WaNames.allowed(this)).toString()
+            "openNotifAccess" -> {
+                runOnUiThread { try { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (e: Exception) { } }
+                return "{}"
+            }
             "clearWaFolder" -> { Prefs.setWaFolder(this, ""); return "{}" }
             "clearRecFolder" -> { Prefs.setRecFolder(this, ""); RecorderService.sync(this); return "{}" }
             "setRecWatch" -> { Prefs.setRecWatch(this, a.getBoolean("on")); RecorderService.sync(this); return "{}" }

@@ -77,6 +77,12 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Watches the call-recording folder the user chose and sends new recordings for notes" />
         </service>
 
+        <!-- Reads only the NAME and time of WhatsApp voice-message notifications, so a voice message goes to the right person's Excel -->
+        <service android:name=".WaNotifications" android:exported="true" android:label="DTEK"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
+        </service>
+
         <receiver android:name=".ReminderReceiver" android:exported="false" />
         <receiver android:name=".CallRecapReceiver" android:exported="true">
             <intent-filter><action android:name="android.intent.action.PHONE_STATE" /></intent-filter>
