@@ -111,7 +111,7 @@ object RecapOverlay {
                 }
                 recap.optString("opening").takeIf { it.isNotEmpty() }?.let { card.addView(text("Start with: " + it, 13f, Color.parseColor("#9FD0FF"))) }
                 val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END; setPadding(0, px(8), 0, 0) }
-                row.addView(text("OPEN DTEK", 13f, Color.parseColor("#6EA8FF"), true).apply {
+                row.addView(text("OPEN Talkwise", 13f, Color.parseColor("#6EA8FF"), true).apply {
                     setPadding(px(12), px(6), px(12), px(6))
                     setOnClickListener {
                         hide(c)

@@ -1,4 +1,4 @@
-"""DTEK in a browser, for iPhone and anyone without the Android app: https://<server>/m/
+"""Talkwise in a browser, for iPhone and anyone without the Android app: https://<server>/m/
 
 It serves the SAME screens as the Android app (the app's own web files), plus `webshim.js`, which answers the app's phone calls with browser features.
 Calls are added by hand (a browser cannot see call recordings). Sign-in, notes, files, WhatsApp message and chat all use the same /api/app/* backend.
@@ -24,7 +24,7 @@ FILES = {
 NO_STORE = {"Cache-Control": "no-cache"}  # always the newest screens after an update
 
 MANIFEST = {
-    "name": "DTEK", "short_name": "DTEK", "start_url": "/m/", "scope": "/m/", "display": "standalone",
+    "name": "Talkwise", "short_name": "Talkwise", "start_url": "/m/", "scope": "/m/", "display": "standalone",
     "background_color": "#05060A", "theme_color": "#05060A", "description": "Your phone calls turned into notes, files and a WhatsApp message.",
     "icons": [{"src": "/m/dtek-logo.png", "sizes": "any", "type": "image/png", "purpose": "any"}],
 }
@@ -36,7 +36,7 @@ def _index() -> str:
         '<link rel="manifest" href="/m/manifest.webmanifest" />\n'
         '  <link rel="apple-touch-icon" href="/m/dtek-logo.png" />\n'
         '  <meta name="apple-mobile-web-app-capable" content="yes" />\n'
-        '  <meta name="apple-mobile-web-app-title" content="DTEK" />\n'
+        '  <meta name="apple-mobile-web-app-title" content="Talkwise" />\n'
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />\n'
     )
     page = page.replace("</head>", head + "</head>", 1)

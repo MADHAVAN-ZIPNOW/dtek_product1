@@ -50,7 +50,7 @@ object WaNames {
     private const val KEEP_MS = 3L * 60 * 60 * 1000  // a voice message is saved within minutes of its notification; older ones are forgotten
     private val LOCK = Any()
 
-    /** Is notification access switched on for DTEK? */
+    /** Is notification access switched on for Talkwise? */
     fun allowed(c: Context): Boolean = try {
         Settings.Secure.getString(c.contentResolver, "enabled_notification_listeners")?.contains(ComponentName(c, WaNotifications::class.java).flattenToString()) == true
     } catch (e: Exception) { false }

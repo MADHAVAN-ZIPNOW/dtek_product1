@@ -51,7 +51,7 @@ object Printer {
     fun print(c: Context, lines: JSONArray) {
         val address = Prefs.printerAddress(c)
         if (address.isEmpty()) throw IllegalStateException("Choose a printer first (Orders, Setup).")
-        if (!allowed(c)) throw IllegalStateException("Allow Bluetooth for DTEK to print.")
+        if (!allowed(c)) throw IllegalStateException("Allow Bluetooth for Talkwise to print.")
         val ad = adapter(c) ?: throw IllegalStateException("This phone has no Bluetooth.")
         if (!ad.isEnabled) throw IllegalStateException("Switch Bluetooth on.")
         val dev = try { ad.getRemoteDevice(address) } catch (e: Exception) { throw IllegalStateException("The printer address is not valid. Choose the printer again.") }

@@ -1,4 +1,4 @@
-"""Accounts for the DTEK phone app: sign up, sign in, and a signed token the phone sends with every request.
+"""Accounts for the Talkwise phone app: sign up, sign in, and a signed token the phone sends with every request.
 
 Passwords are stored only as salted scrypt hashes.
 Tokens are HMAC-signed with SESSION_SECRET (user id + expiry), so nothing is looked up or stored per login.

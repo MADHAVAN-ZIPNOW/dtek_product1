@@ -35,8 +35,8 @@ class ListenService : Service() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Listening for orders", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("DTEK is listening for orders")
-            .setContentText("Waiter mode is on. Open DTEK and tap Stop shift when you finish.").setContentIntent(open).setOngoing(true).build()
+        val n = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Talkwise is listening for orders")
+            .setContentText("Waiter mode is on. Open Talkwise and tap Stop shift when you finish.").setContentIntent(open).setOngoing(true).build()
         try {
             if (Build.VERSION.SDK_INT >= 30) startForeground(1801, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(1801, n)
         } catch (e: Exception) {
@@ -187,7 +187,7 @@ class ListenService : Service() {
     companion object {
         private const val CHANNEL = "listen"
 
-        /** Starts or stops the service to match the shift switch. Only call it while DTEK is on screen (Android does not allow starting the microphone from the background). */
+        /** Starts or stops the service to match the shift switch. Only call it while Talkwise is on screen (Android does not allow starting the microphone from the background). */
         fun sync(c: Context) {
             val want = Prefs.shift(c) && c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             try {

@@ -1,4 +1,4 @@
-"""The API the DTEK phone app talks to (everything under /api/app).
+"""The API the Talkwise phone app talks to (everything under /api/app).
 
 Sign up / sign in give the phone a signed token; no owner key is ever typed or sent by the phone. Each person only ever sees their own
 calls. Uploading a recording starts the work in the background; the phone checks the call's status and then downloads the files.
@@ -247,7 +247,8 @@ async def delete_account(body: DeleteAccount, request: Request, user: User) -> d
 
 
 def _is_admin(user: dict, settings: Settings) -> bool:
-    return (user.get("email") or "").lower() in set(getattr(settings, "admin_users", ()))
+    admins = set(getattr(settings, "admin_users", ()))
+    return bool({(user.get("email") or "").lower(), (user.get("name") or "").lower()} & admins)  # the same rule as the Claude tab: an e-mail or the account name
 
 
 @router.get("/me")
@@ -284,7 +285,7 @@ async def upload_call(
     agent = request.app.state.calls
     ws = getattr(request.app.state, "workspace", None)
     if os.getenv("CONSENT_REQUIRED", "0") == "1" and ws is not None and not await asyncio.to_thread(ws.consent_ok, user["id"]):
-        raise HTTPException(status_code=403, detail="Please accept the recording notice in the DTEK app first (Settings, Privacy and your data).")
+        raise HTTPException(status_code=403, detail="Please accept the recording notice in the Talkwise app first (Settings, Privacy and your data).")
     workdir = Path(tempfile.mkdtemp(prefix="call-"))
     path, size, cap = workdir / "call.bin", 0, settings.meeting_upload_max_mb * 1024 * 1024
     try:
@@ -325,7 +326,7 @@ async def _get(request: Request, user: dict, call_id: str) -> dict:
 
 @router.post("/chat")
 async def chat(body: Chat, request: Request, user: User) -> dict:
-    """Talk to DTEK Assistant: ask anything, search the web, or ask about your own past calls. Only this person's calls are ever used."""
+    """Talk to Talkwise Assistant: ask anything, search the web, or ask about your own past calls. Only this person's calls are ever used."""
     if not _limiter_chat.check(user["id"]):
         raise HTTPException(status_code=429, detail="Slow down a little and try again in a minute.")
     try:
@@ -333,13 +334,13 @@ async def chat(body: Chat, request: Request, user: User) -> dict:
     except Exception as exc:  # noqa: BLE001 - a clear message for the phone, details stay in the server log
         import logging
         logging.getLogger("uvicorn.error").warning("chat failed: %s: %s", type(exc).__name__, str(exc)[:300].replace(user["name"], "-"))  # the reason, never the person's words
-        raise HTTPException(status_code=502, detail="DTEK Assistant could not answer just now. Please try again.") from exc
+        raise HTTPException(status_code=502, detail="Talkwise Assistant could not answer just now. Please try again.") from exc
     return {"answer": answer}
 
 
 @router.post("/assistant/listen")
 async def assistant_listen(request: Request, user: User, audio: UploadFile = File(...), forced: int = 0, tamil: int = 1) -> dict:
-    """Hands-free DTEK: one piece of speech from the phone. Answers only after "Hi DTEK" (or inside a running conversation); other speech is dropped."""
+    """Hands-free Talkwise: one piece of speech from the phone. Answers only after "Hi Talkwise" (or inside a running conversation); other speech is dropped."""
     if not _limiter_voice.check(user["id"]):
         raise HTTPException(status_code=429, detail="Slow down a little.")
     data = await audio.read(3_000_001)
@@ -466,17 +467,17 @@ async def download_logo() -> FileResponse:
 
 
 GET_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Get the DTEK app</title><style>
+<title>Get the Talkwise app</title><style>
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(900px 600px at 50% 20%,#0a1536,#05060A 70%);color:#EAF0FF;font-family:"Segoe UI",system-ui,Roboto,sans-serif}
 .card{width:min(92vw,440px);padding:28px 22px;border-radius:22px;background:rgba(255,255,255,.06);border:1px solid rgba(140,170,255,.25);text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.45)}
 img{width:170px;filter:drop-shadow(0 0 14px rgba(47,125,255,.55))}p{color:#A9B6D8;line-height:1.5}
 a.btn{display:block;margin:20px 0 6px;padding:15px;border-radius:14px;color:#fff;font-weight:700;text-decoration:none;background:linear-gradient(135deg,#2F7DFF,#8B5CF6);box-shadow:0 0 24px rgba(47,125,255,.4)}
 ol{text-align:left;color:#A9B6D8;line-height:1.7;padding-left:20px}small{color:#8591B6}</style></head><body><div class="card">
-<img src="/download/dtek-logo.png" alt="DTEK"><h2 style="margin:10px 0 0">DTEK call notes</h2>
+<img src="/download/dtek-logo.png" alt="Talkwise"><h2 style="margin:10px 0 0">Talkwise call notes</h2>
 <p>Your phone calls become notes, Excel, Word and PowerPoint files, and a WhatsApp message.</p>
 <a class="btn" href="/download/DTEK.apk">Download for Android{version}</a>
 <a class="btn" style="background:#1B2547;border:1px solid #2F7DFF" href="/m/">iPhone or computer: open in the browser</a>
-<ol><li>Open the downloaded file.</li><li>If Android asks, allow installing from this source.</li><li>Open DTEK and create your account.</li></ol>
+<ol><li>Open the downloaded file.</li><li>If Android asks, allow installing from this source.</li><li>Open Talkwise and create your account.</li></ol>
 <small>After this, updates appear inside the app by themselves.<br>On an iPhone you add each call recording yourself (the browser cannot see them). Tap Share, then Add to Home Screen.</small></div></body></html>"""
 
 

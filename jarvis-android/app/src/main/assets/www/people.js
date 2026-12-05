@@ -48,7 +48,7 @@ async function drawPeople() {
     drawPeople();
   };
   if ($("#allowSteps")) $("#allowSteps").onclick = async () => { await native("peoplePerms"); drawPeople(); };
-  if ($("#allowScreen")) $("#allowScreen").onclick = async () => { toast("Find DTEK in the list and allow usage access, then come back."); await native("openUsageAccess"); };
+  if ($("#allowScreen")) $("#allowScreen").onclick = async () => { toast("Find Talkwise in the list and allow usage access, then come back."); await native("openUsageAccess"); };
   $("#plist").innerHTML = list.length ? list.map((l) => {
     const who = esc(l.name || l.email);
     if (l.status === "pending" && l.direction === "received") return `<div class="glass call" style="margin-top:10px"><div class="title">${who} wants to connect</div><div class="faint">A code was sent to your e-mail.</div><button class="btn small primary" data-code="${l.id}" data-n="${esc(l.name || "")}" style="margin-top:8px">Enter the code</button></div>`;
@@ -66,7 +66,7 @@ async function invite(email) {
 }
 
 function connectSheet() {
-  const s = sheetOf(`<h2>Connect with someone</h2><p class="muted" style="margin:6px 0 12px">Type their e-mail. We send them a one-time code. They sign in to DTEK with that e-mail and type the code, and only then are you connected.</p>
+  const s = sheetOf(`<h2>Connect with someone</h2><p class="muted" style="margin:6px 0 12px">Type their e-mail. We send them a one-time code. They sign in to Talkwise with that e-mail and type the code, and only then are you connected.</p>
     <input class="input" id="pEmail" type="email" placeholder="their e-mail" autocapitalize="off" /><div class="row" style="margin-top:12px"><button class="btn primary" id="pSend">Send code</button></div>`);
   $("#pSend", s).onclick = async () => {
     const b = $("#pSend", s); b.disabled = true;
@@ -113,7 +113,7 @@ function personSheet(id, name) {
 function mapView(s, id, name) {
   $("#pBody", s).innerHTML = `<iframe id="pMap" class="mapframe" title="Map" referrerpolicy="no-referrer"></iframe>
     <div id="pInfo"></div>
-    <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="btn small ghost" id="pPause">Pause my location for ${esc(name)}</button><button class="btn small ghost" id="pEnd" style="color:#FF8A8E">Disconnect</button></div>`;
+    <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="btn small ghost" id="pPause">Pause my location for ${esc(name)}</button><button class="btn small ghost" id="pEnd" style="color:#DC2626">Disconnect</button></div>`;
   const frame = $("#pMap", s);
   let last = null, mineOn = true;
   let shown = "";
@@ -228,8 +228,8 @@ async function askWhatsApp() {
   if (r.on) return;
   try { localStorage.setItem("waAsked", user.id); } catch (e) { /* ignore */ }
   const s = sheetOf(`<h2>WhatsApp voice messages</h2>
-    <p class="muted" style="margin:6px 0 12px">Let DTEK pick up the voice messages you send and receive on WhatsApp, and make notes, Word, PowerPoint and Excel rows for them, like it does for phone calls.</p>
-    <p class="muted" style="margin:0 0 12px">On the next screen switch on <b>Allow access to manage all files</b> for DTEK, then come back. Only voice messages from then on are used. You can change this any time in Settings.</p>
+    <p class="muted" style="margin:6px 0 12px">Let Talkwise pick up the voice messages you send and receive on WhatsApp, and make notes, Word, PowerPoint and Excel rows for them, like it does for phone calls.</p>
+    <p class="muted" style="margin:0 0 12px">On the next screen switch on <b>Allow access to manage all files</b> for Talkwise, then come back. Only voice messages from then on are used. You can change this any time in Settings.</p>
     <div class="row"><button class="btn primary" id="waYes">Allow</button><button class="btn ghost" id="waNo">Not now</button></div>`);
   $("#waNo", s).onclick = () => s.__close();
   $("#waYes", s).onclick = async () => { s.__close(); try { await native("openAllFiles"); } catch (e) { toast(e.message); } };

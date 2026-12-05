@@ -175,7 +175,7 @@ async def delete_logo(request: Request, user: User) -> Response:
 @router.post("/workspace/webhook/test")
 async def test_webhook(request: Request, user: User) -> dict:
     """Sends a sample call to the owner's webhook so they can see it arrive (for example a new row in their Google Sheet)."""
-    sample = {"id": "test", "user": user["id"], "title": "Test from DTEK", "summary": "This is a test call from the DTEK app.", "contact_name": "Test Client", "phone": "+910000000000",
+    sample = {"id": "test", "user": user["id"], "title": "Test from Talkwise", "summary": "This is a test call from the Talkwise app.", "contact_name": "Test Client", "phone": "+910000000000",
               "started_at": datetime.now().isoformat(), "source": "phone", "rows": [], "promises": [{"who": "me", "what": "Send the quote", "due": _today(), "done": False}], "insights": {}}
     return await request.app.state.calls.deliver(sample, "test")
 
@@ -417,7 +417,7 @@ async def client_export(key: str, request: Request, user: User) -> Response:
         raise HTTPException(status_code=404, detail="Nothing is kept about this person.")
     import json as _json
     data = _json.dumps({"calls": [{k: v for k, v in c.items() if k != "user"} for c in group]}, ensure_ascii=False, indent=2).encode("utf-8")
-    return Response(content=data, media_type="application/json", headers={"Content-Disposition": f'attachment; filename="DTEK data - {key}.json"'})
+    return Response(content=data, media_type="application/json", headers={"Content-Disposition": f'attachment; filename="Talkwise data - {key}.json"'})
 
 
 @router.delete("/clients/{key}")
@@ -452,7 +452,7 @@ async def weekly_email(request: Request, user: User) -> dict:
     w = insights.weekly_summary(await asyncio.to_thread(_store(request).all_calls, user["id"]))
     body = "<pre style=\"font-family:Segoe UI,Arial,sans-serif;font-size:14px;white-space:pre-wrap\">" + html.escape(insights.weekly_text(w)) + "</pre>"
     try:
-        await mailer.send_message("Your DTEK weekly summary", body, [user["email"]])
+        await mailer.send_message("Your Talkwise weekly summary", body, [user["email"]])
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=str(exc)[:200] or "The e-mail could not be sent.") from exc
     return {"sent_to": user["email"]}
@@ -464,4 +464,4 @@ async def export_crm(request: Request, user: User, preset: str = "sheets") -> Re
     if preset not in insights.CRM_PRESETS:
         raise HTTPException(status_code=422, detail="Choose hubspot, zoho or sheets.")
     data = insights.crm_csv(await asyncio.to_thread(_store(request).all_calls, user["id"]), preset)
-    return Response(content=data, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="DTEK calls - {preset}.csv"'})
+    return Response(content=data, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="Talkwise calls - {preset}.csv"'})

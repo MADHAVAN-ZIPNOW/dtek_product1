@@ -31,7 +31,7 @@ object Prefs {
     fun remindersJson(c: Context): String = sp(c).getString("reminders", "{}") ?: "{}"
     fun setRemindersJson(c: Context, json: String) = sp(c).edit().putString("reminders", json).apply()
 
-    /** Hands-free DTEK ("Hi DTEK"): is it on, and what was said last. */
+    /** Hands-free Talkwise ("Hi Talkwise"): is it on, and what was said last. */
     fun assist(c: Context): Boolean = sp(c).getBoolean("assist", false)
     fun setAssist(c: Context, on: Boolean) = sp(c).edit().putBoolean("assist", on).apply()
     fun assistTamil(c: Context): Boolean = sp(c).getBoolean("assistTamil", true)

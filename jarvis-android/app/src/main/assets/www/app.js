@@ -1,4 +1,4 @@
-/* DTEK phone app. Runs inside a WebView; everything that touches the phone goes through the Native bridge (see MainActivity.kt). */
+/* Talkwise phone app. Runs inside a WebView; everything that touches the phone goes through the Native bridge (see MainActivity.kt). */
 "use strict";
 
 // ---------- bridge ----------
@@ -13,7 +13,7 @@ window.__cb = (id, ok, json) => {
 const native = (method, args) => new Promise((resolve, reject) => {
   const id = "c" + ++seq;
   pending[id] = { resolve, reject };
-  if (!window.Native) { reject(new Error("Open this in the DTEK app.")); return; }
+  if (!window.Native) { reject(new Error("Open this in the Talkwise app.")); return; }
   window.Native.call(id, method, JSON.stringify(args || {}));
 });
 
@@ -33,7 +33,7 @@ function toast(text) {
 
 function orb(size, state = "idle", id = "") {
   const face = (n) => `<div class="f f${n}">${n <= 2 ? '<img src="dtek-logo.png" alt="" />' : ""}</div>`;
-  return `<div class="hero ${size < 70 ? "mini" : ""}" ${id ? `id="${id}"` : ""} data-state="${state}" style="--s:${size}px" role="img" aria-label="DTEK"><span class="hero-halo"></span><div class="hero-shake"><div class="hero-stage">` +
+  return `<div class="hero ${size < 70 ? "mini" : ""}" ${id ? `id="${id}"` : ""} data-state="${state}" style="--s:${size}px" role="img" aria-label="Talkwise"><span class="hero-halo"></span><div class="hero-shake"><div class="hero-stage">` +
     `<div class="hero-cube">${[1, 2, 3, 4, 5, 6].map(face).join("")}</div><div class="hero-core"><i></i><i></i><i></i><i></i><i></i><i></i></div>` +
     `<div class="hero-sparks"><i></i><i></i><i></i><i></i><i></i><i></i></div></div></div></div>`;
 }
@@ -63,7 +63,7 @@ async function api(method, path, body) {
   return data;
 }
 
-// ---------- scenes: DTEK' own animated backgrounds, cross-fading ----------
+// ---------- scenes: Talkwise' own animated backgrounds, cross-fading ----------
 (function scenes() {
   const stars = $("#stars");
   const rnd = (i, k) => { const x = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); };
@@ -98,7 +98,7 @@ function renderAuth(mode = "in") {
     <div class="stage" id="stage">
       <div class="orbwrap">${orb(190, "idle", "authOrb")}</div>
       <div class="glass card">
-        <img class="logo" src="logo-icon.png" alt="DTEK" />
+        <img class="logo" src="logo-icon.png" alt="Talkwise" />
         <p class="tagline">Your phone calls, turned into notes, Excel, Word and PowerPoint files, and a WhatsApp message.</p>
         <div class="seg"><button data-m="in" class="${mode === "in" ? "on" : ""}">Sign in</button><button data-m="up" class="${mode === "up" ? "on" : ""}">Create account</button></div>
         <form id="authForm" class="stack" autocomplete="on">
@@ -142,7 +142,7 @@ function renderAuth(mode = "in") {
 function serverSheet() {
   const s = document.createElement("div");
   s.className = "sheet";
-  s.innerHTML = `<div class="panel"><div class="grab"></div><h2>Server address</h2><p class="muted" style="margin:6px 0 12px">The address of the computer that runs DTEK. Usually you never need to change this.</p>
+  s.innerHTML = `<div class="panel"><div class="grab"></div><h2>Server address</h2><p class="muted" style="margin:6px 0 12px">The address of the computer that runs Talkwise. Usually you never need to change this.</p>
     <input class="input" id="srvUrl" value="${esc(cfg.server)}" inputmode="url" autocapitalize="off" /><div class="err" id="srvMsg" style="margin:8px 0"></div>
     <div class="row"><button class="btn" id="srvTest">Test</button><button class="btn primary" id="srvSave">Save</button></div></div>`;
   document.body.appendChild(s);
@@ -161,7 +161,7 @@ const BRANDS = {
   oppo: ["Open the <b>Phone</b> app", "Tap <b>⋮</b> or the settings icon", "Tap <b>Call recording</b>", "Turn on <b>Auto-record calls</b> for all numbers"],
   vivo: ["Open the <b>Phone</b> app", "Tap <b>⋮</b> or the settings icon, then <b>Settings</b>", "Tap <b>Call recording</b>", "Turn on automatic recording for all calls"],
   google: ["Open the <b>Phone</b> app", "Tap <b>⋮</b>, then <b>Settings</b>", "Tap <b>Call Recording</b> (if you see it)", "Turn on <b>Always record</b> for the numbers you want. If your phone has no Call Recording, use speakerphone (see below)."],
-  iphone: ["Your iPhone needs <b>iOS 18.1 or newer</b> (Settings, General, Software Update). Older iPhones cannot record calls.", "During a call, tap the <b>Record</b> button on the call screen", "Both people hear a short notice that the call is being recorded. Tap the button again, or hang up, to stop", "Open the <b>Notes</b> app, find the call in the <b>Call Recordings</b> folder, tap <b>Share</b>, then <b>Save to Files</b>", "Open DTEK and tap <b>Add a recording</b>, then pick that file"],
+  iphone: ["Your iPhone needs <b>iOS 18.1 or newer</b> (Settings, General, Software Update). Older iPhones cannot record calls.", "During a call, tap the <b>Record</b> button on the call screen", "Both people hear a short notice that the call is being recorded. Tap the button again, or hang up, to stop", "Open the <b>Notes</b> app, find the call in the <b>Call Recordings</b> folder, tap <b>Share</b>, then <b>Save to Files</b>", "Open Talkwise and tap <b>Add a recording</b>, then pick that file"],
   other: ["Open the <b>Phone</b> app", "Open its <b>Settings</b> (usually <b>⋮</b> at the top)", "Look for <b>Call recording</b> or <b>Record calls</b>", "Turn on automatic recording for all calls"],
 };
 function brandKey(b) {
@@ -182,39 +182,39 @@ function renderSetup(step) {
   const head = (title, sub) => `<div style="text-align:center">${orb(120, step === 5 ? "success" : "idle", "setOrb")}</div>${dots}<h2 style="text-align:center">${title}</h2><p class="muted" style="text-align:center;line-height:1.5">${sub}</p>`;
   let body = "";
   if (step === 0) {
-    body = `${head("Welcome, " + esc((user && user.name || "").split(" ")[0]), "DTEK listens to your phone calls for you: it writes what was said, finds the ideas, decisions and tasks, makes your files and prepares a WhatsApp message.")}
-      <div class="glass pad stack"><div class="item">🔒 Your calls are private to your account.</div><div class="item">🎙️ DTEK only reads the recordings your phone's own call recorder saves. It never listens in live.</div><div class="item">📁 You choose where your Excel, Word and PowerPoint files are kept.</div></div>
+    body = `${head("Welcome, " + esc((user && user.name || "").split(" ")[0]), "Talkwise listens to your phone calls for you: it writes what was said, finds the ideas, decisions and tasks, makes your files and prepares a WhatsApp message.")}
+      <div class="glass pad stack"><div class="item">🔒 Your calls are private to your account.</div><div class="item">🎙️ Talkwise only reads the recordings your phone's own call recorder saves. It never listens in live.</div><div class="item">📁 You choose where your Excel, Word and PowerPoint files are kept.</div></div>
       <div class="notice">Please tell the people you speak with that calls may be recorded. Many places require their consent.</div>
       <button class="btn primary" id="next">Let's set it up</button>`;
   } else if (step === 1) {
-    body = `${head("Allow what DTEK needs", "Android will ask you for each one. You can change them later in Settings.")}
+    body = `${head("Allow what Talkwise needs", "Android will ask you for each one. You can change them later in Settings.")}
       <div class="glass pad" id="permList"></div>
       <button class="btn primary" id="allow">Allow permissions</button><button class="btn ghost" id="next">Continue</button>`;
   } else if (step === 2) {
     const k = brandKey(cfg.brand);
-    body = `${head("Turn on call recording", cfg.web ? "DTEK cannot switch recording on for you: only your phone's Phone app can. On an iPhone you record each call yourself, then add the recording to DTEK." : "Your phone records the call. DTEK then picks the recording up by itself. Android only lets the Phone app switch this on, so it takes one minute, once.")}
+    body = `${head("Turn on call recording", cfg.web ? "Talkwise cannot switch recording on for you: only your phone's Phone app can. On an iPhone you record each call yourself, then add the recording to Talkwise." : "Your phone records the call. Talkwise then picks the recording up by itself. Android only lets the Phone app switch this on, so it takes one minute, once.")}
       <div class="glass pad"><b>Steps on your ${esc(cfg.brand || "phone")}</b><ol class="how">${BRANDS[k].map((s) => `<li>${s}</li>`).join("")}</ol></div>
       ${cfg.web ? "" : `<button class="btn" id="openRec">Open my phone's call settings</button>`}
-      <div class="notice">No call recorder on your phone? Put important calls on <b>speakerphone</b> and DTEK can add the recording from the Calls screen. The sound is not as clear.</div>
+      <div class="notice">No call recorder on your phone? Put important calls on <b>speakerphone</b> and Talkwise can add the recording from the Calls screen. The sound is not as clear.</div>
       <button class="btn primary" id="next">I turned it on</button><button class="btn ghost" id="skip">Skip for now</button>`;
   } else if (step === 3) {
     const hint = { samsung: "Call", xiaomi: "MIUI / sound_recorder / call_rec", oppo: "Music / Recordings / Call Recordings", vivo: "Record / Call", google: "Recordings", other: "Recordings" }[brandKey(cfg.brand)];
-    body = `${head("Where does your phone save call recordings?", "Every phone keeps them in its own folder. Pick that folder and DTEK looks at it every few seconds, so each new call is sent for notes as soon as it ends.")}
+    body = `${head("Where does your phone save call recordings?", "Every phone keeps them in its own folder. Pick that folder and Talkwise looks at it every few seconds, so each new call is sent for notes as soon as it ends.")}
       <div class="glass pad stack"><div id="recName" class="muted">${cfg.recFolder ? "Folder: <b>" + esc(cfg.recFolder) + "</b>" : "No folder chosen yet."}</div>
         <button class="btn" id="pickRec">Choose the call recordings folder</button></div>
       <div class="notice">On a ${esc(cfg.brand || "phone")} it is usually <b>${esc(hint)}</b>. Not sure? Open your file manager, go to Audio, tap a call recording and look at its folder. Choose that folder, then tap <b>Use this folder</b>.</div>
       <button class="btn primary" id="next">${cfg.recFolder ? "Continue" : "Skip for now"}</button>`;
   } else if (step === 4) {
-    body = `${head("Where should your files go?", "Pick a folder in Google Drive, OneDrive, Dropbox or on your phone. Use the account you want. DTEK puts every call's Excel, Word and PowerPoint there.")}
+    body = `${head("Where should your files go?", "Pick a folder in Google Drive, OneDrive, Dropbox or on your phone. Use the account you want. Talkwise puts every call's Excel, Word and PowerPoint there.")}
       <div class="glass pad stack"><div id="folderName" class="muted">${cfg.folder ? "Folder: <b>" + esc(cfg.folder) + "</b>" : "No folder chosen yet. Files go to Downloads/DTEK."}</div>
         <button class="btn" id="pick">Choose a folder or account</button></div>
       <button class="btn primary" id="next">Continue</button>`;
   } else {
-    body = `${head("Keep DTEK running", "Phones stop apps in the background to save battery. If DTEK is stopped, new calls are not picked up by themselves. Do these 3 things once.")}
+    body = `${head("Keep Talkwise running", "Phones stop apps in the background to save battery. If Talkwise is stopped, new calls are not picked up by themselves. Do these 3 things once.")}
       <div class="glass pad stack">
-        <div><b>1. Battery: no restrictions</b><div class="faint">Tap the button, then choose Allow / No restrictions.</div></div><button class="btn" id="bat">Allow DTEK to run in the background</button>
-        <div><b>2. Auto-launch</b><div class="faint">Turn the switch ON for DTEK, so the phone starts it again if it was closed.</div></div><button class="btn" id="auto">Open auto-launch settings</button>
-        <div><b>3. Lock DTEK in recent apps</b><div class="faint">Open the recent-apps screen, press and hold the DTEK card (or tap its icon), and choose Lock. Then clearing apps will not close DTEK.</div></div>
+        <div><b>1. Battery: no restrictions</b><div class="faint">Tap the button, then choose Allow / No restrictions.</div></div><button class="btn" id="bat">Allow Talkwise to run in the background</button>
+        <div><b>2. Auto-launch</b><div class="faint">Turn the switch ON for Talkwise, so the phone starts it again if it was closed.</div></div><button class="btn" id="auto">Open auto-launch settings</button>
+        <div><b>3. Lock Talkwise in recent apps</b><div class="faint">Open the recent-apps screen, press and hold the Talkwise card (or tap its icon), and choose Lock. Then clearing apps will not close Talkwise.</div></div>
       </div>
       <button class="btn green" id="finish">Start taking my call notes</button>`;
   }
@@ -268,7 +268,7 @@ function renderHome() {
     <div class="top"><button class="burger" id="burger" aria-label="Menu"><i></i><i></i><i></i></button><div class="grow"><b id="tabTitle"></b><div class="faint" id="subline"></div></div><span class="pill" id="watchPill"></span></div>
     <div class="content" id="content"></div>
     <div class="drawer" id="drawer"><div class="scrim" id="scrim"></div>
-      <aside class="side"><div class="sidehead"><div class="mini">${orb(44, "idle", "miniOrb")}</div><div class="grow"><b>Hi ${esc((user && user.name || "").split(" ")[0])}</b><div class="faint">DTEK</div></div></div>
+      <aside class="side"><div class="sidehead"><div class="mini">${orb(44, "idle", "miniOrb")}</div><div class="grow"><b>Hi ${esc((user && user.name || "").split(" ")[0])}</b><div class="faint">Talkwise</div></div></div>
         <nav class="sidenav">${items.map(([k, t, d]) => `<button data-t="${k}">${ICON[k]}<span class="lbl"><b>${t}</b><small>${d}</small></span></button>`).join("")}</nav></aside></div></section>`;
   app.querySelectorAll(".sidenav button").forEach((b) => (b.onclick = () => { drawer(false); if (b.dataset.t !== tab || !$("#content").firstChild) showTab(b.dataset.t); }));
   $("#burger").onclick = () => drawer(true);
@@ -299,7 +299,7 @@ const fileBase = (x) => { const d = new Date(x.started_at), p = (n) => String(n)
 const when = (iso) => { try { return new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); } catch (e) { return iso || ""; } };
 async function renderCalls() {
   const c = $("#content");
-  c.innerHTML = `<div class="row" style="margin:6px 0 12px;flex-wrap:wrap"><button class="btn small" id="sync">Check now</button><button class="btn small ghost" id="proClients">Clients</button><button class="btn small ghost" id="proWeekly">Weekly</button><button class="btn small ghost" id="manual">Add a recording</button><button class="btn small ghost" id="clearFailed" style="display:none;color:#FF8A8E">Clear failed</button></div>
+  c.innerHTML = `<div class="row" style="margin:6px 0 12px;flex-wrap:wrap"><button class="btn small" id="sync">Check now</button><button class="btn small ghost" id="proClients">Clients</button><button class="btn small ghost" id="proWeekly">Weekly</button><button class="btn small ghost" id="manual">Add a recording</button><button class="btn small ghost" id="clearFailed" style="display:none;color:#DC2626">Clear failed</button></div>
     <input class="input" id="callSearch" type="search" placeholder="Search calls: a name, number or word" autocomplete="off" style="margin-bottom:14px" value="${esc(window.__q || "")}" /><div id="followups"></div><div id="callList"></div>`;
   let qTimer; $("#callSearch").oninput = (e) => { window.__q = e.target.value.trim().toLowerCase(); clearTimeout(qTimer); qTimer = setTimeout(loadCalls, 200); };
   $("#proClients").onclick = () => window.clientsSheet && clientsSheet();
@@ -357,13 +357,13 @@ function drawCalls() {
   const sub = $("#subline");
   if (sub) sub.textContent = calls.length ? calls.length + " call" + (calls.length === 1 ? "" : "s") + " noted" : "Ready for your first call";
   if (calls.length && !shown.length) { l.innerHTML = `<div class="glass empty"><p><b>No call matches “${esc(q)}”.</b></p><p>Try a name, a number or a word from the summary.</p></div>`; return; }
-  if (!calls.length) { l.innerHTML = `<div class="glass empty">${orb(90, "idle")}<p style="margin-top:12px"><b>No calls yet.</b></p><p>${cfg.web ? "Tap <b>Add a recording</b> and pick a call recording from your Files or Voice Memos." : "Make or take a call with call recording on. DTEK picks the recording up as soon as it is saved,"} Your notes, files and WhatsApp message appear here a minute or two later.</p><button class="btn small" id="trouble" style="margin-top:12px">Not showing? Troubleshoot</button></div>`;
+  if (!calls.length) { l.innerHTML = `<div class="glass empty">${orb(90, "idle")}<p style="margin-top:12px"><b>No calls yet.</b></p><p>${cfg.web ? "Tap <b>Add a recording</b> and pick a call recording from your Files or Voice Memos." : "Make or take a call with call recording on. Talkwise picks the recording up as soon as it is saved,"} Your notes, files and WhatsApp message appear here a minute or two later.</p><button class="btn small" id="trouble" style="margin-top:12px">Not showing? Troubleshoot</button></div>`;
     const tb = $("#trouble"); if (tb && cfg.web) tb.remove(); else if (tb) tb.onclick = troubleshoot; return; }
   l.innerHTML = shown.map((c) => {
     const who = esc(c.contact_name || c.phone || "Unknown caller");
     const cnt = c.counts || {};
     const body = c.status === "processing" ? `<div class="sub"><span class="spin"></span>${esc(c.stage || "Working")}</div>`
-      : c.status === "failed" ? `<div class="sub" style="color:#FF8A8E">${esc(c.error || "Could not be processed")}</div>`
+      : c.status === "failed" ? `<div class="sub" style="color:#DC2626">${esc(c.error || "Could not be processed")}</div>`
       : `<div class="sub">${esc((c.summary || "").slice(0, 110))}</div><div class="row" style="margin-top:8px;flex-wrap:wrap"><span class="chip blue">💡 ${cnt.ideas || 0}</span><span class="chip green">✔ ${cnt.decisions || 0}</span><span class="chip amber">☑ ${cnt.actions || 0}</span></div>`;
     return `<button class="glass call" data-id="${c.id}"><div class="title">${esc(c.title || (c.status === "processing" ? "Making your notes…" : "Phone call"))}</div><div class="faint">${who} · ${when(c.started_at)}</div>${body}</button>`;
   }).join("");
@@ -398,7 +398,7 @@ async function openCall(id) {
     <div class="sec"><h3>✔ Decisions</h3>${list(sec.decisions || [], (r) => `<div class="item">${esc(r.decision || r.summary)}<small>${esc(r.topic)}</small></div>`)}</div>
     <div class="sec"><h3>☑ Action items</h3>${list(sec.actions || [], (r) => `<div class="item">${esc(r.next_action || r.topic)}<small>${esc([r.owner, r.due_date, r.priority].filter(Boolean).join(" · "))}</small></div>`)}</div>
     <div class="sec"><h3>Important points</h3>${list(sec.points || [], (r) => `<div class="item">${esc(r.topic)}<small>${esc(r.summary)}</small></div>`)}</div>
-    <div class="sec"><button class="btn ghost" id="del" style="color:#FF8A8E">Delete this call</button></div>`}
+    <div class="sec"><button class="btn ghost" id="del" style="color:#DC2626">Delete this call</button></div>`}
     </div>`;
   document.body.appendChild(s);
   const close = () => { s.remove(); sheetOpen = false; };
@@ -474,7 +474,7 @@ function renderChat() {
   };
   const fmt = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(https?:\/\/[^\s<)]+)/g, '<a href="$1" data-ext="$1">$1</a>');
   draw();
-  // hands-free: "Hi DTEK", then talk. The phone listens even when it is locked and answers aloud; what was said shows here too.
+  // hands-free: "Hi Talkwise", then talk. The phone listens even when it is locked and answers aloud; what was said shows here too.
   let lastVoice = 0;
   const drawHf = async () => {
     const box = $("#hf");
@@ -484,10 +484,10 @@ function renderChat() {
     if (sig === box.__sig) return;
     box.__sig = sig;
     box.innerHTML = `<div class="shift"><div class="t"><b>${st.on ? '<span class="pulse"></span>Hands-free is on' : "Hands-free"}</b>
-      <small>${st.on ? "Say <b>Hi DTEK</b> and ask anything, even with the phone locked. It answers aloud." : "Turn on, then say <b>Hi DTEK</b>. Works with the phone locked in your pocket."}</small>
-      ${st.on ? `<small>${st.wake === "ready" ? "✔ “Hi DTEK” is recognised on this phone: nothing is sent until you say it." : st.wake === "downloading" ? "Getting the “Hi DTEK” listener (about 40 MB, once)…" : st.wake === "failed" ? "The on-device listener could not be downloaded (needs internet once). The server listens instead." : ""}</small>` : ""}
+      <small>${st.on ? "Say <b>Hi Talkwise</b> and ask anything, even with the phone locked. It answers aloud." : "Turn on, then say <b>Hi Talkwise</b>. Works with the phone locked in your pocket."}</small>
+      ${st.on ? `<small>${st.wake === "ready" ? "✔ “Hi Talkwise” is recognised on this phone: nothing is sent until you say it." : st.wake === "downloading" ? "Getting the “Hi Talkwise” listener (about 40 MB, once)…" : st.wake === "failed" ? "The on-device listener could not be downloaded (needs internet once). The server listens instead." : ""}</small>` : ""}
       ${st.on && st.last ? `<small style="white-space:pre-line;margin-top:8px">${esc(st.last)}</small>` : ""}
-      ${st.on && !st.tamil ? `<small class="warn">This phone has no Tamil voice, so DTEK answers in English.</small><button class="btn small" id="hfTts" style="margin-top:8px">Install the Tamil voice</button>` : ""}
+      ${st.on && !st.tamil ? `<small class="warn">This phone has no Tamil voice, so Talkwise answers in English.</small><button class="btn small" id="hfTts" style="margin-top:8px">Install the Tamil voice</button>` : ""}
       <small style="margin-top:6px">Stops by itself when the battery is low or after 10 hours.</small></div><button class="switch ${st.on ? "on" : ""}" id="hfSw" aria-label="Hands-free"></button></div>`;
     if ($("#hfTts", box)) $("#hfTts", box).onclick = () => native("ttsSetup").catch((e) => toast(e.message));
     $("#hfSw", box).onclick = async () => {
@@ -495,7 +495,7 @@ function renderChat() {
         if (!st.on) {
           if (st.shift) { toast("Waiter mode is using the microphone. End the shift first."); return; }
           const p = await native("restPerms"); if (!p.mic) { toast("The microphone must be allowed."); return; }
-          await native("assistStart"); toast("Say “Hi DTEK”.");
+          await native("assistStart"); toast("Say “Hi Talkwise”.");
           try { if (!localStorage.getItem("battAsked")) { localStorage.setItem("battAsked", "1"); toast("Allow “No restrictions” on the next screen so it keeps listening when the phone is locked."); setTimeout(() => native("batteryExempt").catch(() => {}), 1800); } } catch (e2) { /* storage unavailable */ }
         } else { await native("assistStop"); toast("Hands-free is off."); }
       } catch (e) { toast(e.message); }
@@ -547,9 +547,9 @@ function renderWebSettings() {
       <button class="btn" id="webBiz" style="margin:6px 0">Business and integrations</button>
       <button class="btn" id="webPrivacy" style="margin:6px 0">Privacy and your data</button>
       <button class="btn" id="ctBtn" style="margin:6px 0">Country and recording advice</button>
-      <button class="btn ghost" id="delAcct" style="margin:6px 0;color:#F0868A">Delete my account</button>
+      <button class="btn ghost" id="delAcct" style="margin:6px 0;color:#DC2626">Delete my account</button>
       <p class="faint" style="margin:8px 0;line-height:1.5"><b>On an iPhone:</b> tap the Share button in Safari, then <b>Add to Home Screen</b>, so it opens like an app.</p></div>
-    <p class="faint" style="text-align:center;margin:14px 0">DTEK web · Only the recordings you add are used. Nothing is sent without your account.</p>`;
+    <p class="faint" style="text-align:center;margin:14px 0">Talkwise web · Only the recordings you add are used. Nothing is sent without your account.</p>`;
   $("#out").onclick = () => signOut(false);
   $("#recHelp").onclick = () => renderSetup(2);
   $("#webBiz").onclick = () => window.businessSheet && businessSheet();
@@ -564,10 +564,10 @@ async function renderSettings() {
   const p = await native("perms");
   c.innerHTML = `<div class="glass pad" style="margin-bottom:12px"><div class="setrow"><div class="t"><b>${esc(user && user.name)}</b><small>${esc(user && user.email)}</small></div><button class="btn small ghost" id="out">Sign out</button></div></div>
     <div class="glass pad" style="margin-bottom:12px">
-      <div class="setrow"><div class="t"><b>Take notes of my calls</b><small>DTEK picks up each call recording and makes your notes.</small></div><button class="switch ${cfg.watching ? "on" : ""}" id="tWatch" aria-label="Take notes of my calls"></button></div>
+      <div class="setrow"><div class="t"><b>Take notes of my calls</b><small>Talkwise picks up each call recording and makes your notes.</small></div><button class="switch ${cfg.watching ? "on" : ""}" id="tWatch" aria-label="Take notes of my calls"></button></div>
       <div class="setrow"><div class="t"><b>Save files automatically</b><small>Excel, Word and PowerPoint go to your folder when notes are ready.</small></div><button class="switch ${cfg.autoSave ? "on" : ""}" id="tAuto" aria-label="Save files automatically"></button></div>
       <div class="setrow"><div class="t"><b>Where my files go</b><small id="fol">${cfg.folder ? esc(cfg.folder) : "Downloads/DTEK"}</small></div><button class="btn small" id="pick">Change</button></div>
-      <div class="setrow"><div class="t"><b>Call recordings folder</b><small id="recf">${cfg.recFolder ? esc(cfg.recFolder) : "Not chosen (DTEK also looks for call recordings on its own)"}</small></div><button class="btn small" id="pickRec2">Change</button></div>
+      <div class="setrow"><div class="t"><b>Call recordings folder</b><small id="recf">${cfg.recFolder ? esc(cfg.recFolder) : "Not chosen (Talkwise also looks for call recordings on its own)"}</small></div><button class="btn small" id="pickRec2">Change</button></div>
       <div class="setrow"><div class="t"><b>WhatsApp voice messages: automatic</b><small id="waAutoT">Checking…</small></div><button class="btn small" id="waAutoB">Allow</button></div>
       <div class="setrow"><div class="t"><b>WhatsApp voice messages: who they are from</b><small id="waNameT">Checking…</small></div><button class="btn small" id="waNameB">Allow</button></div>
       <div class="setrow"><div class="t"><b>WhatsApp voice messages you send</b><small id="waChatT">Checking…</small></div><button class="btn small" id="waChatB">Allow</button></div>
@@ -575,17 +575,17 @@ async function renderSettings() {
       <div class="setrow"><div class="t"><b>Pick up recordings instantly</b><small>Reacts the moment a recording is saved and checks every 3 seconds. Shows a small notification and uses a little more battery.</small></div><button class="switch ${cfg.recWatch ? "on" : ""}" id="tRec" aria-label="Watch the recordings folder closely"></button></div>
       <div class="setrow"><div class="t"><b>Privacy and your data</b><small>Where your data is kept, the recording notice, export and delete.</small></div><button class="btn small" id="proPrivacy">Open</button></div>
       <div class="setrow"><div class="t"><b>Country</b><small>${esc(window.__countryName || (user && user.country) || "Not chosen yet")}: money, tax, dates, phone code and recording advice.</small></div><button class="btn small" id="ctBtn">Change</button></div>
-      <div class="setrow"><div class="t"><b>Delete my account</b><small>Removes your login and everything kept about you: calls, files, Excel and orders. This cannot be undone.</small></div><button class="btn small ghost" id="delAcct" style="color:#F0868A">Delete</button></div>
+      <div class="setrow"><div class="t"><b>Delete my account</b><small>Removes your login and everything kept about you: calls, files, Excel and orders. This cannot be undone.</small></div><button class="btn small ghost" id="delAcct" style="color:#DC2626">Delete</button></div>
       <div class="setrow"><div class="t"><b>Recap when a call starts</b><small>A small card over the call screen with what is still open with that person.</small></div><button class="btn small" id="proRecap">Set up</button></div>
       <div class="setrow"><div class="t"><b>Business and integrations</b><small>Logo, profession, GST, payment link, Google Sheets, HubSpot, Zoho.</small></div><button class="btn small" id="proBiz">Open</button></div>
       <div class="setrow"><div class="t"><b>Troubleshoot</b><small>See why a call is not showing up.</small></div><button class="btn small" id="trb">Open</button></div>
       <div class="setrow"><div class="t"><b>Call recorder help</b><small>Steps to turn on your phone's automatic call recording.</small></div><button class="btn small" id="rec">Show</button></div>
     </div>
     <div class="glass pad" style="margin-bottom:12px"><b>Permissions</b>${[["audio", "Audio files"], ["callLog", "Call log"], ["notifications", "Notifications"], ["battery", "Run in background"]].map(([k, t]) => `<div class="perm"><span class="dot ${p[k] ? "yes" : "no"}">${p[k] ? "✓" : "!"}</span><div class="grow">${t}</div></div>`).join("")}
-      <button class="btn" id="perm" style="margin-top:8px">Allow missing permissions</button><button class="btn" id="keep" style="margin-top:8px">Keep DTEK running (battery, auto-launch, lock)</button></div>
+      <button class="btn" id="perm" style="margin-top:8px">Allow missing permissions</button><button class="btn" id="keep" style="margin-top:8px">Keep Talkwise running (battery, auto-launch, lock)</button></div>
     <div class="glass pad"><div class="setrow"><div class="t"><b>Server</b><small>${esc(cfg.server)}</small></div><button class="btn small" id="srv2">Change</button></div></div>
-    <div class="glass pad" style="margin-bottom:12px"><div class="setrow"><div class="t"><b>App version</b><small id="ver">DTEK</small></div><button class="btn small" id="upd">Check for update</button></div></div>
-    <p class="faint" style="text-align:center;margin:14px 0">DTEK 1.0 · Only call recordings are read. Nothing is sent without your account.</p>`;
+    <div class="glass pad" style="margin-bottom:12px"><div class="setrow"><div class="t"><b>App version</b><small id="ver">Talkwise</small></div><button class="btn small" id="upd">Check for update</button></div></div>
+    <p class="faint" style="text-align:center;margin:14px 0">Talkwise 1.0 · Only call recordings are read. Nothing is sent without your account.</p>`;
   $("#out").onclick = () => signOut(false);
   $("#tWatch").onclick = async (e) => { cfg.watching = !cfg.watching; await native("setWatching", { on: cfg.watching }); e.target.classList.toggle("on", cfg.watching); updatePill(); };
   $("#tAuto").onclick = async (e) => { cfg.autoSave = !cfg.autoSave; await native("setAutoSave", { on: cfg.autoSave }); e.target.classList.toggle("on", cfg.autoSave); };
@@ -593,15 +593,15 @@ async function renderSettings() {
   $("#rec").onclick = () => renderSetup(2);
   $("#trb").onclick = troubleshoot;
   $("#pickRec2").onclick = async () => { try { const r = await native("pickRecFolder"); cfg.recFolder = r.folder; $("#recf").textContent = r.folder || "Not chosen"; } catch (e) { toast(e.message); } };
-  const waState = async () => { try { const r = await native("waAuto"); $("#waAutoT").textContent = r.on ? "On. Every new WhatsApp voice message you send or get is picked up and gets notes." : "Off. Tap Allow, switch on 'Allow access to manage all files' for DTEK, then come back."; $("#waAutoB").textContent = r.on ? "On" : "Allow"; $("#waAutoB").disabled = r.on; } catch (e) { $("#waAutoT").textContent = e.message; } };
+  const waState = async () => { try { const r = await native("waAuto"); $("#waAutoT").textContent = r.on ? "On. Every new WhatsApp voice message you send or get is picked up and gets notes." : "Off. Tap Allow, switch on 'Allow access to manage all files' for Talkwise, then come back."; $("#waAutoB").textContent = r.on ? "On" : "Allow"; $("#waAutoB").disabled = r.on; } catch (e) { $("#waAutoT").textContent = e.message; } };
   waState();
-  $("#waAutoB").onclick = async () => { await native("openAllFiles"); toast("Switch it on for DTEK, then come back."); };
-  const waNameState = async () => { try { const r = await native("waNames"); $("#waNameT").textContent = r.on ? "On. A voice message you receive goes into the Excel of the name you saved in WhatsApp. Ones you send yourself ask you to choose the person." : "Off, so voice messages land in 'Unknown'. Tap Allow, switch on DTEK under notification access, then come back. Only the chat name and time of WhatsApp voice messages are read, never the text."; $("#waNameB").textContent = r.on ? "On" : "Allow"; $("#waNameB").disabled = r.on; } catch (e) { $("#waNameT").textContent = e.message; } };
-  const waChatState = async () => { try { const r = await native("waNames"); $("#waChatT").textContent = r.chat ? "On. A voice message you send goes into the Excel of the chat that is open." : "Off, so voice messages you send need you to pick the person. Tap Allow, open Installed apps (or Downloaded apps), switch on DTEK. DTEK reads only the name of the open WhatsApp chat."; $("#waChatB").textContent = r.chat ? "On" : "Allow"; $("#waChatB").disabled = r.chat; } catch (e) { $("#waChatT").textContent = e.message; } };
+  $("#waAutoB").onclick = async () => { await native("openAllFiles"); toast("Switch it on for Talkwise, then come back."); };
+  const waNameState = async () => { try { const r = await native("waNames"); $("#waNameT").textContent = r.on ? "On. A voice message you receive goes into the Excel of the name you saved in WhatsApp. Ones you send yourself ask you to choose the person." : "Off, so voice messages land in 'Unknown'. Tap Allow, switch on Talkwise under notification access, then come back. Only the chat name and time of WhatsApp voice messages are read, never the text."; $("#waNameB").textContent = r.on ? "On" : "Allow"; $("#waNameB").disabled = r.on; } catch (e) { $("#waNameT").textContent = e.message; } };
+  const waChatState = async () => { try { const r = await native("waNames"); $("#waChatT").textContent = r.chat ? "On. A voice message you send goes into the Excel of the chat that is open." : "Off, so voice messages you send need you to pick the person. Tap Allow, open Installed apps (or Downloaded apps), switch on Talkwise. Talkwise reads only the name of the open WhatsApp chat."; $("#waChatB").textContent = r.chat ? "On" : "Allow"; $("#waChatB").disabled = r.chat; } catch (e) { $("#waChatT").textContent = e.message; } };
   waChatState();
-  $("#waChatB").onclick = async () => { await native("openAccessibility"); toast("Switch DTEK on, then come back."); };
+  $("#waChatB").onclick = async () => { await native("openAccessibility"); toast("Switch Talkwise on, then come back."); };
   waNameState();
-  $("#waNameB").onclick = async () => { await native("openNotifAccess"); toast("Switch DTEK on, then come back."); };
+  $("#waNameB").onclick = async () => { await native("openNotifAccess"); toast("Switch Talkwise on, then come back."); };
   window.__resumeWa = () => { waState(); waNameState(); waChatState(); };
   $("#pickWa").onclick = async () => { try { const r = await native("pickWaFolder"); cfg.waFolder = r.folder; $("#waf").textContent = r.folder ? "Folder: " + r.folder + " · new voice messages (sent and received) get notes" : "Not set."; if (r.folder) toast("WhatsApp voice messages will get notes from now on."); } catch (e) { toast(e.message); } };
   $("#tRec").onclick = async (e) => { cfg.recWatch = !cfg.recWatch; await native("setRecWatch", { on: cfg.recWatch }); e.target.classList.toggle("on", cfg.recWatch); };
@@ -735,34 +735,34 @@ async function signOut(silent) {
   renderAuth("in");
 }
 
-// ---------- troubleshoot: shows what the phone has and what DTEK can see ----------
+// ---------- troubleshoot: shows what the phone has and what Talkwise can see ----------
 async function troubleshoot() {
   let d;
   try { d = await native("diagnose"); } catch (e) { toast(e.message); return; }
   const ago = (t) => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? "just now" : m < 90 ? m + " min ago" : m < 2880 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " days ago"; };
   const tips = [];
-  if (!d.hasAudioPermission) tips.push("DTEK is not allowed to see audio files. Open Settings, then Allow missing permissions.");
+  if (!d.hasAudioPermission) tips.push("Talkwise is not allowed to see audio files. Open Settings, then Allow missing permissions.");
   if (!d.watching) tips.push("Call notes are switched off. Turn them on in Settings.");
   if (d.hasAudioPermission && d.files.length === 0) tips.push("Your phone has no audio files at all, so its call recorder is probably not saving anything. Turn on automatic call recording in the Phone app (Settings, step 3).");
   const newCall = d.files.filter((f) => f.newer && f.call).length;
   const newOther = d.files.filter((f) => f.newer && !f.call).length;
   if (d.files.length && !newCall && newOther) tips.push("Your phone saved a new recording, but its name or folder does not look like a call recording. Turn on \"Treat every new voice recording as a call\" below, then make another call.");
   if (d.files.length && !d.files.some((f) => f.newer)) tips.push("No audio file has been saved since you started. Make a call, wait for it to end, then press Check now. If nothing appears, your call recorder is not switched on.");
-  if (d.callsSinceStart === 0 && d.hasCallLog) tips.push("DTEK sees no calls since you started. Make a test call of 20 seconds or more.");
+  if (d.callsSinceStart === 0 && d.hasCallLog) tips.push("Talkwise sees no calls since you started. Make a test call of 20 seconds or more.");
   const wa = d.wa || {};
-  if (!wa.allowed) tips.push("WhatsApp voice messages: DTEK is not allowed to see WhatsApp's folder yet. In Settings tap Allow under 'WhatsApp voice messages: automatic' and switch on 'manage all files'.");
-  else if (!wa.count) tips.push(wa.whatsappMedia ? "WhatsApp voice messages: allowed, but no voice message file was found in WhatsApp's folders. Send a voice message, then press Check now." : "WhatsApp voice messages: allowed, but this phone has no WhatsApp media folder where DTEK looks. Send me the report below.");
+  if (!wa.allowed) tips.push("WhatsApp voice messages: Talkwise is not allowed to see WhatsApp's folder yet. In Settings tap Allow under 'WhatsApp voice messages: automatic' and switch on 'manage all files'.");
+  else if (!wa.count) tips.push(wa.whatsappMedia ? "WhatsApp voice messages: allowed, but no voice message file was found in WhatsApp's folders. Send a voice message, then press Check now." : "WhatsApp voice messages: allowed, but this phone has no WhatsApp media folder where Talkwise looks. Send me the report below.");
   else if (!(wa.newest || []).some((f) => f.newer)) tips.push("WhatsApp voice messages: only voice messages from after you allowed it are used. Send a new one, wait 10 seconds, then press Check now.");
   if (!tips.length && d.pending) tips.push("Your notes are being made. This takes a minute or two.");
   if (!tips.length) tips.push("Everything looks fine. If a call was recorded, press Check now.");
   const waAge = (s) => (s < 90 ? s + " s" : s < 5400 ? Math.round(s / 60) + " min" : Math.round(s / 3600) + " h") + " ago";
   const waLines = (wa.checked || []).map((p) => `${p.found ? "found" : "missing"}: ${p.path}`).join("\n") + "\n" + (wa.newest || []).map((f) => `${f.name} ${f.size}B ${waAge(f.age)} sent=${f.sent} new=${f.newer} uploaded=${f.uploaded}`).join("\n");
-  const report = `WhatsApp: allowed=${wa.allowed} files=${wa.count} baselineSet=${!!wa.baseline}\n${waLines}\n` + `DTEK ${cfg.brand} ${cfg.model} Android ${d.sdk}\nwatching=${d.watching} allAudio=${d.allAudio} audioPerm=${d.hasAudioPermission} callLog=${d.hasCallLog}\nuploaded=${d.uploaded} pending=${d.pending} callsSinceStart=${d.callsSinceStart}\nlast check: ${d.lastRun}\n` + d.files.map((f) => `${f.path}/${f.name} ${f.size}B ${ago(f.added)} call=${f.call} new=${f.newer}`).join("\n");
+  const report = `WhatsApp: allowed=${wa.allowed} files=${wa.count} baselineSet=${!!wa.baseline}\n${waLines}\n` + `Talkwise ${cfg.brand} ${cfg.model} Android ${d.sdk}\nwatching=${d.watching} allAudio=${d.allAudio} audioPerm=${d.hasAudioPermission} callLog=${d.hasCallLog}\nuploaded=${d.uploaded} pending=${d.pending} callsSinceStart=${d.callsSinceStart}\nlast check: ${d.lastRun}\n` + d.files.map((f) => `${f.path}/${f.name} ${f.size}B ${ago(f.added)} call=${f.call} new=${f.newer}`).join("\n");
   const s = document.createElement("div");
   s.className = "sheet";
   s.innerHTML = `<div class="panel"><div class="grab"></div><h2>Why is nothing showing?</h2>
     <div class="stack" style="margin-top:10px">${tips.map((t) => `<div class="notice">${esc(t)}</div>`).join("")}</div>
-    <div class="sec"><h3>What DTEK sees</h3>
+    <div class="sec"><h3>What Talkwise sees</h3>
       <div class="item">Permissions<small>${d.hasAudioPermission ? "✓" : "✗"} audio files · ${d.hasCallLog ? "✓" : "✗"} call log</small></div>
       <div class="item">Notes are ${d.watching ? "on" : "off"}<small>Last check: ${esc(d.lastRun || "not yet")}</small></div>
       <div class="item">Calls since you started: ${d.callsSinceStart}<small>Recordings sent: ${d.uploaded} · being made: ${d.pending}</small></div></div>
@@ -795,10 +795,10 @@ async function checkUpdate(manual) {
   const s = document.createElement("div");
   s.className = "sheet";
   s.innerHTML = `<div class="panel"><div class="grab"></div><div style="text-align:center">${orb(110, "success")}</div>
-    <h2 style="text-align:center;margin-top:8px">A new version is ready</h2><p class="muted" style="text-align:center;margin:6px 0">DTEK ${esc(u.versionName)}</p>
+    <h2 style="text-align:center;margin-top:8px">A new version is ready</h2><p class="muted" style="text-align:center;margin:6px 0">Talkwise ${esc(u.versionName)}</p>
     <p class="muted" style="text-align:center;margin:0">You have ${esc(u.current)} &rarr; new ${esc(u.versionName)}</p>
     ${u.notes ? `<p style="text-align:center;line-height:1.5">${esc(u.notes)}</p>` : ""}
-    <div id="updProg" style="display:none;margin:12px 0"><div style="height:8px;border-radius:8px;background:rgba(255,255,255,.12);overflow:hidden"><div id="updBar" style="height:100%;width:0;background:#2F7DFF"></div></div><p class="muted" style="text-align:center;margin:6px 0">Downloading <span id="updPct">0%</span></p></div>
+    <div id="updProg" style="display:none;margin:12px 0"><div style="height:8px;border-radius:8px;background:rgba(20,24,40,.12);overflow:hidden"><div id="updBar" style="height:100%;width:0;background:#4F46E5"></div></div><p class="muted" style="text-align:center;margin:6px 0">Downloading <span id="updPct">0%</span></p></div>
     <p class="err" id="updErr" style="text-align:center"></p>
     <button class="btn primary" id="updGo" style="margin-top:12px">Update now</button>
     ${u.mandatory ? "" : `<button class="btn ghost" id="updLater" style="margin-top:6px">Later</button>`}</div>`;
@@ -811,7 +811,7 @@ async function checkUpdate(manual) {
     let r;
     try { r = await native("installUpdate", { url: u.url }); } catch (e) { $("#updProg", s).style.display = "none"; $("#updGo", s).disabled = false; $("#updErr", s).textContent = e.message; return; }
     $("#updProg", s).style.display = "none"; $("#updGo", s).disabled = false;
-    if (r.result === "permission") { $("#updErr", s).textContent = "Allow DTEK to install updates in the screen that opened, come back and tap Update again."; $("#updGo", s).textContent = "Update"; return; }
+    if (r.result === "permission") { $("#updErr", s).textContent = "Allow Talkwise to install updates in the screen that opened, come back and tap Update again."; $("#updGo", s).textContent = "Update"; return; }
     $("#updErr", s).textContent = "Tap Install in the box that opened. If Google Play Protect warns you, tap More details, then Install anyway.";
     $("#updGo", s).textContent = "Update again";
   };

@@ -30,7 +30,7 @@ TRIES = 5
 
 def glossary() -> str:
     """Product, project and company names the team says (CALL_GLOSSARY, comma separated), so they are written correctly."""
-    return os.getenv("CALL_GLOSSARY", "WeCare4U, DTEK, Jarvis, ELVARN, Azure DevOps, PBI, Team-Pulse, Zipnow").strip()
+    return os.getenv("CALL_GLOSSARY", "WeCare4U, DTEK, Talkwise, Jarvis, ELVARN, Azure DevOps, PBI, Team-Pulse, Zipnow").strip()
 
 
 # Whisper treats the prompt as "what was said just before". It must read like ordinary Tamil and English speech: an INSTRUCTION in it gets

@@ -24,9 +24,9 @@ import java.util.Locale
 import java.util.concurrent.LinkedBlockingQueue
 
 /**
- * Hands-free DTEK. The phone listens, even when it is locked in a pocket. A piece of speech is sent to the server; the server answers only after "Hi DTEK"
- * (or inside a running conversation) and the answer is spoken aloud. While DTEK speaks, the microphone is ignored so it never hears itself.
- * Nothing is saved on the phone; speech that is not for DTEK is dropped on the server.
+ * Hands-free Talkwise. The phone listens, even when it is locked in a pocket. A piece of speech is sent to the server; the server answers only after "Hi Talkwise"
+ * (or inside a running conversation) and the answer is spoken aloud. While Talkwise speaks, the microphone is ignored so it never hears itself.
+ * Nothing is saved on the phone; speech that is not for Talkwise is dropped on the server.
  */
 class AssistService : Service(), TextToSpeech.OnInitListener {
     @Volatile private var running = false
@@ -48,10 +48,10 @@ class AssistService : Service(), TextToSpeech.OnInitListener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Hands-free DTEK", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Hands-free Talkwise", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 3, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("DTEK is listening")
-            .setContentText("Say “Hi DTEK”. Open DTEK to turn hands-free off.").setContentIntent(open).setOngoing(true).build()
+        val n = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Talkwise is listening")
+            .setContentText("Say “Hi Talkwise”. Open Talkwise to turn hands-free off.").setContentIntent(open).setOngoing(true).build()
         try {
             if (Build.VERSION.SDK_INT >= 30) startForeground(1802, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(1802, n)
         } catch (e: Exception) {
@@ -63,7 +63,7 @@ class AssistService : Service(), TextToSpeech.OnInitListener {
             running = true
             tts = TextToSpeech(applicationContext, this)
             lock = (getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dtek:assist").also { it.acquire(12 * 3600 * 1000L) }
-            Thread { WakeDetector.prepare(applicationContext) }.start()  // the on-device "Hi DTEK" model (downloaded once); until it is ready the server checks the words
+            Thread { WakeDetector.prepare(applicationContext) }.start()  // the on-device "Hi Talkwise" model (downloaded once); until it is ready the server checks the words
             Thread { sender() }.start()
             Thread { listen() }.start()
         }
@@ -137,11 +137,11 @@ class AssistService : Service(), TextToSpeech.OnInitListener {
                     val seconds = piece.size() / 32000.0
                     if (quiet >= 45 || seconds >= 25) {
                         val awake = System.currentTimeMillis() < awakeUntil
-                        // "Hi DTEK" is short: when no conversation is running, long talk is not even sent (saves the free speech quota and the battery)
+                        // "Hi Talkwise" is short: when no conversation is running, long talk is not even sent (saves the free speech quota and the battery)
                         if (voiced >= 10 && (awake || seconds <= 9.0)) {
                             val pcm = lift(piece.toByteArray())
                             if (awake) offer(Piece(wav(pcm, rate), true))
-                            else if (WakeDetector.heard(pcm)) {  // sounds like "Hi DTEK": only now does anything leave the phone
+                            else if (WakeDetector.heard(pcm)) {  // sounds like "Hi Talkwise": only now does anything leave the phone
                                 try { (tone ?: android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 55).also { tone = it }).startTone(android.media.ToneGenerator.TONE_PROP_ACK, 120) } catch (e: Exception) { }
                                 offer(Piece(wav(pcm, rate), WakeDetector.ready()))
                             }
@@ -160,7 +160,7 @@ class AssistService : Service(), TextToSpeech.OnInitListener {
     private fun sender() {
         while (running) {
             val piece = try { queue.poll(1, java.util.concurrent.TimeUnit.SECONDS) } catch (e: InterruptedException) { break } ?: continue
-            // an answer can take a while (it may search the web): after a few seconds of silence DTEK says so, instead of leaving the person waiting
+            // an answer can take a while (it may search the web): after a few seconds of silence Talkwise says so, instead of leaving the person waiting
             val filler = if (piece.forced) timers.schedule({ if (!speaking) speak(if (tamilOk && Prefs.assistLast(applicationContext).any { it in '஀'..'௿' }) "ஒரு நிமிடம்." else "One moment.") }, 6, java.util.concurrent.TimeUnit.SECONDS) else null
             try {
                 val r = Api.upload(applicationContext, "/api/app/assistant/listen?forced=" + (if (piece.forced) "1" else "0") + "&tamil=" + (if (tamilOk) "1" else "0"), emptyMap(), ByteArrayInputStream(piece.data), "voice.wav", "audio/wav")
@@ -170,7 +170,7 @@ class AssistService : Service(), TextToSpeech.OnInitListener {
                         val o = JSONObject(r.body)
                         awakeUntil = if (o.optBoolean("awake")) System.currentTimeMillis() + 30_000 else 0L
                         val reply = o.optString("reply")
-                        if (reply.isNotEmpty()) { Prefs.setAssistLast(applicationContext, "You: " + o.optString("heard") + "\nDTEK: " + reply); speak(reply) }
+                        if (reply.isNotEmpty()) { Prefs.setAssistLast(applicationContext, "You: " + o.optString("heard") + "\nTalkwise: " + reply); speak(reply) }
                     }
                     r.status == 401 -> fail("Please sign in again.")
                     r.status == 0 || r.status in 502..504 -> Prefs.setAssistLast(applicationContext, "No connection to the server.")
@@ -227,7 +227,7 @@ class AssistService : Service(), TextToSpeech.OnInitListener {
 
     companion object {
         private const val CHANNEL = "assist"
-        /** Starts or stops the service to match the switch. Only call it while DTEK is on screen (Android does not allow starting the microphone from the background). */
+        /** Starts or stops the service to match the switch. Only call it while Talkwise is on screen (Android does not allow starting the microphone from the background). */
         fun sync(c: Context) {
             val want = Prefs.assist(c) && !Prefs.shift(c) && c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             try {

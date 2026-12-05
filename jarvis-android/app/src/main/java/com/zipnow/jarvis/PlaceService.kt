@@ -97,8 +97,8 @@ class PlaceService : Service(), LocationListener, SensorEventListener {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Sharing your location", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_menu_mylocation).setContentTitle("DTEK is sharing your location")
-            .setContentText("Only with people you connected with. Open DTEK to pause.").setContentIntent(open).setOngoing(true).build()
+        val n = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_menu_mylocation).setContentTitle("Talkwise is sharing your location")
+            .setContentText("Only with people you connected with. Open Talkwise to pause.").setContentIntent(open).setOngoing(true).build()
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(1701, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) else startForeground(1701, n)
         } catch (e: Exception) {
@@ -159,7 +159,7 @@ class PlaceService : Service(), LocationListener, SensorEventListener {
     companion object {
         private const val CHANNEL = "sharing"
 
-        /** Someone is calling: a loud notification that opens DTEK (the ringing screen with their name is inside the app). */
+        /** Someone is calling: a loud notification that opens Talkwise (the ringing screen with their name is inside the app). */
         fun checkIncoming(c: Context) {
             val r = Api.request(c, "GET", "/api/app/circle/incoming-call")
             val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

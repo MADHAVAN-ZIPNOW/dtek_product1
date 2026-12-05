@@ -1,4 +1,4 @@
-/* DTEK in a browser (iPhone, or any phone or computer): the same screens as the Android app, with the Android-only parts left out.
+/* Talkwise in a browser (iPhone, or any phone or computer): the same screens as the Android app, with the Android-only parts left out.
    app.js talks to "window.Native"; on Android that is the app itself, here this file answers the same calls with the browser's own features.
    What is not possible here: picking up call recordings by itself (a browser cannot see them). People add each recording by hand. */
 "use strict";
@@ -67,7 +67,7 @@
     const res = await fetch(server + "/api/app/calls/" + encodeURIComponent(a.callId) + "/file/" + encodeURIComponent(a.kind), { headers: { Authorization: "Bearer " + store.get("token") } });
     if (!res.ok) throw new Error("The file is not ready yet.");
     const blob = await res.blob();
-    const name = (a.name || "DTEK call") + "." + a.kind;
+    const name = (a.name || "Talkwise call") + "." + a.kind;
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;

@@ -1,3 +1,3 @@
 <resources>
-    <string name="wa_chat_description">DTEK reads only the name of the WhatsApp chat you have open, so a voice message you send is filed under that person. It reads nothing else and sends nothing.</string>
+    <string name="wa_chat_description">Talkwise reads only the name of the WhatsApp chat you have open, so a voice message you send is filed under that person. It reads nothing else and sends nothing.</string>
 </resources>

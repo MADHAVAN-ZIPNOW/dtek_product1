@@ -321,12 +321,12 @@ def build_xlsx() -> bytes:
     ws.auto_filter.ref = f"A1:F{ws.max_row}"
     help_ws = wb.create_sheet("How to use")
     lines = [
-        ("DTEK menu: how to use this file", True),
+        ("Talkwise menu: how to use this file", True),
         ("", False),
         ("1. Change any price in the Price column. Keep the column headers in the first row of the Menu sheet.", False),
         ("2. Add your own dishes at the bottom (Item and Price are needed). Delete dishes you do not serve.", False),
         ("3. Tamil name (optional): the waiter can say the dish in Tamil or English and it is understood.", False),
-        ("4. Save the file, then in the DTEK app open Orders, Setup, Menu and prices, and tap Upload.", False),
+        ("4. Save the file, then in the Talkwise app open Orders, Setup, Menu and prices, and tap Upload.", False),
         ("5. Every bill and every open table follows the new prices at once.", False),
         ("", False),
         ("Prices here are typical restaurant prices in rupees, only a starting point. GST is added on the bill from the Restaurant details in the app.", False),

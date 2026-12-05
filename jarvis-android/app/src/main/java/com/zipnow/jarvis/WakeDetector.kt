@@ -11,13 +11,13 @@ import java.net.URL
 import java.util.zip.ZipInputStream
 
 /**
- * "Hi DTEK" on the phone itself, with Vosk (free, offline). A small English speech model (about 40 MB) is downloaded once. A piece of speech is checked here
+ * "Hi Talkwise" on the phone itself, with Vosk (free, offline). A small English speech model (about 40 MB) is downloaded once. A piece of speech is checked here
  * first; only a piece that sounds like the wake phrase goes to the server, so ordinary talk around the phone costs no data and no server quota.
  * If the model is not there (not downloaded yet), the server does the checking instead, as before.
  */
 object WakeDetector {
     private const val URL_MODEL = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
-    private const val GRAMMAR = "[\"hi d tech\", \"hey d tech\", \"hello d tech\", \"ok d tech\", \"hi dee tech\", \"hey dee tech\", \"hello dee tech\", \"hi d tek\", \"hey d tek\", \"d tech\", \"[unk]\"]"
+    private const val GRAMMAR = "[\"hi talk wise\", \"hey talk wise\", \"hello talk wise\", \"ok talk wise\", \"hi talk wise\", \"hey talk wise\", \"talk wise\", \"hi d tech\", \"hey d tech\", \"hello d tech\", \"hi d tek\", \"[unk]\"]"
     @Volatile var status = "off"  // off | downloading | ready | failed
     private var model: Model? = null
     private val LOCK = Any()
@@ -61,7 +61,7 @@ object WakeDetector {
 
     fun ready(): Boolean = model != null
 
-    /** Does this piece of speech (16 kHz, 16-bit mono) sound like "Hi DTEK"? Generous on purpose: the server checks the words again. */
+    /** Does this piece of speech (16 kHz, 16-bit mono) sound like "Hi Talkwise"? Generous on purpose: the server checks the words again. */
     fun heard(pcm: ByteArray): Boolean {
         val m = model ?: return true  // no model: let the server decide
         return try {
@@ -70,7 +70,7 @@ object WakeDetector {
                 var i = 0
                 while (i < pcm.size) { val n = minOf(4096, pcm.size - i); r.acceptWaveForm(pcm.copyOfRange(i, i + n), n); i += n }
                 val text = JSONObject(r.finalResult).optString("text")
-                text.split(" ").any { it == "tech" || it == "tek" || it == "d" || it == "dee" }
+                text.split(" ").any { it == "wise" || it == "talk" || it == "tech" || it == "tek" || it == "d" || it == "dee" }
             } finally { r.close() }
         } catch (e: Throwable) { true }
     }

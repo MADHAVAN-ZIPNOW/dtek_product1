@@ -567,7 +567,7 @@ def build_pptx(call: dict[str, Any]) -> bytes:
     box(s_end, 5.2, 1.6, 2.9, 2.9, "2F7DFF", shape=MSO_SHAPE.OVAL)
     box(s_end, 5.75, 2.15, 1.8, 1.8, "22D3EE", shape=MSO_SHAPE.OVAL)
     text(s_end, 1.5, 4.8, 10.3, 1.0, "Thank you", 40, "FFFFFF", True, PP_ALIGN.CENTER)
-    text(s_end, 1.5, 5.8, 10.3, 0.6, "Notes by DTEK", 18, "9FD0FF", False, PP_ALIGN.CENTER)
+    text(s_end, 1.5, 5.8, 10.3, 0.6, "Notes by Talkwise", 18, "9FD0FF", False, PP_ALIGN.CENTER)
 
     buf = io.BytesIO()
     prs.save(buf)

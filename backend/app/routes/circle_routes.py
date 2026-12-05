@@ -88,12 +88,12 @@ async def invite(body: Invite, request: Request, user: User) -> dict:
     if not _invites.check(user["id"]):
         raise HTTPException(status_code=429, detail="You sent many codes. Try again in an hour.")
     link, code = await _do(_store(request).invite, user, body.email)
-    page = (f"<p>Hi,</p><p><b>{html.escape(user['name'])}</b> wants to connect with you in the DTEK app, to share location, chat and call.</p>"
+    page = (f"<p>Hi,</p><p><b>{html.escape(user['name'])}</b> wants to connect with you in the Talkwise app, to share location, chat and call.</p>"
             f"<p>Your one-time code: <b style=\"font-size:22px;letter-spacing:3px\">{code}</b></p>"
-            "<p>Open DTEK, sign in with this e-mail address, go to People and type the code. It works for 15 minutes. "
+            "<p>Open Talkwise, sign in with this e-mail address, go to People and type the code. It works for 15 minutes. "
             "If you do not know this person, ignore this e-mail: nothing is shared until you enter the code.</p>")
     try:
-        await mailer.send_message("Your DTEK connection code", page, [link["b_email"]])
+        await mailer.send_message("Your Talkwise connection code", page, [link["b_email"]])
     except Exception as exc:  # noqa: BLE001 - the reason (for example a missing admin approval) is useful to the person sending
         raise HTTPException(status_code=502, detail=str(exc)[:300] or "The e-mail could not be sent.") from exc
     return {"id": link["id"], "email": link["b_email"], "status": "pending"}
@@ -271,7 +271,7 @@ async def signal_read(link_id: str, cid: str, request: Request, user: User, afte
 
 
 CALL_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>DTEK call</title><style>
+<title>Talkwise call</title><style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;color:#fff;font-family:"Segoe UI",system-ui,sans-serif;overflow:hidden;background:#0A1124}
 body{background:radial-gradient(120% 80% at 50% 15%,#16306b 0%,#0A1124 62%,#05070F 100%)}
@@ -369,13 +369,13 @@ navigator.mediaDevices.getUserMedia({audio: true, video: VIDEO ? {facingMode: "u
   local = s; document.getElementById("local").srcObject = s; connect();
   timer = setInterval(poll, 700); poll();
   setInterval(function(){ if (started && !over) { var sec = Math.round((Date.now() - started) / 1000); st(("0" + Math.floor(sec / 60)).slice(-2) + ":" + ("0" + sec % 60).slice(-2)); } }, 1000);
-}).catch(function(){ st("Allow the microphone" + (VIDEO ? " and camera" : "") + " for DTEK, then call again."); setTimeout(hang, 2500); });
+}).catch(function(){ st("Allow the microphone" + (VIDEO ? " and camera" : "") + " for Talkwise, then call again."); setTimeout(hang, 2500); });
 </script></body></html>"""
 
 
 @public.get("/call-ui", response_class=HTMLResponse)
 async def call_ui() -> HTMLResponse:
-    """DTEK's own call screen (WebRTC). It holds no data; the phone passes the sign-in in the part of the address after the #, which is never sent to a server."""
+    """Talkwise's own call screen (WebRTC). It holds no data; the phone passes the sign-in in the part of the address after the #, which is never sent to a server."""
     return HTMLResponse(CALL_PAGE, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "Permissions-Policy": "camera=(self), microphone=(self)"})
 
 

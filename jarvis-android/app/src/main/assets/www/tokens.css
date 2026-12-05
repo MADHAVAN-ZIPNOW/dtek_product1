@@ -1,16 +1,16 @@
 :root {
-  --bg: #0B1210; --bg-2: #101A17;
-  --surface: rgba(255, 255, 255, .045); --surface-2: rgba(255, 255, 255, .08);
-  --stroke: rgba(255, 255, 255, .09); --stroke-hi: rgba(255, 255, 255, .2);
-  --text: #EEF3F0; --text-2: #A9B8B1; --text-3: #82928B;
-  --blue: #10A37F; --blue-hi: #34D3A5; --cyan: #5EEAD4; --violet: #0B7A5E; --pink: #F5B544;  /* brand: emerald; names kept so every screen follows */
-  --green: #3DDC97; --amber: #F5B544; --red: #F0686B;
+  --bg: #F4F5FA; --bg-2: #FFFFFF;
+  --surface: #FFFFFF; --surface-2: #EEF0F7;
+  --stroke: rgba(20, 24, 40, .10); --stroke-hi: rgba(20, 24, 40, .22);
+  --text: #141826; --text-2: #4A5268; --text-3: #7A8298;
+  --blue: #4F46E5; --blue-hi: #4338CA; --cyan: #0891B2; --violet: #6D5BF5; --pink: #D97706;  /* brand: indigo on a light page */  /* brand: emerald; names kept so every screen follows */
+  --green: #15803D; --amber: #B45309; --red: #DC2626;
   --src-manual: var(--blue-hi); --src-voice: var(--green); --src-email: var(--amber); --src-daily_review: var(--pink);
   --r-card: 22px; --r-btn: 14px; --r-pill: 999px; --r-input: 14px;
   --s1: 6px; --s2: 10px; --s3: 16px; --s4: 20px; --s5: 28px; --s6: 40px;  /* roomier scale: every screen uses these */
-  --shadow-card: 0 10px 30px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .08);
-  --glow-blue: 0 4px 14px rgba(16, 163, 127, .28);
+  --shadow-card: 0 1px 2px rgba(20, 24, 40, .06), 0 4px 14px rgba(20, 24, 40, .06);
+  --glow-blue: 0 4px 14px rgba(79, 70, 229, .25);
   --ease: cubic-bezier(.22, .8, .3, 1); --t: 250ms;
   --font: "Segoe UI Variable", "Segoe UI", system-ui, Roboto, "Noto Sans Tamil", "Nirmala UI", sans-serif;
-  color-scheme: dark;
+  color-scheme: light;
 }

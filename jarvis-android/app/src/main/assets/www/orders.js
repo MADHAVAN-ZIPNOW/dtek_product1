@@ -78,7 +78,7 @@ function drawTables() {
       ${o.items.map((i) => `<div class="line"><div class="n"><a class="fix" data-fix="${esc(i.name)}">${esc(i.name)} ✎</a>${i.note ? `<small>${esc(i.note)}</small>` : ""}${i.known ? "" : `<small class="warn">Not on the menu: add it to the menu Excel</small>`}</div>
         <div class="qty"><button data-q="-1" data-n="${esc(i.name)}">−</button><span>${i.qty}</span><button data-q="1" data-n="${esc(i.name)}">+</button></div><div style="min-width:64px;text-align:right">${rupee(i.qty * i.price)}</div></div>`).join("") || `<div class="faint" style="padding:8px 0">Nothing ordered yet.</div>`}
       <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="btn small" data-kot="${o.id}">Kitchen slip</button><button class="btn small ${o.bill_requested ? "primary" : "green"}" data-bill="${o.id}">Bill and print</button>
-        <button class="btn small ${o.table ? "ghost" : "primary"}" data-name="${o.id}" data-t="${o.table}">${o.table ? "Change table" : "Set table (optional)"}</button><button class="btn small ghost" data-cancel="${o.id}" style="color:#FF8A8E">Cancel</button></div></div>`).join("");
+        <button class="btn small ${o.table ? "ghost" : "primary"}" data-name="${o.id}" data-t="${o.table}">${o.table ? "Change table" : "Set table (optional)"}</button><button class="btn small ghost" data-cancel="${o.id}" style="color:#DC2626">Cancel</button></div></div>`).join("");
   box.querySelectorAll("[data-q]").forEach((b) => (b.onclick = async () => {
     const id = b.closest(".table").dataset.id, o = lastState.open.find((x) => x.id === id), line = o && o.items.find((i) => i.name === b.dataset.n);
     if (!line) return;

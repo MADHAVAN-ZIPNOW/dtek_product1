@@ -132,7 +132,7 @@ object FolderWatcher {
         return true
     }
 
-    // ----- automatic: with "all files access" DTEK finds WhatsApp's voice-message folders itself (WhatsApp, WhatsApp Business, older phones) -----
+    // ----- automatic: with "all files access" Talkwise finds WhatsApp's voice-message folders itself (WhatsApp, WhatsApp Business, older phones) -----
     fun waAutoAllowed(c: Context): Boolean =
         if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager() else c.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
@@ -222,7 +222,7 @@ object FolderWatcher {
     }
 }
 
-/** Keeps DTEK alive in the background: reacts the moment the phone saves a new audio file, and also looks at the chosen folder every 3 seconds. */
+/** Keeps Talkwise alive in the background: reacts the moment the phone saves a new audio file, and also looks at the chosen folder every 3 seconds. */
 class RecorderService : Service() {
     @Volatile private var running = false
     private val wake = Object()
@@ -233,7 +233,7 @@ class RecorderService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(NotificationChannel("watch", "Watching call recordings", NotificationManager.IMPORTANCE_MIN))
-        val n = Notification.Builder(this, "watch").setSmallIcon(android.R.drawable.stat_notify_sync_noanim).setContentTitle("DTEK is watching your call recordings")
+        val n = Notification.Builder(this, "watch").setSmallIcon(android.R.drawable.stat_notify_sync_noanim).setContentTitle("Talkwise is watching your call recordings")
             .setContentText("New call recordings are sent for notes automatically.").setOngoing(true).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(7, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(7, n)
         if (observer == null) {

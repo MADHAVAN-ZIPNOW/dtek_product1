@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.Jarvis" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#0B1210</item>
-        <item name="android:statusBarColor">#0B1210</item>
-        <item name="android:navigationBarColor">#0B1210</item>
-        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">#F4F5FA</item>
+        <item name="android:statusBarColor">#F4F5FA</item>
+        <item name="android:navigationBarColor">#F4F5FA</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
 </resources>

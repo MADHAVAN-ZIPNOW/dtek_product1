@@ -12,7 +12,7 @@ import org.json.JSONObject
 
 /**
  * Reminders on the phone (no server needed): a promise that is due, the follow-up to send within an hour of a call, the chase two days after a quote,
- * an appointment, the Monday summary. They survive a restart of the phone. Tapping one opens that call (or the weekly summary) in DTEK.
+ * an appointment, the Monday summary. They survive a restart of the phone. Tapping one opens that call (or the weekly summary) in Talkwise.
  */
 object Reminders {
     private fun all(c: Context): JSONObject = try { JSONObject(Prefs.remindersJson(c)) } catch (e: Exception) { JSONObject() }
@@ -65,7 +65,7 @@ class ReminderReceiver : BroadcastReceiver() {
         intent.getStringExtra("callId")?.takeIf { it.isNotEmpty() }?.let { open.putExtra("callId", it) }
         intent.getStringExtra("open")?.takeIf { it.isNotEmpty() }?.let { open.putExtra("open", it) }
         val pi = PendingIntent.getActivity(context, id.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = Notification.Builder(context, "reminders").setSmallIcon(android.R.drawable.ic_popup_reminder).setContentTitle(intent.getStringExtra("title") ?: "DTEK reminder")
+        val n = Notification.Builder(context, "reminders").setSmallIcon(android.R.drawable.ic_popup_reminder).setContentTitle(intent.getStringExtra("title") ?: "Talkwise reminder")
             .setContentText(intent.getStringExtra("text") ?: "").setStyle(Notification.BigTextStyle().bigText(intent.getStringExtra("text") ?: "")).setContentIntent(pi).setAutoCancel(true).build()
         nm.notify(id.hashCode(), n)
         val a = try { JSONObject(Prefs.remindersJson(context)) } catch (e: Exception) { JSONObject() }

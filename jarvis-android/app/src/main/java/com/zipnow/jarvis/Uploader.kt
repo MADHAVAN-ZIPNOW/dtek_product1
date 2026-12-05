@@ -40,7 +40,7 @@ object Uploader {
     private fun runOnce(c: Context, force: Boolean): String {
         if (Prefs.token(c).isEmpty()) return "Sign in first."
         if (!force && !Prefs.watching(c)) return "Automatic notes are switched off."
-        if (!has(c, audioPermission())) return "Allow access to audio files so DTEK can find your call recordings."
+        if (!has(c, audioPermission())) return "Allow access to audio files so Talkwise can find your call recordings."
         val sent = scanAndSend(c)
         val ready = checkPending(c)
         return when {
@@ -314,7 +314,7 @@ object Uploader {
         return null
     }
 
-    /** Everything Troubleshoot shows: what the phone has, what DTEK can see, and what the last check did. */
+    /** Everything Troubleshoot shows: what the phone has, what Talkwise can see, and what the last check did. */
     fun diagnose(c: Context): JSONObject {
         val out = JSONObject()
         out.put("watching", Prefs.watching(c)).put("allAudio", Prefs.allAudio(c)).put("lastRun", Prefs.lastRun(c))

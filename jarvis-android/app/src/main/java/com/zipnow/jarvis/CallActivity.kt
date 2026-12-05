@@ -10,7 +10,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 
-/** A voice or video call inside DTEK: the private call room opens in this screen, with the camera and microphone allowed for it only. */
+/** A voice or video call inside Talkwise: the private call room opens in this screen, with the camera and microphone allowed for it only. */
 class CallActivity : Activity() {
     private lateinit var web: WebView
     private var wanted: PermissionRequest? = null
