@@ -84,6 +84,16 @@ class UserStore:
             raise AccountError("Email or password is not right.", 401)
         return self.public(user)
 
+    def delete_account(self, user_id: str, password: str) -> None:
+        """Removes the login itself (after the password is checked). The person's calls and files are removed by the caller."""
+        with self._lock:
+            users = dict(self._load(fresh=True))
+            u = users.get(user_id)
+            if not u or not hmac.compare_digest(_hash(password, bytes.fromhex(u["salt"])), u["hash"]):
+                raise AccountError("That password is not right.", 403)
+            users.pop(user_id)
+            self._save(users)
+
     def get(self, user_id: str) -> dict | None:
         u = self._load().get(user_id)
         return self.public(u) if u else None

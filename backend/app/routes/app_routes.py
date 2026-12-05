@@ -28,6 +28,7 @@ public = APIRouter(tags=["phone-app-download"])  # the download link and the ins
 DOWNLOADS = Path(os.getenv("DOWNLOADS_DIR") or Path(__file__).resolve().parents[3] / "downloads")
 _limiter = RateLimiter(max_requests=12, window_seconds=60)  # sign-in / sign-up attempts per address
 _limiter_chat = RateLimiter(max_requests=20, window_seconds=60)  # chat messages per person
+_limiter_voice = RateLimiter(max_requests=40, window_seconds=60)  # pieces of speech per person (hands-free mode)
 
 
 def looks_like_audio(head: bytes) -> bool:
@@ -110,6 +111,24 @@ async def sign_in(body: SignIn, request: Request) -> dict:
     return await _account(request, lambda: request.app.state.users.sign_in(body.email, body.password))
 
 
+class DeleteAccount(BaseModel):
+    password: str
+
+
+@router.post("/account/delete")
+async def delete_account(body: DeleteAccount, request: Request, user: User) -> dict:
+    """Deletes the account for good: the login, every call, file and Excel, and the restaurant data. The password is asked again to confirm."""
+    if not _limiter.check(user["id"]):
+        raise HTTPException(status_code=429, detail="Too many tries. Wait a minute.")
+    try:
+        await asyncio.to_thread(request.app.state.users.delete_account, user["id"], body.password)
+    except AccountError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+    deleted = await asyncio.to_thread(request.app.state.calls.store.delete_all, user["id"])
+    await asyncio.to_thread(request.app.state.restaurant.delete_all, user["id"])
+    return {"deleted": True, "deleted_calls": deleted}
+
+
 @router.get("/me")
 async def me(user: User) -> dict:
     return user
@@ -185,6 +204,27 @@ async def chat(body: Chat, request: Request, user: User) -> dict:
         logging.getLogger("uvicorn.error").warning("chat failed: %s: %s", type(exc).__name__, str(exc)[:300].replace(user["name"], "-"))  # the reason, never the person's words
         raise HTTPException(status_code=502, detail="DTEK Assistant could not answer just now. Please try again.") from exc
     return {"answer": answer}
+
+
+@router.post("/assistant/listen")
+async def assistant_listen(request: Request, user: User, audio: UploadFile = File(...), forced: int = 0, tamil: int = 1) -> dict:
+    """Hands-free DTEK: one piece of speech from the phone. Answers only after "Hi DTEK" (or inside a running conversation); other speech is dropped."""
+    if not _limiter_voice.check(user["id"]):
+        raise HTTPException(status_code=429, detail="Slow down a little.")
+    data = await audio.read(3_000_001)
+    if len(data) > 3_000_000 or len(data) < 800:
+        raise HTTPException(status_code=422, detail="That audio piece is too long or empty.")
+    from ..services.restaurant import RestaurantError
+    try:
+        return await request.app.state.voice.handle(user, data, bool(forced), bool(tamil))
+    except RestaurantError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+
+
+@router.get("/assistant/turns")
+async def assistant_turns(request: Request, user: User, after: int = 0) -> list[dict]:
+    """The spoken conversation so far (newest after `after`), so the Assistant screen shows what was said and answered."""
+    return request.app.state.voice.turns_since(user["id"], after)
 
 
 @router.get("/calls/{call_id}")

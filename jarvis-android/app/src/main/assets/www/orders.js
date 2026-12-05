@@ -135,13 +135,14 @@ function drawToday(st) {
 function billCard(b) {
   const r = b.restaurant;
   curSym = symOf(b.currency);
-  return `<div class="billcard"><div class="bc-head"><h3>${esc(r.name)}</h3>${r.tagline ? `<p>${esc(r.tagline)}</p>` : ""}
-      <p>${esc([r.address, r.phone ? "Ph " + r.phone : ""].filter(Boolean).join(" · "))}</p>${r.gstin ? `<p>GSTIN ${esc(r.gstin)}</p>` : ""}</div>
-    <div class="bc-meta"><div>Bill<b>${esc(b.no)}</b></div><div>Table<b>${b.table || "-"}</b></div><div>${esc(b.date)}<b>${esc(b.time)}</b></div></div>
-    <table class="bc-t"><tr><th>Item</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">Amount</th></tr>
-      ${b.items.map((i) => `<tr><td>${esc(i.name)}${i.note ? `<small>${esc(i.note)}</small>` : ""}</td><td class="n">${i.qty}</td><td class="n">${Number(i.price).toFixed(2)}</td><td class="n">${Number(i.amount).toFixed(2)}</td></tr>`).join("")}</table>
-    <div class="bc-sum"><div><span>Sub total</span><span>${b.subtotal.toFixed(2)}</span></div>
-      ${b.gst_percent ? ((b.tax_label || "GST").toUpperCase() === "GST" ? `<div><span>CGST ${b.gst_percent / 2}%</span><span>${b.cgst.toFixed(2)}</span></div><div><span>SGST ${b.gst_percent / 2}%</span><span>${b.sgst.toFixed(2)}</span></div>` : `<div><span>${esc(b.tax_label)} ${b.gst_percent}%</span><span>${(b.cgst + b.sgst).toFixed(2)}</span></div>`) : ""}
+  const tax = b.gst_percent ? ((b.tax_label || "GST").toUpperCase() === "GST"
+    ? `<div><span>CGST ${b.gst_percent / 2}%</span><span>${b.cgst.toFixed(2)}</span></div><div><span>SGST ${b.gst_percent / 2}%</span><span>${b.sgst.toFixed(2)}</span></div>`
+    : `<div><span>${esc(b.tax_label)} ${b.gst_percent}%</span><span>${(b.cgst + b.sgst).toFixed(2)}</span></div>`) : "";
+  return `<div class="billcard"><div class="bc-head"><h3>${esc(r.name)}</h3>${r.tagline ? `<p class="tg">${esc(r.tagline)}</p>` : ""}
+      ${[r.address, r.phone ? "Ph " + r.phone : ""].filter(Boolean).length ? `<p>${esc([r.address, r.phone ? "Ph " + r.phone : ""].filter(Boolean).join(" · "))}</p>` : ""}${r.gstin ? `<p>GSTIN ${esc(r.gstin)}</p>` : ""}</div>
+    <div class="bc-meta"><div><span>Bill</span><b>${esc(b.no)}</b></div><div><span>Table</span><b>${b.table || "-"}</b></div><div><span>${esc(b.date)}</span><b>${esc(b.time)}</b></div></div>
+    <div class="bc-items">${b.items.map((i) => `<div class="bc-it"><div class="q">${i.qty}×</div><div class="nm"><b>${esc(i.name)}</b>${i.note ? `<small>${esc(i.note)}</small>` : ""}<small>${rupee(i.price)} each</small></div><div class="am">${Number(i.amount).toFixed(2)}</div></div>`).join("")}</div>
+    <div class="bc-sum"><div><span>Sub total</span><span>${b.subtotal.toFixed(2)}</span></div>${tax}
       ${b.round_off ? `<div><span>Round off</span><span>${b.round_off > 0 ? "+" : ""}${b.round_off.toFixed(2)}</span></div>` : ""}</div>
     <div class="bc-total"><span>TOTAL</span><span>${rupee(b.total)}</span></div><div class="bc-foot">${esc(r.footer || "Thank you! Please visit again.")}</div></div>`;
 }

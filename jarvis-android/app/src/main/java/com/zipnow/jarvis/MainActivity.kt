@@ -38,7 +38,7 @@ class MainActivity : Activity() {
         web.settings.domStorageEnabled = true
         web.settings.allowFileAccess = true
         web.settings.mediaPlaybackRequiresUserGesture = true
-        web.setBackgroundColor(0xFF05060A.toInt())
+        web.setBackgroundColor(0xFF0B1210.toInt())
         web.webViewClient = WebViewClient()
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         web.webChromeClient = object : WebChromeClient() {
@@ -53,6 +53,7 @@ class MainActivity : Activity() {
         Jobs.schedule(this)
         RecorderService.sync(this)
         ListenService.sync(this)  // a shift that was on goes on listening when the app is opened
+        AssistService.sync(this)  // hands-free DTEK too
         PlaceService.sync(this)  // location sharing resumes when the app is opened (Android does not allow starting it at boot)
     }
 
@@ -227,10 +228,33 @@ class MainActivity : Activity() {
             }
             "shiftStart" -> {
                 if (!Uploader.has(this, Manifest.permission.RECORD_AUDIO)) throw IllegalStateException("Allow the microphone for DTEK first.")
+                Prefs.setAssist(this, false)  // the microphone is used by one thing at a time
+                runOnUiThread { AssistService.sync(this) }
                 Prefs.setShift(this, true)
                 Prefs.setShiftLast(this, "Listening. Say a table number, then the order.")
                 runOnUiThread { ListenService.sync(this) }
                 return shiftState().toString()
+            }
+            "assistState" -> return JSONObject().put("on", Prefs.assist(this)).put("last", Prefs.assistLast(this)).put("mic", Uploader.has(this, Manifest.permission.RECORD_AUDIO)).put("shift", Prefs.shift(this)).put("tamil", Prefs.assistTamil(this)).put("wake", WakeDetector.status).toString()
+            "ttsSetup" -> {
+                runOnUiThread {
+                    try { startActivity(Intent("android.speech.tts.engine.INSTALL_TTS_DATA").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    catch (e: Exception) { try { startActivity(Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e2: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) } }
+                }
+                return "{}"
+            }
+            "assistStart" -> {
+                if (!Uploader.has(this, Manifest.permission.RECORD_AUDIO)) throw IllegalStateException("Allow the microphone for DTEK first.")
+                if (Prefs.shift(this)) throw IllegalStateException("Waiter mode is using the microphone. End the shift first.")
+                Prefs.setAssist(this, true)
+                Prefs.setAssistLast(this, "Listening. Say “Hi DTEK”.")
+                runOnUiThread { AssistService.sync(this) }
+                return JSONObject().put("on", true).toString()
+            }
+            "assistStop" -> {
+                Prefs.setAssist(this, false)
+                runOnUiThread { AssistService.sync(this) }
+                return JSONObject().put("on", false).toString()
             }
             "shiftStop" -> {
                 Prefs.setShift(this, false)

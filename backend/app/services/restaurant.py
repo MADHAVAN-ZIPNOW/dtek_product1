@@ -219,6 +219,13 @@ class RestaurantStore:
         self._storage.put(key, blob)
         self._raw[key] = (time.monotonic(), blob)  # the next read sees this write at once
 
+    def delete_all(self, user_id: str) -> None:
+        """Everything kept for this restaurant: profile, menu, orders and bills."""
+        prefix = self._key(user_id, "")[:-len(".enc")]
+        for key in self._storage.keys(prefix):
+            self._storage.delete(key)
+        self._raw.clear()
+
     # ---- restaurant details and menu ----
     def profile(self, user_id: str) -> dict[str, Any]:
         base = {"name": "My Restaurant", "tagline": "Fresh and tasty, served with love", "address": "", "phone": "", "gstin": "", "gst_percent": 5.0,
@@ -657,7 +664,10 @@ def receipt_text(bill: dict[str, Any], width: int = 32) -> str:
 def bill_html(bill: dict[str, Any]) -> str:
     """A bill that looks good on a phone, on A4 paper and when shared or printed from any app."""
     r, e = bill["restaurant"], html.escape
-    rows = "".join(f"<tr><td>{e(i['name'])}{('<small>' + e(i['note']) + '</small>') if i.get('note') else ''}</td><td class=n>{i['qty']}</td><td class=n>{i['price']:.2f}</td><td class=n>{i['amount']:.2f}</td></tr>" for i in bill["items"])
+    cur = "&#8377;" if bill.get("currency", "Rs") in ("Rs", "₹") else e(bill.get("currency", ""))
+    rows = "".join(
+        f"<div class=it><div class=q>{i['qty']}&times;</div><div class=nm><b>{e(i['name'])}</b>{('<small>' + e(i['note']) + '</small>') if i.get('note') else ''}"
+        f"<small>{cur} {i['price']:.2f} each</small></div><div class=am>{i['amount']:.2f}</div></div>" for i in bill["items"])
     label = bill.get("tax_label", "GST")
     if bill["gst_percent"] and label.upper() == "GST":
         gst = f"<div><span>CGST {bill['gst_percent'] / 2:g}%</span><span>{bill['cgst']:.2f}</span></div><div><span>SGST {bill['gst_percent'] / 2:g}%</span><span>{bill['sgst']:.2f}</span></div>"
@@ -665,24 +675,24 @@ def bill_html(bill: dict[str, Any]) -> str:
         gst = f"<div><span>{e(label)} {bill['gst_percent']:g}%</span><span>{bill['cgst'] + bill['sgst']:.2f}</span></div>"
     else:
         gst = ""
-    cur_html = "&#8377;" if bill.get("currency", "Rs") in ("Rs", "₹") else e(bill.get("currency", ""))
+    addr = " · ".join(x for x in (r.get("address") or "", ("Ph " + r["phone"]) if r.get("phone") else "") if x)
     return f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bill {e(bill['no'])}</title><style>
-body{{margin:0;background:#f3f6fb;font-family:"Segoe UI",system-ui,sans-serif;color:#1b2440}}
-.bill{{max-width:420px;margin:18px auto;background:#fff;border-radius:18px;box-shadow:0 10px 30px #0b1d4a22;overflow:hidden}}
-.head{{background:linear-gradient(135deg,#0A1536,#2F7DFF);color:#fff;text-align:center;padding:22px 16px}}
-.head h1{{margin:0;font-size:24px;letter-spacing:.5px}}.head p{{margin:4px 0 0;opacity:.85;font-size:13px}}
-.meta{{display:flex;justify-content:space-between;padding:12px 18px;background:#eef3ff;font-size:13px}}.meta b{{font-size:15px}}
-table{{width:100%;border-collapse:collapse;margin:6px 0}}th{{font-size:12px;text-transform:uppercase;color:#6b7694;text-align:left;padding:8px 18px}}
-td{{padding:7px 18px;border-top:1px dashed #d8e0f5;font-size:14px}}td small{{display:block;color:#7a86a6;font-size:12px}}.n{{text-align:right}}th.n{{text-align:right}}
-.sum{{padding:6px 18px 14px}}.sum div{{display:flex;justify-content:space-between;padding:3px 0;font-size:14px}}
-.total{{display:flex;justify-content:space-between;align-items:center;margin:0 14px;padding:14px 16px;border-radius:14px;background:#0A1536;color:#fff;font-size:22px;font-weight:700}}
-.foot{{text-align:center;padding:16px;color:#55607e;font-size:13px}}
+body{{margin:0;background:#e8efec;font-family:"Segoe UI",system-ui,"Noto Sans Tamil",sans-serif;color:#1b2440;line-height:1.4}}
+.bill{{max-width:400px;margin:20px auto;background:#fff;border-radius:6px;box-shadow:0 10px 30px #0b1d4a33;padding-bottom:14px}}
+.head{{text-align:center;padding:28px 22px 18px;border-bottom:2px dashed #cfd7ee}}.head h1{{margin:0;font-size:26px;color:#0F3D32}}.head p{{margin:5px 0 0;color:#55607e;font-size:13px}}.head .tg{{font-style:italic}}
+.meta{{display:flex;justify-content:space-between;padding:14px 22px;border-bottom:2px dashed #cfd7ee}}.meta div{{flex:1;text-align:center}}.meta span{{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#7a86a6}}.meta b{{display:block;font-size:15px;margin-top:3px}}
+.items{{padding:8px 22px}}.it{{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-bottom:1px solid #eef1fa}}.it:last-child{{border:0}}
+.q{{flex:none;min-width:36px;text-align:center;background:#E3F5EE;color:#0E8A6B;border-radius:8px;padding:4px 0;font-weight:700;font-size:14px}}
+.nm{{flex:1;min-width:0}}.nm b{{display:block;font-size:15px;font-weight:600}}.nm small{{display:block;font-size:12px;color:#7a86a6;margin-top:2px}}.am{{flex:none;font-weight:700;font-size:15px}}
+.sum{{padding:10px 22px 12px;border-top:2px dashed #cfd7ee}}.sum div{{display:flex;justify-content:space-between;padding:5px 0;font-size:14px;color:#3a4562}}
+.total{{display:flex;justify-content:space-between;align-items:center;margin:0 16px;padding:16px 18px;border-radius:14px;background:#0F3D32;color:#fff;font-size:22px;font-weight:800}}
+.foot{{text-align:center;padding:18px 20px 6px;color:#55607e;font-size:13px}}
 @media print{{body{{background:#fff}}.bill{{box-shadow:none;margin:0 auto}}}}</style></head><body><div class="bill">
-<div class="head"><h1>{e(r['name'])}</h1><p>{e(r.get('tagline') or '')}</p><p>{e(r.get('address') or '')} {('· Ph ' + e(r['phone'])) if r.get('phone') else ''}</p>{('<p>GSTIN ' + e(r['gstin']) + '</p>') if r.get('gstin') else ''}</div>
-<div class="meta"><div>Bill<br><b>{e(bill['no'])}</b></div><div>Table<br><b>{bill['table'] or '-'}</b></div><div>{e(bill['date'])}<br><b>{e(bill['time'])}</b></div></div>
-<table><tr><th>Item</th><th class=n>Qty</th><th class=n>Rate</th><th class=n>Amount</th></tr>{rows}</table>
+<div class="head"><h1>{e(r['name'])}</h1>{('<p class=tg>' + e(r['tagline']) + '</p>') if r.get('tagline') else ''}{('<p>' + e(addr) + '</p>') if addr else ''}{('<p>GSTIN ' + e(r['gstin']) + '</p>') if r.get('gstin') else ''}</div>
+<div class="meta"><div><span>Bill</span><b>{e(bill['no'])}</b></div><div><span>Table</span><b>{bill['table'] or '-'}</b></div><div><span>{e(bill['date'])}</span><b>{e(bill['time'])}</b></div></div>
+<div class="items">{rows}</div>
 <div class="sum"><div><span>Sub total</span><span>{bill['subtotal']:.2f}</span></div>{gst}{('<div><span>Round off</span><span>' + format(bill['round_off'], '+.2f') + '</span></div>') if bill['round_off'] else ''}</div>
-<div class="total"><span>TOTAL</span><span>{cur_html} {bill['total']:.2f}</span></div>
+<div class="total"><span>TOTAL</span><span>{cur} {bill['total']:.2f}</span></div>
 <div class="foot">{e(r.get('footer') or 'Thank you! Please visit again.')}</div></div></body></html>"""
 
 

@@ -95,6 +95,7 @@
             <intent-filter><action android:name="android.intent.action.PHONE_STATE" /></intent-filter>
         </receiver>
         <service android:name=".ListenService" android:exported="false" android:foregroundServiceType="microphone" />
+        <service android:name=".AssistService" android:exported="false" android:foregroundServiceType="microphone" />
         <service android:name=".PlaceService" android:exported="false" android:foregroundServiceType="location" />
         <!-- DTEK in the Share menu: share a WhatsApp voice message (or any audio) to DTEK and it gets notes -->
         <activity android:name=".ShareActivity" android:label="DTEK notes" android:exported="true" android:excludeFromRecents="true"

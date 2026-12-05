@@ -1,9 +1,9 @@
 /* DTEK hero: a 3D spinning glass cube with the DTEK logo, a glowing core and sparks that rise like the logo's arrow. CSS only. */
-.hero { --c: #2F7DFF; --c2: #47A6FF; --spin: 16s; --pulse: 4s; --h: calc(var(--s) * .3);
+.hero { --c: #10A37F; --c2: #34D3A5; --spin: 16s; --pulse: 4s; --h: calc(var(--s) * .3);
   position: relative; width: var(--s); height: var(--s); margin: 0 auto; flex: none; perspective: 900px; }
-.hero[data-state="listening"] { --c: #22D3EE; --c2: #7DE8FF; --spin: 9s; --pulse: 1.2s; }
-.hero[data-state="thinking"] { --c: #8B5CF6; --c2: #B79CFF; --spin: 3.5s; --pulse: 1.4s; }
-.hero[data-state="success"] { --c: #2FBF55; --c2: #7CF0A0; --spin: 12s; }
+.hero[data-state="listening"] { --c: #5EEAD4; --c2: #A7F3E4; --spin: 9s; --pulse: 1.2s; }
+.hero[data-state="thinking"] { --c: #F5B544; --c2: #FFD58A; --spin: 3.5s; --pulse: 1.4s; }
+.hero[data-state="success"] { --c: #3DDC97; --c2: #9BF0C8; --spin: 12s; }
 .hero[data-state="error"] { --c: #E5484D; --c2: #FF8A8E; --spin: 30s; --pulse: 2s; }
 
 .hero-halo { position: absolute; inset: -28%; border-radius: 50%; pointer-events: none;

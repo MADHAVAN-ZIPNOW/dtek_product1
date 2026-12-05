@@ -205,7 +205,7 @@ async function watchIncoming() {
   ringing = r.cid;
   ringBox = document.createElement("div");
   ringBox.style.cssText = "position:fixed;inset:0;z-index:99;background:#05060Af2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#fff;text-align:center";
-  ringBox.innerHTML = `<div style="width:96px;height:96px;border-radius:48px;background:#2F7DFF;display:flex;align-items:center;justify-content:center;font-size:42px;font-weight:700">${esc((r.name || "?").charAt(0).toUpperCase())}</div>
+  ringBox.innerHTML = `<div style="width:96px;height:96px;border-radius:48px;background:#10A37F;display:flex;align-items:center;justify-content:center;font-size:42px;font-weight:700">${esc((r.name || "?").charAt(0).toUpperCase())}</div>
     <div style="font-size:26px;font-weight:700">${esc(r.name)}</div><div style="opacity:.8">is calling you · ${r.mode === "voice" ? "voice" : "video"} call</div>
     <div style="display:flex;gap:40px;margin-top:26px"><button id="rNo" style="width:70px;height:70px;border-radius:35px;border:0;background:#E5484D;color:#fff;font-size:28px">✕</button><button id="rYes" style="width:70px;height:70px;border-radius:35px;border:0;background:#2EB67D;color:#fff;font-size:28px">📞</button></div>
     <div style="opacity:.6;font-size:13px">Decline &nbsp;·&nbsp; Answer</div>`;

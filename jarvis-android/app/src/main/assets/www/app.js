@@ -439,13 +439,15 @@ async function renderFiles() {
   let list;
   try { list = (await api("GET", "/api/app/calls")).filter((x) => x.status === "done"); } catch (e) { $("#fileList").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (!list.length) { $("#fileList").innerHTML = `<div class="glass empty"><p><b>No files yet.</b></p><p>After a call is noted, its Excel, Word and PowerPoint files are listed here.</p></div>`; return; }
-  const KINDS = [["xlsx", "Excel", "x"], ["docx", "Word", "w"], ["pptx", "PowerPoint", "p"]];
-  $("#fileList").innerHTML = list.map((x) => `<div class="glass call" style="cursor:default"><div class="title">${esc(x.title || "Phone call")}</div><div class="faint">${esc(x.contact_name || x.phone || "Unknown caller")} · ${when(x.started_at)}</div>
-    <div class="files" style="margin-top:10px">${KINDS.map(([k, t, cl]) => `<div class="file ${cl}"><b>${k === "xlsx" ? "X" : k === "docx" ? "W" : "P"}</b><span>${t}</span><div class="row" style="justify-content:center;margin-top:8px"><button class="btn small ghost" data-a="open" data-id="${x.id}" data-k="${k}" data-n="${esc(fileBase(x))}">Open</button><button class="btn small ghost" data-a="share" data-id="${x.id}" data-k="${k}" data-n="${esc(fileBase(x))}">Share</button></div></div>`).join("")}</div></div>`).join("");
+  const KINDS = [["xlsx", "Excel", "x", "X", "Every call with this person, in one sheet"], ["docx", "Word", "w", "W", "The notes as a document"], ["pptx", "PowerPoint", "p", "P", "The notes as slides"]];
+  $("#fileList").innerHTML = list.map((x) => `<div class="glass pad doc"><div class="title">${esc(x.title || "Phone call")}</div><div class="faint">${esc(x.contact_name || x.phone || "Unknown caller")} · ${when(x.started_at)}</div>
+    ${KINDS.map(([k, t, cl, L, d]) => `<div class="frow"><div class="fbadge ${cl}">${L}</div><div class="fmeta"><b>${t}</b><small>${d}</small></div>
+      <div class="fact"><button class="btn small primary" data-a="share" data-id="${x.id}" data-k="${k}" data-n="${esc(fileBase(x))}">Share</button><button class="btn small" data-a="open" data-id="${x.id}" data-k="${k}" data-n="${esc(fileBase(x))}">Open</button></div></div>`).join("")}</div>`).join("");
   $("#fileList").querySelectorAll("button[data-a]").forEach((b) => (b.onclick = async () => {
-    b.disabled = true;
+    const label = b.textContent;
+    b.disabled = true; b.textContent = "…";
     try { const r = await fileAction(b.dataset.id, b.dataset.k, b.dataset.n, b.dataset.a === "share"); if (b.dataset.a === "open") toast("Saved in " + r.where); } catch (e) { toast(e.message); }
-    b.disabled = false;
+    b.disabled = false; b.textContent = label;
   }));
 }
 
@@ -456,7 +458,7 @@ function renderChat() {
   try { chat = JSON.parse(localStorage.getItem(chatKey()) || "[]"); } catch (e) { chat = []; }
   const c = $("#content");
   c.style.cssText = "padding:0;display:flex;flex-direction:column";
-  c.innerHTML = `<div class="chat"><div class="msgs" id="msgs"></div><div class="suggest" id="sugg"></div>
+  c.innerHTML = `<div class="chat">${cfg.web ? "" : '<div class="glass pad hf" id="hf"></div>'}<div class="msgs" id="msgs"></div><div class="suggest" id="sugg"></div>
     <form class="composer" id="chatForm"><textarea class="input" id="chatIn" rows="1" placeholder="Ask anything, search the web, or ask about your calls"></textarea><button class="send" aria-label="Send">${ICON.send}</button></form></div>`;
   const draw = () => {
     const m = $("#msgs");
@@ -468,6 +470,46 @@ function renderChat() {
   };
   const fmt = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(https?:\/\/[^\s<)]+)/g, '<a href="$1" data-ext="$1">$1</a>');
   draw();
+  // hands-free: "Hi DTEK", then talk. The phone listens even when it is locked and answers aloud; what was said shows here too.
+  let lastVoice = 0;
+  const drawHf = async () => {
+    const box = $("#hf");
+    if (!box) return;
+    let st; try { st = await native("assistState"); } catch (e) { return; }
+    const sig = JSON.stringify(st);
+    if (sig === box.__sig) return;
+    box.__sig = sig;
+    box.innerHTML = `<div class="shift"><div class="t"><b>${st.on ? '<span class="pulse"></span>Hands-free is on' : "Hands-free"}</b>
+      <small>${st.on ? "Say <b>Hi DTEK</b> and ask anything, even with the phone locked. It answers aloud." : "Turn on, then say <b>Hi DTEK</b>. Works with the phone locked in your pocket."}</small>
+      ${st.on ? `<small>${st.wake === "ready" ? "✔ “Hi DTEK” is recognised on this phone: nothing is sent until you say it." : st.wake === "downloading" ? "Getting the “Hi DTEK” listener (about 40 MB, once)…" : st.wake === "failed" ? "The on-device listener could not be downloaded (needs internet once). The server listens instead." : ""}</small>` : ""}
+      ${st.on && st.last ? `<small style="white-space:pre-line;margin-top:8px">${esc(st.last)}</small>` : ""}
+      ${st.on && !st.tamil ? `<small class="warn">This phone has no Tamil voice, so DTEK answers in English.</small><button class="btn small" id="hfTts" style="margin-top:8px">Install the Tamil voice</button>` : ""}
+      <small style="margin-top:6px">Stops by itself when the battery is low or after 10 hours.</small></div><button class="switch ${st.on ? "on" : ""}" id="hfSw" aria-label="Hands-free"></button></div>`;
+    if ($("#hfTts", box)) $("#hfTts", box).onclick = () => native("ttsSetup").catch((e) => toast(e.message));
+    $("#hfSw", box).onclick = async () => {
+      try {
+        if (!st.on) {
+          if (st.shift) { toast("Waiter mode is using the microphone. End the shift first."); return; }
+          const p = await native("restPerms"); if (!p.mic) { toast("The microphone must be allowed."); return; }
+          await native("assistStart"); toast("Say “Hi DTEK”.");
+          try { if (!localStorage.getItem("battAsked")) { localStorage.setItem("battAsked", "1"); toast("Allow “No restrictions” on the next screen so it keeps listening when the phone is locked."); setTimeout(() => native("batteryExempt").catch(() => {}), 1800); } } catch (e2) { /* storage unavailable */ }
+        } else { await native("assistStop"); toast("Hands-free is off."); }
+      } catch (e) { toast(e.message); }
+      box.__sig = ""; drawHf();
+    };
+  };
+  const pullVoice = async () => {
+    if (document.hidden || tab !== "chat") return;
+    drawHf();
+    try {
+      const turns = await api("GET", "/api/app/assistant/turns?after=" + lastVoice);
+      if (!turns.length) return;
+      for (const t of turns) { lastVoice = Math.max(lastVoice, t.id); chat.push({ role: t.role === "assistant" ? "assistant" : "user", text: t.text }); }
+      try { localStorage.setItem(chatKey(), JSON.stringify(chat.slice(-60))); } catch (e2) { /* storage full */ }
+      draw();
+    } catch (e) { /* the next look tries again */ }
+  };
+  if (!cfg.web) { api("GET", "/api/app/assistant/turns?after=0").then((t) => { lastVoice = t.reduce((m, x) => Math.max(m, x.id), 0); pullVoice(); }).catch(() => pullVoice()); pollTimer = setInterval(pullVoice, 2500); }
   $("#msgs").addEventListener("click", (e) => { const a = e.target.closest("a[data-ext]"); if (a) { e.preventDefault(); native("openUrl", { url: a.dataset.ext }); } });
   $("#chatIn").addEventListener("input", (e) => { e.target.style.height = "auto"; e.target.style.height = Math.min(120, e.target.scrollHeight) + "px"; });
   $("#chatForm").onsubmit = async (e) => {
@@ -500,12 +542,14 @@ function renderWebSettings() {
       <button class="btn" id="recHelp" style="margin:6px 0">How to record my calls</button>
       <button class="btn" id="webBiz" style="margin:6px 0">Business and integrations</button>
       <button class="btn" id="webPrivacy" style="margin:6px 0">Privacy and your data</button>
+      <button class="btn ghost" id="delAcct" style="margin:6px 0;color:#F0868A">Delete my account</button>
       <p class="faint" style="margin:8px 0;line-height:1.5"><b>On an iPhone:</b> tap the Share button in Safari, then <b>Add to Home Screen</b>, so it opens like an app.</p></div>
     <p class="faint" style="text-align:center;margin:14px 0">DTEK web · Only the recordings you add are used. Nothing is sent without your account.</p>`;
   $("#out").onclick = () => signOut(false);
   $("#recHelp").onclick = () => renderSetup(2);
   $("#webBiz").onclick = () => window.businessSheet && businessSheet();
   $("#webPrivacy").onclick = () => window.privacySheet && privacySheet();
+  $("#delAcct").onclick = deleteAccountSheet;
 }
 async function renderSettings() {
   if (cfg.web) return renderWebSettings();
@@ -524,6 +568,7 @@ async function renderSettings() {
       <div class="setrow"><div class="t"><b>WhatsApp voice messages: choose the folder yourself</b><small id="waf">${cfg.waFolder ? "Folder: " + esc(cfg.waFolder) + " · new voice messages (sent and received) get notes" : "Not set. Tap Choose, open Android › media › com.whatsapp › WhatsApp › Media › WhatsApp Voice Notes, then Use this folder."}</small></div><button class="btn small" id="pickWa">Choose</button></div>
       <div class="setrow"><div class="t"><b>Pick up recordings instantly</b><small>Reacts the moment a recording is saved and checks every 3 seconds. Shows a small notification and uses a little more battery.</small></div><button class="switch ${cfg.recWatch ? "on" : ""}" id="tRec" aria-label="Watch the recordings folder closely"></button></div>
       <div class="setrow"><div class="t"><b>Privacy and your data</b><small>Where your data is kept, the recording notice, export and delete.</small></div><button class="btn small" id="proPrivacy">Open</button></div>
+      <div class="setrow"><div class="t"><b>Delete my account</b><small>Removes your login and everything kept about you: calls, files, Excel and orders. This cannot be undone.</small></div><button class="btn small ghost" id="delAcct" style="color:#F0868A">Delete</button></div>
       <div class="setrow"><div class="t"><b>Recap when a call starts</b><small>A small card over the call screen with what is still open with that person.</small></div><button class="btn small" id="proRecap">Set up</button></div>
       <div class="setrow"><div class="t"><b>Business and integrations</b><small>Logo, profession, GST, payment link, Google Sheets, HubSpot, Zoho.</small></div><button class="btn small" id="proBiz">Open</button></div>
       <div class="setrow"><div class="t"><b>Troubleshoot</b><small>See why a call is not showing up.</small></div><button class="btn small" id="trb">Open</button></div>
@@ -556,6 +601,7 @@ async function renderSettings() {
   if ($("#keep")) $("#keep").onclick = () => renderSetup(5);
   $("#proBiz").onclick = () => window.businessSheet && businessSheet();
   $("#proPrivacy").onclick = () => window.privacySheet && privacySheet();
+  $("#delAcct").onclick = deleteAccountSheet;
   $("#proRecap").onclick = () => window.recapSheet && recapSheet();
   $("#perm").onclick = async () => { await native("requestPerms"); await native("batteryExempt").catch(() => {}); renderSettings(); };
   $("#srv2").onclick = serverSheet;
@@ -563,6 +609,20 @@ async function renderSettings() {
   $("#upd").onclick = () => checkUpdate(true);
 }
 
+// delete the account for good: the password is asked again, then the login and all data are removed
+function deleteAccountSheet() {
+  const s = sheetOf(`<h2>Delete your account?</h2><p class="muted" style="margin:8px 0 12px;line-height:1.5">Your login and everything kept about you will be removed for good: calls, notes, Excel, Word and PowerPoint files, and restaurant orders. This cannot be undone.</p>
+    <label class="field">Type your password to confirm<input class="input" id="dpw" type="password" autocomplete="current-password" /></label>
+    <div class="row" style="margin-top:14px"><button class="btn" id="dgo" style="background:#B3363A;border-color:transparent">Delete everything</button><button class="btn ghost" id="dno">Keep my account</button></div>`);
+  $("#dno", s).onclick = () => s.__close();
+  $("#dgo", s).onclick = async () => {
+    const pw = $("#dpw", s).value;
+    if (!pw) { toast("Type your password."); return; }
+    $("#dgo", s).disabled = true;
+    try { await api("POST", "/api/app/account/delete", { password: pw }); s.__close(); toast("Your account was deleted."); await signOut(true); }
+    catch (e) { toast(e.message); $("#dgo", s).disabled = false; }
+  };
+}
 async function signOut(silent) {
   await native("signOut");
   try { localStorage.removeItem("waAsked"); } catch (e) { /* ask again at the next sign-in */ }

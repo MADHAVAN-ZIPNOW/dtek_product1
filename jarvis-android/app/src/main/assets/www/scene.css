@@ -32,3 +32,7 @@
 html[data-visuals="off"] .sc-stars svg { animation: none; }
 html[data-visuals="off"] .scene-layer { transition: none; }
 @media (prefers-reduced-motion: reduce) { .sc-stars svg { animation: none; } .scene-layer { transition: none; } }
+
+/* production look: one calm solid background, no moving scenes */
+.scene { background: var(--bg); }
+.scene-layer, .scene-scrim { display: none !important; }
