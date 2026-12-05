@@ -360,7 +360,8 @@ function drawCalls() {
   if (calls.length && !shown.length) { l.innerHTML = `<div class="glass empty"><p><b>No call matches “${esc(q)}”.</b></p><p>Try a name, a number or a word from the summary.</p></div>`; return; }
   if (!calls.length) { l.innerHTML = `<div class="glass empty">${orb(72, "idle")}<p style="margin-top:12px"><b>No calls yet.</b></p><p>${cfg.web ? "Tap <b>Add a recording</b> and pick a call recording from your Files or Voice Memos." : "Make or take a call with call recording on. Talkwise picks the recording up as soon as it is saved,"} Your notes, files and WhatsApp message appear here a minute or two later.</p><button class="btn small" id="trouble" style="margin-top:12px">Not showing? Troubleshoot</button></div>`;
     const tb = $("#trouble"); if (tb && cfg.web) tb.remove(); else if (tb) tb.onclick = troubleshoot; return; }
-  l.innerHTML = shown.map((c) => {
+  const unnamed = calls.filter((x) => x.status === "done" && !x.contact_name && !x.phone);
+  l.innerHTML = (unnamed.length && !q ? `<button class="glass call needname" data-need="${unnamed[0].id}"><div class="title">${unnamed.length} message${unnamed.length === 1 ? "" : "s"} need${unnamed.length === 1 ? "s" : ""} a name</div><div class="sub">Tap to say who ${unnamed.length === 1 ? "it was" : "they were"} with. It then goes into that person's Excel.</div></button>` : "") + shown.map((c) => {
     const who = esc(c.contact_name || c.phone || "Unknown caller");
     const cnt = c.counts || {};
     const body = c.status === "processing" ? `<div class="sub"><span class="spin"></span>${esc(c.stage || "Working")}</div>`
@@ -368,7 +369,8 @@ function drawCalls() {
       : `<div class="sub">${esc((c.summary || "").slice(0, 110))}</div><div class="row" style="margin-top:8px;flex-wrap:wrap"><span class="chip blue">💡 ${cnt.ideas || 0}</span><span class="chip green">✔ ${cnt.decisions || 0}</span><span class="chip amber">☑ ${cnt.actions || 0}</span></div>`;
     return `<button class="glass call" data-id="${c.id}"><div class="title">${esc(c.title || (c.status === "processing" ? "Making your notes…" : "Phone call"))}</div><div class="faint">${who} · ${when(c.started_at)}</div>${body}</button>`;
   }).join("");
-  l.querySelectorAll(".call").forEach((b) => (b.onclick = () => openCall(b.dataset.id)));
+  l.querySelectorAll(".call[data-id]").forEach((b) => (b.onclick = () => openCall(b.dataset.id)));
+  l.querySelectorAll("[data-need]").forEach((b) => (b.onclick = () => openCall(b.dataset.need)));
 }
 
 async function openCall(id) {
@@ -385,6 +387,7 @@ async function openCall(id) {
     <p style="margin-top:10px;line-height:1.5">${esc(c.summary)}</p>
     ${!c.contact_name && !c.phone ? `<div class="sec"><h3>Who was this with?</h3>
       <input class="input" id="whoName" list="whoList" placeholder="Name" autocomplete="off" /><datalist id="whoList">${[...new Set(calls.map((x) => x.contact_name).filter(Boolean))].map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
+      ${(c.suggest || []).length ? `<div class="row" style="flex-wrap:wrap;gap:6px;margin-top:10px">${c.suggest.map((p, i) => `<button class="chip blue" data-sug="${i}">${esc(p.name)}</button>`).join("")}</div><small class="faint" style="display:block;margin-top:4px">Tap a name if it is right.</small>` : ""}
       <button class="btn" id="whoSave" style="margin-top:8px">Save</button><p class="faint" style="margin-top:6px">WhatsApp does not say who a voice message was with. Saving moves it into that person's Excel.</p></div>` : ""}
     ${window.proSections ? proSections(c) : ""}
     <div class="sec"><h3>Your files</h3><div class="files">
@@ -407,6 +410,11 @@ async function openCall(id) {
   s.__close = close;
   if (c.status !== "done") return;
   if (window.proBind) proBind(s, c, id, close);
+  s.querySelectorAll("[data-sug]").forEach((b) => (b.onclick = async () => {
+    const p = c.suggest[Number(b.dataset.sug)];
+    b.disabled = true;
+    try { await api("POST", `/api/app/calls/${id}/contact`, { contact_name: p.name, phone: p.phone || "" }); toast("Saved. It is now in " + p.name + "'s Excel."); close(); loadCalls(); openCall(id); } catch (e) { toast(e.message); b.disabled = false; }
+  }));
   if ($("#whoSave", s)) $("#whoSave", s).onclick = async () => {
     const name = $("#whoName", s).value.trim();
     if (!name) { toast("Type a name."); return; }

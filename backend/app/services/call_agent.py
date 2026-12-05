@@ -7,6 +7,7 @@ private folder per person, like the saved meetings.
 from __future__ import annotations
 
 import asyncio
+import difflib
 import base64
 import hashlib
 import json
@@ -279,23 +280,72 @@ class CallStore:
             current = call_files.seed_from_master(old, call) if old else None
         self._storage.put(key, self._fernet.encrypt(call_files.append_to_log(current, call)))
 
+    @staticmethod
+    def _tokens(name: str) -> list[str]:
+        return [t for t in re.sub(r"[^\w\s]+", " ", (name or "").lower(), flags=re.UNICODE).split() if t]
+
+    def people(self, user_id: str) -> list[dict[str, Any]]:
+        """The people the owner already has an Excel for: {"key", "name", "phone", "last"}, newest first. The same person under two names or two numbers is one person."""
+        out: dict[str, dict[str, Any]] = {}
+        for c in self.list(user_id):  # newest first
+            if c.get("status") != "done" and not (c.get("contact_name") or c.get("phone")):
+                continue
+            key = call_files.contact_key(c)
+            if key == "unknown":
+                continue
+            p = out.setdefault(key, {"key": key, "name": "", "phone": "", "last": c.get("started_at") or ""})
+            p["name"] = p["name"] or (c.get("contact_name") or "")
+            p["phone"] = p["phone"] or (c.get("phone") or "")
+        return [p for p in out.values() if p["name"] or p["phone"]]
+
+    def resolve_person(self, user_id: str, name: str) -> dict[str, Any] | None:
+        """Which existing person this name is, when the spelling differs: "Ravi" is "Ravi Kumar", "Priyaa" is "Priya". Only when it is clearly ONE person:
+        two people who both fit ("Ravi Kumar" and "Ravi Shankar" for "Ravi") are never merged, and the owner picks."""
+        q = self._tokens(name)
+        if not q:
+            return None
+        exact, close = [], []
+        qs = " ".join(q)
+        for p in self.people(user_id):
+            c = self._tokens(p["name"])
+            if not c:
+                continue
+            if c == q:
+                exact.append(p)
+                continue
+            small, big = (q, c) if len(q) <= len(c) else (c, q)
+            if all(len(t) >= 3 for t in small) and all(any(t == u or (len(t) >= 4 and (u.startswith(t) or difflib.SequenceMatcher(None, t, u).ratio() >= 0.86)) for u in big) for t in small):
+                close.append(p)  # every word of the shorter name is in the longer one (or is spelled almost the same)
+            elif difflib.SequenceMatcher(None, qs, " ".join(c)).ratio() >= 0.88:
+                close.append(p)
+        if exact:
+            return exact[0]
+        return close[0] if len(close) == 1 else None
+
     def phone_for(self, user_id: str, name: str) -> str:
-        """The number of a person the owner already talked to by that name. A voice message only has a name, and without this it would start a second Excel for someone who already has one (made from phone calls, which are filed by number)."""
-        key = call_files.contact_key({"contact_name": name})
-        if key == "unknown":
-            return ""
-        for c in self.list(user_id):
-            if c.get("phone") and call_files.contact_key({"contact_name": c.get("contact_name") or ""}) == key:
-                return str(c["phone"])
-        return ""
+        """The number of a person the owner already talked to by that name (or a clearly matching name). A voice message only has a name, and without this it would start a second Excel for someone who already has one."""
+        p = self.resolve_person(user_id, name)
+        return p["phone"] if p else ""
+
+    def suggest_for(self, user_id: str, call: dict[str, Any], limit: int = 5) -> list[dict[str, str]]:
+        """Who an unnamed voice message was probably with: people whose first name is said in it first, then the people the owner talked to most recently."""
+        text = " ".join(str(x.get("text", "")) for x in (call.get("dialogue") or call.get("lines") or [])).lower()
+        said, rest = [], []
+        for p in self.people(user_id):
+            first = (self._tokens(p["name"]) or [""])[0]
+            (said if len(first) >= 3 and re.search(rf"(?<!\w){re.escape(first)}(?!\w)", text) else rest).append({"name": p["name"] or p["phone"], "phone": p["phone"]})
+        return (said + rest)[:limit]
 
     def set_contact(self, user_id: str, call: dict[str, Any], name: str, phone: str) -> dict[str, Any]:
         """The owner says who a call (for example a WhatsApp voice message) was with: its rows move from the old person's Excel to that person's Excel."""
         old = self._read(self._log_key(user_id, call))
         if old is not None:
             self._storage.put(self._log_key(user_id, call), self._fernet.encrypt(call_files.remove_call(old, call["id"])))
-        phone = phone.strip() or self.phone_for(user_id, name)
+        who = None if phone.strip() else self.resolve_person(user_id, name)
+        if who and who["name"]:
+            name, phone = who["name"], who["phone"]  # "Ravi" typed, "Ravi Kumar" already has an Excel: use that one
         call["contact_name"], call["phone"] = name.strip()[:80], phone.strip()[:30]
+        call.pop("suggest", None)
         self.save(call)
         self.append_to_log(user_id, call)
         return call
@@ -423,8 +473,11 @@ class CallAgent:
             "title": "", "summary": "", "whatsapp": "", "rows": [], "lines": [], "dialogue": [], "owner_name": str(user.get("name") or ""),
             "profession": (self.workspace.get(user["id"])["profession"] if self.workspace else "general"), "promises": [], "insights": {}, "fields": {}, "quote": {},
         }
-        if call["source"] != "phone" and call["contact_name"] and not call["phone"]:  # a name typed when sharing: use the number of that person if the owner already talked to them
-            call["phone"] = self.store.phone_for(user["id"], call["contact_name"])[:30]
+        if call["source"] != "phone" and call["contact_name"] and not call["phone"]:  # a name from WhatsApp: the person the owner already has an Excel for (spelled differently, or only the first name)
+            who = self.store.resolve_person(user["id"], call["contact_name"])
+            if who:
+                call["contact_name"] = who["name"][:80] or call["contact_name"]
+                call["phone"] = who["phone"][:30]
         self.store.save(call)
         return call
 
@@ -509,6 +562,8 @@ class CallAgent:
             for kind, build in (("docx", call_files.build_docx), ("pptx", call_files.build_pptx)):
                 await asyncio.to_thread(self.store.save_file, call["user"], call["id"], kind, await asyncio.to_thread(build, call))
             await asyncio.to_thread(self.store.append_to_log, call["user"], call)
+            if call_files.contact_key(call) == "unknown":  # nobody to file it under: offer the likely people, one tap
+                call["suggest"] = await asyncio.to_thread(self.store.suggest_for, call["user"], call)
 
             await self._stage(call, "Saving your notes")
             call["status"], call["stage"] = "done", "Ready"

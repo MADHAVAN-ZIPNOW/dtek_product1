@@ -384,3 +384,4 @@ body, .scene { background: var(--bg); }
 .hero { max-width: 100%; }
 .wordmark { text-align: center; font-size: 24px; font-weight: 800; letter-spacing: .01em; color: var(--text); margin: 0 0 2px; }
 .auth .card { background: #fff; }
+.needname { border-left: 4px solid var(--amber); background: #FFF8EC; } .needname .title { color: #7A4A0E; }
