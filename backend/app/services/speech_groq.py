@@ -57,9 +57,9 @@ def echoes_hint(text: str, hint: str, run: int = 5) -> bool:
     return len(words) >= run and any(tuple(words[i:i + run]) in grams for i in range(len(words) - run + 1))
 
 
-GAP_SECONDS = 8.0       # a stretch this long with no words in it is looked at again
-MAX_GAP_REQUESTS = 12   # at most this many re-reads per recording (the free plan has request limits)
-MAX_GAP_TOTAL = 900.0   # and at most this many seconds in total
+GAP_SECONDS = 5.0       # a stretch this long with no words in it is looked at again
+MAX_GAP_REQUESTS = 24   # at most this many re-reads per recording (the free plan has request limits)
+MAX_GAP_TOTAL = 1500.0   # and at most this many seconds in total
 
 
 def find_gaps(segs: list[tuple[float, float, str]], duration: float, min_gap: float = GAP_SECONDS) -> list[tuple[float, float]]:
@@ -137,12 +137,12 @@ async def _split(audio: str, workdir: Path, ffmpeg: str) -> list[tuple[Path, flo
     return [(p, i * float(seconds)) for i, p in enumerate(parts)]
 
 
-async def _send(http: httpx.AsyncClient, path: Path, key: str, force_language: str = "") -> dict[str, Any]:
+async def _send(http: httpx.AsyncClient, path: Path, key: str, force_language: str = "", hint: str | None = None) -> dict[str, Any]:
     """One audio file to Groq, retrying on rate limits (429), server errors and network problems."""
     data = {"model": model(), "response_format": "verbose_json", "temperature": "0"}
     # A short sample of how the people talk makes Whisper keep English words in English letters inside Tamil sentences, instead of
     # dropping them or turning them into Tamil spelling. GROQ_PROMPT replaces it; GROQ_PROMPT=off turns it off.
-    hint = hint_text()
+    hint = hint_text() if hint is None else hint
     if hint:
         data["prompt"] = hint
     # WHISPER_LANGUAGE: not set = English (the old default); set to a code such as "ta" = that language; set but EMPTY (or "auto") = let Whisper
@@ -187,7 +187,7 @@ async def transcribe(audio: str, ffmpeg: str, on_progress: Callable[[float, floa
     return lines
 
 
-async def transcribe_full(audio: str, ffmpeg: str, on_progress: Callable[[float, float], None] | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+async def transcribe_full(audio: str, ffmpeg: str, on_progress: Callable[[float, float], None] | None = None, names: str = "") -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """The whole recording as lines, plus how much of it was read: {"seconds": length, "unread": seconds still without words after a second look}.
     Whisper sometimes skips a stretch (after a pause, or in noise). Every stretch of 8+ seconds with no words is cut out and read again on its own."""
     key = api_key()
@@ -195,6 +195,13 @@ async def transcribe_full(audio: str, ffmpeg: str, on_progress: Callable[[float,
         raise MediaError("GROQ_API_KEY is not set.")
     workdir = Path(tempfile.mkdtemp(prefix="groq-"))
     hint = hint_text()
+    if hint and names.strip():  # the real names of the people on this recording, so they are spelled right (the end of the prompt counts most to Whisper)
+        hint = (hint + " " + names.strip())[-600:]
+
+    def send(path: Path, lang: str = ""):
+        """One request to Groq; with the people's names added to the prompt only when there are names."""
+        args = [path, key] + ([lang] if lang else [])
+        return _send(http, *args, **({"hint": hint} if names.strip() else {}))
 
     def keep(result: dict[str, Any], offset: float, lo: float, hi: float) -> list[tuple[float, float, str]]:
         out: list[tuple[float, float, str]] = []
@@ -216,10 +223,21 @@ async def transcribe_full(audio: str, ffmpeg: str, on_progress: Callable[[float,
         segs: list[tuple[float, float, str]] = []
         async with httpx.AsyncClient() as http:
             for i, (path, start) in enumerate(parts, 1):
-                result = await _send(http, path, key)
-                if str(result.get("language") or "").lower() in ("en", "english") and mean_confidence(result) < -0.6 and os.getenv("WHISPER_LANGUAGE", "auto").strip().lower() not in ("en", "english"):
+                result = await send(path)
+                heard = str(result.get("language") or "").lower()
+                # Whisper often hears a short Tamil clip as Malayalam, Telugu, Hindi, Urdu...: any language that is not Tamil or English gets a Tamil reading too
+                odd = heard not in ("", "ta", "tamil", "en", "english") and os.getenv("WHISPER_LANGUAGE", "auto").strip().lower() in ("", "auto", "detect")
+                if odd:
+                    try:
+                        again = await send(path, "ta")
+                        if mean_confidence(again) > mean_confidence(result) - 0.15:  # Tamil is what this person speaks: a close call goes to Tamil
+                            logger.info("Heard as %s; Tamil fits (%.2f vs %.2f)", heard, mean_confidence(again), mean_confidence(result))
+                            result = again
+                    except MediaError:
+                        pass
+                elif heard in ("en", "english") and mean_confidence(result) < -0.6 and os.getenv("WHISPER_LANGUAGE", "auto").strip().lower() not in ("en", "english"):
                     try:  # heard as English but unsure: it may really be Tamil. Keep the more confident reading.
-                        again = await _send(http, path, key, "ta")
+                        again = await send(path, "ta")
                         if mean_confidence(again) > mean_confidence(result):
                             logger.info("Heard as English but unsure; Tamil fits better (%.2f vs %.2f)", mean_confidence(again), mean_confidence(result))
                             result = again
@@ -240,7 +258,7 @@ async def transcribe_full(audio: str, ffmpeg: str, on_progress: Callable[[float,
                 try:
                     if not await _cut(audio, lo, g1 + 1.0, piece, ffmpeg):
                         continue
-                    found = keep(await _send(http, piece, key), lo, g0 - 1.0, g1 + 1.0)
+                    found = keep(await send(piece), lo, g0 - 1.0, g1 + 1.0)
                 except MediaError:
                     continue
                 have = {t for _, _, t in segs}

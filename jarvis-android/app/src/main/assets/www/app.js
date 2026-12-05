@@ -72,6 +72,8 @@ async function api(method, path, body) {
   setInterval(() => { if (document.hidden) return; layers[i].classList.remove("on"); i = (i + 1) % layers.length; layers[i].classList.add("on"); }, 7000);
 })();
 
+document.addEventListener("visibilitychange", () => document.documentElement.classList.toggle("paused", document.hidden));  // animations rest while the app is in the background
+
 // ---------- 3D tilt for the sign-in card ----------
 function enableTilt(stage) {
   const move = (x, y) => {
@@ -293,7 +295,7 @@ async function renderCalls() {
     try { const r = await native("pickRecording", {}); if (r.id) { toast("Sent. Your notes will be ready in a minute."); loadCalls(); } } catch (e) { toast(e.message); }
   };
   await loadCalls();
-  pollTimer = setInterval(() => { if (!sheetOpen && tab === "calls") loadCalls(); }, 5000);  // new calls and WhatsApp voice messages show up on their own
+  pollTimer = setInterval(() => { if (!document.hidden && !sheetOpen && tab === "calls") loadCalls(); }, 5000);  // new calls and WhatsApp voice messages show up on their own
 }
 async function loadCalls() {
   try { calls = await api("GET", "/api/app/calls"); if (window.proOnCalls) proOnCalls(calls); } catch (e) { const l = $("#callList"); if (l) l.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }

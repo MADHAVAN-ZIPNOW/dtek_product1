@@ -23,7 +23,7 @@ async function renderOrders() {
   menuPromptShown = false;
   await drawOrders();
   if (lastState && !lastState.menuCount) menuPrompt();  // no menu yet: ask for one straight away
-  pollTimer = setInterval(() => { if (tab === "orders" && !sheetOpen) drawOrders(); }, 1500);
+  pollTimer = setInterval(() => { if (!document.hidden && tab === "orders" && !sheetOpen) drawOrders(); }, 1500);
 }
 
 async function drawOrders() {

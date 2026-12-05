@@ -136,3 +136,30 @@ def test_a_stretch_that_came_back_empty_is_read_again_and_nothing_is_added_twice
     text = " | ".join(ln["text"] for ln in lines)
     assert "இது நடுவுல விட்டுப்போன பகுதி" in text and text.count("முதல் வரி") == 1 and "கடைசி வரி" in text  # found the missed part, no repeats
     assert any(n.startswith("gap_") for n in sent) and read["seconds"] == 50 and read["unread"] == 27  # still empty after the second look: reported, not hidden
+
+
+def test_tamil_heard_as_malayalam_is_read_again_as_tamil_and_the_names_go_in_the_prompt(monkeypatch, tmp_path):
+    seen = []
+
+    async def fake_send(http, path, key, force_language="", hint=None):
+        seen.append((force_language, hint))
+        if force_language == "ta":
+            return {"language": "tamil", "segments": [{"start": 0, "end": 5, "text": "மாதவன் சொன்னது சரி", "avg_logprob": -0.3}]}
+        return {"language": "malayalam", "segments": [{"start": 0, "end": 5, "text": "garbage", "avg_logprob": -0.4}]}
+
+    async def one_part(audio, workdir, ffmpeg):
+        return [(Path(audio), 0.0)]
+
+    async def duration(audio, ffmpeg):
+        return 5.0
+
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
+    monkeypatch.setenv("WHISPER_LANGUAGE", "auto")
+    monkeypatch.setattr(speech_groq, "_send", fake_send)
+    monkeypatch.setattr(speech_groq, "_split", one_part)
+    monkeypatch.setattr(speech_groq, "_duration", duration)
+    f = tmp_path / "a.mp3"
+    f.write_bytes(b"x")
+    lines, _ = asyncio.run(speech_groq.transcribe_full(str(f), "ffmpeg", names="Madhavan, Ravi."))
+    assert lines[0]["text"] == "மாதவன் சொன்னது சரி" and ("ta", seen[0][1]) in seen
+    assert seen[0][1].endswith("Madhavan, Ravi.")

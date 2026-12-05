@@ -80,8 +80,8 @@ def language_hint(text: str) -> str:
     return "OUTPUT LANGUAGE: the call was in English, so write in English."
 
 
-DIALOGUE_PROMPT = """This is the speech-to-text of a phone call between two people. The recording is ONE mixed channel, so the text does not say who is
-speaking. Rewrite it as a dialogue.
+DIALOGUE_PROMPT = """This is the speech-to-text of {kind}. The recording is ONE mixed channel, so the text does not say who is
+speaking. Rewrite it as a dialogue.{note}
 
 - "me" is {me}, the owner of the phone. "them" is {them}.
 - Split the text into turns and say who speaks each turn. Use the context: greetings, who asks and who answers, names that are used, who
@@ -97,6 +97,9 @@ Text so far (for context, already done): {before}
 Text to turn into a dialogue:
 {chunk}
 """
+KIND = {"phone": "a phone call between two people", "whatsapp": "WhatsApp voice messages (one or two people)", "shared": "an audio recording (one or more people)"}
+NOTE = {"whatsapp": "\n- A voice message is often ONE person talking alone. If the text reads like a single speaker, give every turn to the same speaker (\"me\" for a message the owner sent, otherwise \"them\"); never invent a second person.",
+        "shared": "\n- If the text reads like one person talking, give every turn to the same speaker; never invent a second person."}
 TONES = {"friendly": "warm and friendly", "formal": "polite and formal", "short": "very short (at most 3 lines)"}
 
 
@@ -336,10 +339,13 @@ class CallStore:
 
 
 VOICE_HINT = {
-    "whatsapp": "\n\nThis is a WhatsApp voice conversation, not a meeting. Write like a person making notes for themselves: clear, short, plain sentences about the THING discussed, "
-                "not 'X said that...' for every line (say who only when it matters). Make as few rows as the content needs (usually 1 to 5): one row per real topic, joining "
-                "related points instead of splitting them. NEVER write a row about the recording or transcript quality (unclear, could not hear, not clear): if a part is "
-                "unclear, leave it out. Never make a row with no real content. Every row must have a clear 'type' and a 'priority'.",
+    "whatsapp": "\n\nThis is a WhatsApp voice conversation, not a meeting. Write like a person making notes for themselves: plain sentences that state the CONTENT directly. "
+                "NEVER use a reporting frame: not 'X said that...', 'X mentioned', 'X asked', and in Tamil never 'சொன்னார்', 'சொன்னாங்க', 'கூறினார்', 'என்று சொல்லப்பட்டது'. "
+                "Wrong: 'Madhavan said the PDF is in English.' Right: 'The PDF is still in English even after Tamil is selected.' "
+                "KEEP EVERYTHING: every point, problem, idea, question, request, number, amount, name, date, place and promise that was said must appear in some row, nothing may be lost. "
+                "Do not shorten away details; a row's summary may be up to 5 sentences. One row per distinct point (do not merge different points, do not repeat the same point). "
+                "NEVER write a row about the recording or transcript quality (unclear, could not hear, not clear): if a part is unclear, just leave that part out. "
+                "Never make a row with no real content. Every row must have a clear 'type' and a 'priority'.",
 }
 VOICE_HINT["shared"] = VOICE_HINT["whatsapp"]
 
@@ -381,7 +387,7 @@ class CallAgent:
             for chunk in chunks:
                 before = " ".join(f"{t['speaker']}: {t['text']}" for t in out[-4:]) or "(the start of the call)"
                 answer = await self.claude.run_custom(
-                    DIALOGUE_PROMPT.format(terms=speech_groq.glossary(), me=me, them=them, before=before[:1200], chunk="\n".join(chunk)),
+                    DIALOGUE_PROMPT.format(kind=KIND.get(call.get("source"), KIND["phone"]), note=NOTE.get(call.get("source"), ""), terms=speech_groq.glossary(), me=me, them=them, before=before[:1200], chunk="\n".join(chunk)),
                     self._options("You turn call transcripts into dialogues. Answer with one JSON array only."), timeout=240)
                 m = re.search(r"\[.*\]", answer, re.S)
                 turns = json.loads(m.group(0)) if m else []
@@ -446,7 +452,7 @@ class CallAgent:
             # a few formats and checks the file's type, so the raw recording must never go to it directly.
             mp3 = str(Path(audio_path).with_name("call.mp3"))
             await extract_audio(audio_path, mp3, ffmpeg, clean=True)
-            lines, read = await speech_groq.transcribe_full(mp3, ffmpeg)
+            lines, read = await speech_groq.transcribe_full(mp3, ffmpeg, names=", ".join(n for n in (call.get("owner_name"), call.get("contact_name")) if n) + ".")
             call["read"] = read
             if not lines:
                 raise RuntimeError("No speech was heard in this recording.")

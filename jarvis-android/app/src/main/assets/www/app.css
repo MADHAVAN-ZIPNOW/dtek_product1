@@ -156,3 +156,27 @@ ol.how { margin: 0; padding-left: 20px; line-height: 1.7; } ol.how li { margin: 
 .bc-foot { text-align: center; padding: 14px; color: #55607e; font-size: 13px; }
 
 .fix { color: inherit; text-decoration: underline dotted; cursor: pointer; }
+
+
+/* ---------- polish: fonts, no overlap, speed ---------- */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { line-height: 1.5; text-rendering: optimizeSpeed; }  /* Tamil letters need more line height than Latin ones or they touch the line above */
+button, a, label, .call, .nav button, .switch, .chip { touch-action: manipulation; }
+/* long titles, names, Tamil words and links wrap inside their box instead of running over the next one */
+.call, .item, .bubble, .setrow .t, .sec, .sub, .faint, .title, .chip, .notice, .line .n, .shift .t, .stat, .file, p, h1, h2, h3, small { overflow-wrap: anywhere; word-break: normal; }
+.call .title { line-height: 1.4; } .call .sub { line-height: 1.45; }
+.chip { max-width: 100%; white-space: normal; }
+.nav button { min-width: 0; line-height: 1.2; }
+.nav button span, .nav button small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.setrow .btn.small, .setrow .switch { flex: none; }
+.sheet .panel { overscroll-behavior: contain; } .content, .msgs { overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
+#toast { max-width: calc(100vw - 32px); text-align: center; overflow-wrap: anywhere; border-radius: 18px; z-index: 60; }
+.sheet { z-index: 30; }
+/* speed: a live blur behind every card and the bottom bar over animated backgrounds is the heaviest thing a phone's web view can be asked to do. Solid glass looks the same on a dark background. */
+.glass { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(18, 24, 48, .78); }
+.nav { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(5, 6, 10, .96); }
+/* a long list of calls only paints what is on the screen */
+.call { content-visibility: auto; contain-intrinsic-size: auto 118px; }
+/* background scenes that are not showing, and everything while the app is in the background, stop working */
+.scene-layer { visibility: hidden; transition: opacity .9s ease, visibility 0s .9s; } .scene-layer.on { visibility: visible; transition: opacity .9s ease, visibility 0s 0s; }
+html.paused *, html.paused *::before, html.paused *::after { animation-play-state: paused !important; }

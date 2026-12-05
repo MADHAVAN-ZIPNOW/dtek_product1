@@ -11,6 +11,6 @@
   --shadow-card: 0 10px 30px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .08);
   --glow-blue: 0 0 24px rgba(47, 125, 255, .4);
   --ease: cubic-bezier(.22, .8, .3, 1); --t: 250ms;
-  --font: "Segoe UI Variable", "Segoe UI", system-ui, Roboto, sans-serif;
+  --font: "Segoe UI Variable", "Segoe UI", system-ui, Roboto, "Noto Sans Tamil", "Nirmala UI", sans-serif;
   color-scheme: dark;
 }

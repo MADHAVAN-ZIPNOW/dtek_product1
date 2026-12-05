@@ -55,7 +55,7 @@ class FakeClaude:
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
-    async def fake_transcribe(audio, ffmpeg, on_progress=None):
+    async def fake_transcribe(audio, ffmpeg, on_progress=None, names=""):
         return [{"speaker": "", "text": "I will send the quote. Share the site photos please. Too expensive.", "offset": 0}], {"seconds": 10, "unread": 0}
 
     async def fake_convert(src, dst, ffmpeg, clean=False):

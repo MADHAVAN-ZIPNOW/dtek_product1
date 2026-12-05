@@ -35,7 +35,7 @@ class FakeClaude:
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
-    async def fake_transcribe(audio, ffmpeg, on_progress=None):
+    async def fake_transcribe(audio, ffmpeg, on_progress=None, names=""):
         return [{"speaker": "", "text": "Let us do a weekly demo. Budget approved. Ravi will send the quote.", "offset": 0}], {"seconds": 10, "unread": 0}
 
     monkeypatch.setattr(speech_groq, "transcribe_full", fake_transcribe)
@@ -206,7 +206,7 @@ def test_bad_uploads_are_refused(world):
 def test_a_failed_transcription_is_shown_with_the_reason(world, monkeypatch):
     client, _, _ = world
 
-    async def silent(audio_path, ffmpeg, on_progress=None):
+    async def silent(audio_path, ffmpeg, on_progress=None, names=""):
         return [], {"seconds": 0, "unread": 0}
 
     monkeypatch.setattr(speech_groq, "transcribe_full", silent)
@@ -285,7 +285,7 @@ def test_the_recording_is_converted_to_mp3_before_groq_sees_it(world, monkeypatc
         seen["src"], seen["dst"] = src, dst
         open(dst, "wb").write(b"mp3")
 
-    async def spy_transcribe(audio_path, ffmpeg, on_progress=None):
+    async def spy_transcribe(audio_path, ffmpeg, on_progress=None, names=""):
         seen["to_groq"] = audio_path
         return [{"speaker": "", "text": "hello there", "offset": 0}], {"seconds": 3, "unread": 0}
 
@@ -522,3 +522,22 @@ def test_a_voice_message_with_only_a_name_joins_the_excel_that_person_already_ha
     assert client.post(f"/api/app/calls/{unknown}/contact", headers=h, json={"contact_name": "appa"}).status_code == 200  # set later, other capitals
     final = load_workbook(io.BytesIO(client.get(f"/api/app/calls/{unknown}/file/xlsx", headers=h).content))["Call Log"]
     assert final.max_row == 10  # it moved into Appa's file as well
+
+
+def test_one_persons_excel_is_in_time_order_with_each_conversation_shaded_and_nothing_lost():
+    import io as _io
+    from openpyxl import load_workbook as _lw
+    from app.services import call_files as cf
+
+    def call(cid, when, via_source, topic):
+        return {"id": cid, "contact_name": "Ravi", "phone": "9876543210", "started_at": when, "source": via_source,
+                "rows": [{"topic": topic + " 1", "summary": "a"}, {"topic": topic + " 2", "summary": "b"}], "dialogue": [{"speaker": "Ravi", "text": topic + " words"}]}
+
+    data = cf.append_to_log(None, call("late", "2026-12-05T10:00:00+00:00", "whatsapp", "late"))
+    data = cf.append_to_log(data, call("early", "2026-12-04T10:00:00+00:00", "phone", "early"))  # finished later, happened earlier
+    wb = _lw(_io.BytesIO(data))
+    ws = wb["Call Log"]
+    assert [ws.cell(i, 5).value for i in range(2, 6)] == ["early 1", "early 2", "late 1", "late 2"]
+    assert [ws.cell(i, 14).value for i in range(2, 6)] == ["Phone call", "Phone call", "WhatsApp audio", "WhatsApp audio"]
+    assert ws.cell(2, 5).fill.fill_type is None and ws.cell(4, 5).fill.fill_type == "solid"  # the next conversation has its own shade
+    assert [wb["Conversation"].cell(i, 6).value for i in (2, 3)] == ["early words", "late words"]

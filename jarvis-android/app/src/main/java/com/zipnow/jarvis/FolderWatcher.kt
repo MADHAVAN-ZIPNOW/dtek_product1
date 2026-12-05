@@ -139,6 +139,9 @@ object FolderWatcher {
     private val WA_PATHS = listOf(
         "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes", "Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Voice Notes",
         "WhatsApp/Media/WhatsApp Voice Notes", "WhatsApp Business/Media/WhatsApp Business Voice Notes",
+        // an audio FILE sent or forwarded in a chat (not recorded in WhatsApp) is kept in the "WhatsApp Audio" folders
+        "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Audio", "Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Audio",
+        "WhatsApp/Media/WhatsApp Audio", "WhatsApp Business/Media/WhatsApp Business Audio",
     )
 
     private fun waRoots(): List<File> {

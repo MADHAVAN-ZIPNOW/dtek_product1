@@ -198,6 +198,28 @@ def via_text(call: dict[str, Any]) -> str:
     return {"whatsapp": "WhatsApp audio", "shared": "Shared audio"}.get(call.get("source"), "Phone call")
 
 
+def _tidy(ws, id_col: int) -> None:
+    """Puts the rows of a sheet in the order they happened (date, time; rows of one conversation stay together and in order) and shades each conversation
+    in alternating light bands, so conversations are easy to tell apart. Only the order and the shading change, never a value."""
+    last = ws.max_row
+    if last < 3:
+        return
+    rows = [[ws.cell(i, c).value for c in range(1, id_col + 1)] for i in range(2, last + 1)]
+    order = sorted(range(len(rows)), key=lambda k: (str(rows[k][0] or ""), str(rows[k][1] or "")))  # stable: equal times keep their order
+    band, prev = 0, None
+    for pos, k in enumerate(order):
+        row = rows[k]
+        cid = row[id_col - 1] or f"row{k}"
+        if prev is not None and cid != prev:
+            band ^= 1
+        prev = cid
+        fill = PatternFill("solid", fgColor="EEF4FB") if band else PatternFill(fill_type=None)
+        for c in range(1, id_col + 1):
+            cell = ws.cell(pos + 2, c, row[c - 1])
+            cell.fill = fill
+            cell.alignment, cell.font = Alignment(wrap_text=True, vertical="top"), Font(name=FONT, bold=cell.font.bold if ws.title == CONV_SHEET and c == 5 else False)
+
+
 def append_to_log(existing: bytes | None, call: dict[str, Any]) -> bytes:
     """One Excel file PER PERSON the owner talks to: every call or voice message with that person adds its rows (date, time, Via) to the end of it. Nothing already in the file is changed."""
     wb = load_workbook(io.BytesIO(existing)) if existing else Workbook()
@@ -252,6 +274,9 @@ def append_to_log(existing: bytes | None, call: dict[str, Any]) -> bytes:
             fill = PatternFill("solid", fgColor=tint[_speaker_kind(call, speaker)])
             for c in cs[cs.max_row]:
                 c.alignment, c.font, c.fill = Alignment(wrap_text=True, vertical="top"), Font(name=FONT, bold=(c.column == 5)), fill
+    _tidy(ws, ID_COL)
+    if CONV_SHEET in wb.sheetnames:
+        _tidy(wb[CONV_SHEET], 7)
     prof = PROFESSIONS.get(call.get("profession") or "general")
     if prof and prof["fields"] and call.get("fields"):  # the details this profession cares about, one row per call, on their own sheet
         names = [label for _, label in prof["fields"]]

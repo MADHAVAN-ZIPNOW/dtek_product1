@@ -26,7 +26,7 @@ async function renderPeople() {
   c.innerHTML = `<div class="glass pad" id="mine"></div><div id="plist"></div><button class="btn primary" id="connect" style="margin-top:12px;width:100%">+ Connect with someone</button>`;
   $("#connect").onclick = connectSheet;
   await drawPeople();
-  pollTimer = setInterval(() => { if (tab === "people" && !sheetOpen) drawPeople(); }, 2000);
+  pollTimer = setInterval(() => { if (!document.hidden && tab === "people" && !sheetOpen) drawPeople(); }, 2000);
 }
 
 async function drawPeople() {
@@ -217,7 +217,7 @@ async function watchIncoming() {
     try { const c = await api("POST", `/api/app/circle/${r.link}/call/accept`); await native("startCall", { url: callUrl(r.link, c, r.name), mode: c.mode }); } catch (e) { toast(e.message); }
   };
 }
-setInterval(watchIncoming, 3000);
+setInterval(() => { if (!document.hidden && typeof user !== "undefined" && user) watchIncoming(); }, 4000);  // not while the app is in the background
 
 // ----- once after each sign-in: offer automatic pick-up of WhatsApp voice messages (it can also be switched on later in Settings) -----
 async function askWhatsApp() {
