@@ -12,7 +12,6 @@
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- Lets the app open its own downloaded update so the person only taps Install (no browser). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />

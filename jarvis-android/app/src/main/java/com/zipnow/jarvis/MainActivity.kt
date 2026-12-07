@@ -137,8 +137,6 @@ class MainActivity : Activity() {
         o.put("callLog", Uploader.has(this, Manifest.permission.READ_CALL_LOG))
         o.put("contacts", Uploader.has(this, Manifest.permission.READ_CONTACTS))
         o.put("notifications", Build.VERSION.SDK_INT < 33 || Uploader.has(this, Manifest.permission.POST_NOTIFICATIONS))
-        val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
-        o.put("battery", pm.isIgnoringBatteryOptimizations(packageName))
         return o
     }
 
@@ -341,16 +339,6 @@ class MainActivity : Activity() {
                     latch.await(120, java.util.concurrent.TimeUnit.SECONDS)
                 }
                 return permState().toString()
-            }
-            "batteryExempt" -> {
-                runOnUiThread {
-                    try {
-                        startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
-                    } catch (e: Exception) {
-                        startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                    }
-                }
-                return "{}"
             }
             "openAutoStart" -> {
                 val tries = listOf(

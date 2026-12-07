@@ -210,11 +210,10 @@ function renderSetup(step) {
         <button class="btn" id="pick">Choose a folder or account</button></div>
       <button class="btn primary" id="next">Continue</button>`;
   } else {
-    body = `${head("Keep Talkwise running", "Phones stop apps in the background to save battery. If Talkwise is stopped, new calls are not picked up by themselves. Do these 3 things once.")}
+    body = `${head("Keep Talkwise running", "Phones stop apps in the background to save battery. If Talkwise is stopped, new calls are not picked up by themselves. Do these 2 things once.")}
       <div class="glass pad stack">
-        <div><b>1. Battery: no restrictions</b><div class="faint">Tap the button, then choose Allow / No restrictions.</div></div><button class="btn" id="bat">Allow Talkwise to run in the background</button>
-        <div><b>2. Auto-launch</b><div class="faint">Turn the switch ON for Talkwise, so the phone starts it again if it was closed.</div></div><button class="btn" id="auto">Open auto-launch settings</button>
-        <div><b>3. Lock Talkwise in recent apps</b><div class="faint">Open the recent-apps screen, press and hold the Talkwise card (or tap its icon), and choose Lock. Then clearing apps will not close Talkwise.</div></div>
+        <div><b>1. Auto-launch</b><div class="faint">Turn the switch ON for Talkwise, so the phone starts it again if it was closed.</div></div><button class="btn" id="auto">Open auto-launch settings</button>
+        <div><b>2. Lock Talkwise in recent apps</b><div class="faint">Open the recent-apps screen, press and hold the Talkwise card (or tap its icon), and choose Lock. Then clearing apps will not close Talkwise.</div></div>
       </div>
       <button class="btn green" id="finish">Start taking my call notes</button>`;
   }
@@ -239,7 +238,6 @@ function renderSetup(step) {
     };
   }
   if (step === 5) {
-    $("#bat").onclick = () => native("batteryExempt").catch((e) => toast(e.message));
     $("#auto").onclick = () => native("openAutoStart").catch((e) => toast(e.message));
     $("#finish").onclick = async () => {
       $("#finish").disabled = true;
@@ -505,7 +503,6 @@ function renderChat() {
           if (st.shift) { toast("Waiter mode is using the microphone. End the shift first."); return; }
           const p = await native("restPerms"); if (!p.mic) { toast("The microphone must be allowed."); return; }
           await native("assistStart"); toast("Say “Hi Talkwise”.");
-          try { if (!localStorage.getItem("battAsked")) { localStorage.setItem("battAsked", "1"); toast("Allow “No restrictions” on the next screen so it keeps listening when the phone is locked."); setTimeout(() => native("batteryExempt").catch(() => {}), 1800); } } catch (e2) { /* storage unavailable */ }
         } else { await native("assistStop"); toast("Hands-free is off."); }
       } catch (e) { toast(e.message); }
       box.__sig = ""; drawHf();
@@ -591,8 +588,8 @@ async function renderSettings() {
       <div class="setrow"><div class="t"><b>Troubleshoot</b><small>See why a call is not showing up.</small></div><button class="btn small" id="trb">Open</button></div>
       <div class="setrow"><div class="t"><b>Call recorder help</b><small>Steps to turn on your phone's automatic call recording.</small></div><button class="btn small" id="rec">Show</button></div>
     </div>
-    <div class="glass pad" style="margin-bottom:12px"><b>Permissions</b>${[["audio", "Audio files"], ["callLog", "Call log"], ["notifications", "Notifications"], ["battery", "Run in background"]].map(([k, t]) => `<div class="perm"><span class="dot ${p[k] ? "yes" : "no"}">${p[k] ? "✓" : "!"}</span><div class="grow">${t}</div></div>`).join("")}
-      <button class="btn" id="perm" style="margin-top:8px">Allow missing permissions</button><button class="btn" id="keep" style="margin-top:8px">Keep Talkwise running (battery, auto-launch, lock)</button></div>
+    <div class="glass pad" style="margin-bottom:12px"><b>Permissions</b>${[["audio", "Audio files"], ["callLog", "Call log"], ["notifications", "Notifications"]].map(([k, t]) => `<div class="perm"><span class="dot ${p[k] ? "yes" : "no"}">${p[k] ? "✓" : "!"}</span><div class="grow">${t}</div></div>`).join("")}
+      <button class="btn" id="perm" style="margin-top:8px">Allow missing permissions</button><button class="btn" id="keep" style="margin-top:8px">Keep Talkwise running (auto-launch, lock)</button></div>
     <div class="glass pad"><div class="setrow"><div class="t"><b>Server</b><small>${esc(cfg.server)}</small></div><button class="btn small" id="srv2">Change</button></div></div>
     <div class="glass pad" style="margin-bottom:12px"><div class="setrow"><div class="t"><b>App version</b><small id="ver">Talkwise</small></div><button class="btn small" id="upd">Check for update</button></div></div>
     <p class="faint" style="text-align:center;margin:14px 0">Talkwise 1.0 · Only call recordings are read. Nothing is sent without your account.</p>`;
@@ -621,7 +618,7 @@ async function renderSettings() {
   if ($("#ctBtn")) $("#ctBtn").onclick = () => countrySheet(false);
   $("#delAcct").onclick = deleteAccountSheet;
   $("#proRecap").onclick = () => window.recapSheet && recapSheet();
-  $("#perm").onclick = async () => { await native("requestPerms"); await native("batteryExempt").catch(() => {}); renderSettings(); };
+  $("#perm").onclick = async () => { await native("requestPerms"); renderSettings(); };
   $("#srv2").onclick = serverSheet;
   native("checkUpdate").then((u) => { const v = $("#ver"); if (v) v.textContent = "Version " + u.current + (u.available ? " (new version " + u.versionName + " ready)" : " (newest)"); }).catch(() => {});
   $("#upd").onclick = () => checkUpdate(true);

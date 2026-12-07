@@ -1,1 +1,1 @@
-{"versionCode": 47, "versionName": "1.0.46", "notes": "WhatsApp names now match the right person (Ravi finds Ravi Kumar). Voice messages with no name show a card and one-tap name suggestions. Instant update notifications.", "mandatory": false}
+{"versionCode": 48, "versionName": "1.0.47", "notes": "No battery permission needed any more: removed the battery prompts from setup, hands-free and settings.", "mandatory": false}
