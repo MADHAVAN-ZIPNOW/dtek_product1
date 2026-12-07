@@ -293,3 +293,11 @@ The owner wants this project to hold **only DTEK code**. Jarvis (Memory app, sch
 - **Jarvis' AI** is now its own Groq key (and Gemini if added); it no longer borrows DTEK's Claude connection, so "Claude answers Jarvis" is gone.
 - **Left in the DTEK Render service** (harmless, DTEK ignores them, delete when convenient): `START_JARVIS`, `JM_OWNER_KEY`, `JM_SELF_TICK`, `JARVIS_AI_PROVIDER`, `JARVIS_CLAUDE_MODEL`.
 - The Android app is still in the folder `jarvis-android/` with the package `com.zipnow.jarvis` (old names only; it is the DTEK app).
+
+## 19. Own database and no files on the server (2026-12-07)
+
+- **Why:** Neon (the shared project "DTEK") ran out of its 5 GB monthly network transfer. The old database was shared by jarvis-calls (this app), jarvis-dtek, dtek-internalportal, dtek-ecommerce and azure-devops-pr-assistant. Most of the traffic was this app reading every stored Word/PowerPoint/Excel blob when it listed calls.
+- **Code (commit "Server keeps only notes"):** Word, PowerPoint, Excel, quote, invoice and proposal are **made when the phone asks** and are **not saved** (`services/doc_files.py`, `CallStore.get_log` rebuilds a person's Excel from their calls, the proposal text is kept in `call["proposal"]`). `storage.items(prefix, suffix)` only downloads the notes (`.json.enc`). Older stored files are still read if they exist.
+- **Database:** DTEK now has its **own free Neon project** (`round-bar-09013878`, `DATABASE_URL` on the jarvis-calls Render service; the value is not in the repo). It holds accounts, call notes, People, Orders and business profiles (about 2 MB), encrypted as before. Copied from the old database on 2026-12-07; the 180 stored file blobs were left behind (one old proposal deck cannot be rebuilt: make it again). The DTEK table `app_blobs` was then **emptied in the old database**; the portal, e-commerce and Jarvis data there were not touched.
+- **Neon CLI:** `neon init` was run once; its files (`neon.ts`, `package.json`, `node_modules`, `.neon`) are excluded locally in `.git/info/exclude` and are not used by the Python server.
+- **Open:** the new connection string was pasted in a chat; rotate the Neon password (then update `DATABASE_URL` on Render). Jarvis (own repo) still uses the old shared database.
