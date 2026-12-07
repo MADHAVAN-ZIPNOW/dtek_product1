@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
 
 from ..config import Settings, get_settings
-from ..services import call_files
+from ..services import call_files, doc_files
 from ..services.app_users import AccountError
 from ..services.call_agent import EXTRA_KINDS, FILE_KINDS, TONES
 from ..services.rate_limit import RateLimiter
@@ -382,7 +382,12 @@ async def download(call_id: str, kind: str, request: Request, user: User) -> Res
     if kind == "xlsx":  # one Excel per person the owner talks to, with every call or voice message with that person as rows
         data, name = await asyncio.to_thread(store.get_log, user["id"], call), f"DTEK Call Log - {call_files.contact_label(call)}.xlsx"
     else:
-        data, name = await asyncio.to_thread(store.get_file, user["id"], call_id, kind), f"call-{call_id[:6]}.{EXTRA_KINDS.get(kind, kind)}"
+        name = f"call-{call_id[:6]}.{EXTRA_KINDS.get(kind, kind)}"
+        data = await asyncio.to_thread(store.get_file, user["id"], call_id, kind)  # a file saved by an older version, if it is still there
+        if data is None and call["status"] == "done":  # nothing is kept on the server: the file is made now from the call
+            wss = getattr(request.app.state, "workspace", None)
+            ws, logo = (await asyncio.to_thread(wss.get, user["id"]), await asyncio.to_thread(wss.get_logo, user["id"])) if wss else ({}, None)
+            data = await asyncio.to_thread(doc_files.build, kind, call, ws, logo)
     if data is None:
         raise HTTPException(status_code=404, detail="The file is not ready yet.")
     return Response(content=data, media_type=FILE_KINDS[kind], headers={"Content-Disposition": f'attachment; filename="{name}"'})

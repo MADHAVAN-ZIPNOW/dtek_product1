@@ -5,7 +5,7 @@ class Mem:
     def __init__(self): self.d = {}
     def get(self, k): return self.d.get(k)
     def put(self, k, v): self.d[k] = v
-    def items(self, prefix): return [(k, v) for k, v in self.d.items() if k.startswith(prefix)]
+    def items(self, prefix, suffix=""): return [(k, v) for k, v in self.d.items() if k.startswith(prefix) and k.endswith(suffix)]
     def keys(self, prefix): return [k for k in self.d if k.startswith(prefix)]
     def delete(self, k): return self.d.pop(k, None) is not None
 

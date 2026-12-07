@@ -242,9 +242,7 @@ async def _make_quote(request: Request, user: dict, call: dict, items: list[dict
         q["no"], q["created"] = await asyncio.to_thread(wss.next_number, user["id"], "quote"), _today()
     q.update(items=items, notes=notes, status=q.get("status") or "draft", updated=_today())
     call["quote"] = q
-    doc = await asyncio.to_thread(insights.build_quote_docx, call, ws, logo, q["no"], items, notes)
-    await asyncio.to_thread(_store(request).save_file, user["id"], call["id"], "quote", doc)
-    _add_extra(call, "quote")
+    _add_extra(call, "quote")  # the Word file is made when the phone downloads it (nothing is saved on the server)
     await asyncio.to_thread(_store(request).save, call)
     return {**q, **insights.quote_totals(items, float(ws.get("gst_percent") or 0))}
 
@@ -286,8 +284,6 @@ async def make_invoice(call_id: str, request: Request, user: User) -> dict:
     inv = dict(call.get("invoice") or {})
     if not inv.get("no"):
         inv = {"no": await asyncio.to_thread(wss.next_number, user["id"], "invoice"), "created": _today(), "paid": False}
-    doc = await asyncio.to_thread(insights.build_invoice_docx, call, ws, logo, inv["no"], q["items"], q.get("notes", ""), q.get("no", ""))
-    await asyncio.to_thread(_store(request).save_file, user["id"], call["id"], "invoice", doc)
     call["invoice"], q["status"], q["updated"] = inv, "invoiced", _today()
     call["quote"] = q
     _add_extra(call, "invoice")
@@ -313,8 +309,7 @@ async def make_proposal(call_id: str, request: Request, user: User) -> dict:
     ws, logo = await asyncio.to_thread(wss.get, user["id"]), await asyncio.to_thread(wss.get_logo, user["id"])
     content = await _ai(request, insights.proposal_content(request.app.state.calls.think, call, ws))
     items = insights.clean_quote_items((call.get("quote") or {}).get("items"))
-    deck = await asyncio.to_thread(insights.build_proposal_pptx, call, ws, logo, content, items)
-    await asyncio.to_thread(_store(request).save_file, user["id"], call["id"], "proposal", deck)
+    call["proposal"] = content  # only the small text is kept; the deck is made when the phone downloads it
     _add_extra(call, "proposal")
     await asyncio.to_thread(_store(request).save, call)
     return {"headline": content["headline"], "slides": 5 + bool(content["timeline"]) + bool(content["solution"]) + bool(content["deliverables"])}

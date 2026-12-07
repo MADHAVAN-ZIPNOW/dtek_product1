@@ -156,7 +156,7 @@ class CallStore:
 
     def _every(self, user_id: str) -> list[dict[str, Any]]:
         out = []
-        for key, raw in self._storage.items(self._prefix(user_id)):
+        for key, raw in self._storage.items(self._prefix(user_id), ".json.enc"):
             if key.endswith(".json.enc"):
                 try:
                     out.append(json.loads(self._fernet.decrypt(raw)))
@@ -221,7 +221,7 @@ class CallStore:
         idx = self._index.get(user_id)
         if idx is None:
             idx = {}
-            for key, raw in self._storage.items(self._prefix(user_id)):
+            for key, raw in self._storage.items(self._prefix(user_id), ".json.enc"):
                 if not key.endswith(".json.enc"):
                     continue
                 try:
@@ -237,7 +237,7 @@ class CallStore:
         self._lite.clear()
         """After a restart: calls that were still being made can never finish (their work died with the server). Say so instead of leaving them spinning."""
         n = 0
-        for key, raw in self._storage.items("calls/"):
+        for key, raw in self._storage.items("calls/", ".json.enc"):
             if not key.endswith(".json.enc"):
                 continue
             try:
@@ -261,24 +261,8 @@ class CallStore:
         return f"{self._prefix(user_id)}log/{call_files.contact_key(call)}.xlsx.enc"
 
     def append_to_log(self, user_id: str, call: dict[str, Any]) -> None:
-        """Adds this call's rows to the Excel file of the person it was with (made the first time; never a new file for the same person)."""
-        if call_files.contact_key(call) == "unknown":
-            return  # nobody to file it under: it is never mixed into another person's Excel; it is filed the moment the owner says who it was with
-        key = self._log_key(user_id, call)
-        current = self._read(key)
-        if current is None and call.get("phone") and call.get("contact_name"):
-            # the same person may already have a file made from their name alone (a WhatsApp voice message before any phone call): continue THAT file, never start a second one
-            by_name = self._log_key(user_id, {"contact_name": call["contact_name"]})
-            current = self._read(by_name)
-            if current is not None and by_name != key:
-                try:
-                    self._storage.delete(by_name)
-                except KeyError:
-                    pass
-        if current is None:  # first time for this person: start from their rows in the old single file, if they are there
-            old = self._read(f"{self._prefix(user_id)}call-log.xlsx.enc")
-            current = call_files.seed_from_master(old, call) if old else None
-        self._storage.put(key, self._fernet.encrypt(call_files.append_to_log(current, call)))
+        """Kept so the callers do not change. The Excel is no longer saved on the server: it is made from the person's calls when the phone asks for it (get_log)."""
+        return None
 
     @staticmethod
     def _tokens(name: str) -> list[str]:
@@ -338,26 +322,31 @@ class CallStore:
 
     def set_contact(self, user_id: str, call: dict[str, Any], name: str, phone: str) -> dict[str, Any]:
         """The owner says who a call (for example a WhatsApp voice message) was with: its rows move from the old person's Excel to that person's Excel."""
-        old = self._read(self._log_key(user_id, call))
-        if old is not None:
-            self._storage.put(self._log_key(user_id, call), self._fernet.encrypt(call_files.remove_call(old, call["id"])))
         who = None if phone.strip() else self.resolve_person(user_id, name)
         if who and who["name"]:
             name, phone = who["name"], who["phone"]  # "Ravi" typed, "Ravi Kumar" already has an Excel: use that one
         call["contact_name"], call["phone"] = name.strip()[:80], phone.strip()[:30]
         call.pop("suggest", None)
         self.save(call)
-        self.append_to_log(user_id, call)
         return call
 
     def get_log(self, user_id: str, call: dict[str, Any] | None = None) -> bytes | None:
-        """The Excel file of the person this call was with."""
+        """The Excel file of the person this call was with, made now from all their calls (nothing is kept on the server)."""
         if call is not None:
-            data = self._read(self._log_key(user_id, call))
+            key = call_files.contact_key(call)
+            if key == "unknown":
+                return call_files.append_to_log(None, call) if call.get("status") == "done" else None  # not filed under anybody yet: just this one call
+            mine = sorted((s for s in self.list(user_id) if s.get("status") == "done" and call_files.contact_key(s) == key), key=lambda s: s.get("started_at") or "")
+            current = None
+            for s in mine:
+                full = call if s["id"] == call.get("id") else self.get(user_id, s["id"])
+                if full:
+                    current = call_files.append_to_log(current, full)
+            if current is not None:
+                return current
+            data = self._read(self._log_key(user_id, call))  # an Excel saved by an older version, if it is still there
             if data is not None:
                 return data
-            if call_files.contact_key(call) == "unknown" and call.get("status") == "done":
-                return call_files.append_to_log(None, call)  # not filed under anybody yet: just this one call
         return self._read(f"{self._prefix(user_id)}call-log.xlsx.enc")
 
     def save_file(self, user_id: str, call_id: str, kind: str, data: bytes) -> None:
@@ -557,11 +546,7 @@ class CallAgent:
                 call["insights"] = found
                 call["quote"] = {"needed": q["needed"], "items": q["items"], "notes": q["notes"], "status": ""} if (q["needed"] or q["items"]) else {}
 
-            await self._stage(call, "Making the Word and PowerPoint files and updating your Excel")
-            # Word and PowerPoint are new for every call; the Excel is ONE file per person that every call adds rows to.
-            for kind, build in (("docx", call_files.build_docx), ("pptx", call_files.build_pptx)):
-                await asyncio.to_thread(self.store.save_file, call["user"], call["id"], kind, await asyncio.to_thread(build, call))
-            await asyncio.to_thread(self.store.append_to_log, call["user"], call)
+            # Word, PowerPoint and Excel are not saved on the server: they are made the moment the phone asks for them (doc_files.build, CallStore.get_log)
             if call_files.contact_key(call) == "unknown":  # nobody to file it under: offer the likely people, one tap
                 call["suggest"] = await asyncio.to_thread(self.store.suggest_for, call["user"], call)
 

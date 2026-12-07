@@ -125,6 +125,18 @@ def test_a_call_becomes_notes_files_and_a_whatsapp_message(world):
     assert client.get(f"/api/app/calls/{call['id']}/file/pptx", headers=h).content[:2] == b"PK"
 
 
+def test_the_server_keeps_only_the_notes_never_the_word_powerpoint_or_excel_files(world):
+    client, _, _ = world
+    h = sign_up(client)
+    r = client.post("/api/app/calls", headers=h, files=audio(), data={"contact_name": "Ravi", "phone": "98765 43210", "started_at": "2026-11-28T10:00:00"})
+    call = wait_done(client, h, r.json()["id"])
+    keys = client.app.state.calls.store._storage.keys("calls/")
+    assert keys and all(k.endswith(".json.enc") for k in keys), keys  # the notes only: no .docx, .pptx or .xlsx is saved
+    for kind in ("xlsx", "docx", "pptx"):  # and every file is still made, when the phone asks for it
+        assert client.get(f"/api/app/calls/{call['id']}/file/{kind}", headers=h).content[:2] == b"PK"
+    assert [k for k in client.app.state.calls.store._storage.keys("calls/") if not k.endswith(".json.enc")] == []  # asking for them saved nothing
+
+
 def test_every_call_adds_rows_to_the_same_excel_but_gets_its_own_word_and_powerpoint(world):
     client, _, _ = world
     h = sign_up(client)
@@ -319,9 +331,9 @@ def test_listing_many_calls_uses_one_storage_read():
             Counting.gets += 1
             return super().get(key)
 
-        def items(self, prefix):
+        def items(self, prefix, suffix=""):
             Counting.items_calls += 1
-            return super().items(prefix)
+            return super().items(prefix, suffix)
 
     store = CallStore(Counting(tempfile.mkdtemp()), "secret")
     agent = CallAgent(None, "haiku", store, None)

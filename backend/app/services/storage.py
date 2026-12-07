@@ -55,9 +55,11 @@ class FileStorage:
             return []
         return [f.relative_to(self.dir).as_posix() for f in base.rglob("*") if f.is_file() and not f.name.endswith(".tmp")]
 
-    def items(self, prefix: str) -> list[tuple[str, bytes]]:
+    def items(self, prefix: str, suffix: str = "") -> list[tuple[str, bytes]]:
         out = []
         for k in self.keys(prefix):
+            if suffix and not k.endswith(suffix):
+                continue
             data = self.get(k)
             if data is not None:
                 out.append((k, data))
@@ -129,10 +131,13 @@ class PgStorage:
         like = self._like(prefix)
         return self._run(lambda c: [r[0] for r in c.execute("SELECT key FROM app_blobs WHERE key LIKE %s ORDER BY key", (like,)).fetchall()])
 
-    def items(self, prefix: str) -> list[tuple[str, bytes]]:
-        """Every key and value under a prefix in ONE query (listing calls used to cost one round trip per call)."""
+    def items(self, prefix: str, suffix: str = "") -> list[tuple[str, bytes]]:
+        """Every key and value under a prefix in ONE query (listing calls used to cost one round trip per call). With a suffix only those keys are
+        sent over the network: the other kinds of data under the same prefix are never downloaded (they were most of the traffic)."""
         like = self._like(prefix)
-        return self._run(lambda c: [(r[0], bytes(r[1])) for r in c.execute("SELECT key, data FROM app_blobs WHERE key LIKE %s ORDER BY key", (like,)).fetchall()])
+        end = self._like(suffix)[:-1] if suffix else ""  # the suffix escaped, without the trailing % that _like adds
+        return self._run(lambda c: [(r[0], bytes(r[1])) for r in c.execute(
+            "SELECT key, data FROM app_blobs WHERE key LIKE %s AND key LIKE %s ORDER BY key", (like, "%" + end if suffix else "%")).fetchall()])
 
     def prune(self, prefix: str, older_than: float) -> int:
         like = self._like(prefix)
