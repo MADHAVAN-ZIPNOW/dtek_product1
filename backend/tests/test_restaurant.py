@@ -474,3 +474,13 @@ def test_the_default_bill_is_still_the_indian_one_with_cgst_and_sgst(world):
     order = world.get("/api/app/restaurant/state", headers=h).json()["open"][0]
     text = world.post(f"/api/app/restaurant/orders/{order['id']}/bill", headers=h).json()["text"]
     assert "CGST 2.5%" in text and "SGST 2.5%" in text and "Rs 105" in text
+
+
+def test_a_different_dish_word_is_never_matched_to_the_nearest_dish():
+    """'chicken fry' must not become 'chicken curry'; a different spelling of the same dish still matches."""
+    menu = [{"name": "Kothu Parotta (Veg)", "price": 110}, {"name": "Chicken Curry (Home Style)", "price": 220}, {"name": "Mutton Curry", "price": 320}]
+    assert rs.find_item(menu, "Kothu Barotta")["name"] == "Kothu Parotta (Veg)"
+    assert rs.find_item(menu, "chicken curry")["name"] == "Chicken Curry (Home Style)"
+    assert rs.find_item(menu, "Chicken Fry") is None
+    assert rs.find_item(menu, "mutton fry") is None
+    assert rs.spoken_for("Mutton Curry", "Kothu Barotta, Chicken Fry, Mutton Fry") == "Mutton Fry"

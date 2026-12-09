@@ -130,7 +130,31 @@ def find_item(menu: list[dict[str, Any]], text: str, cutoff: float = 0.74) -> di
     if t in keys:
         return keys[t]
     close = difflib.get_close_matches(t, list(keys), n=1, cutoff=cutoff)
-    return keys[close[0]] if close else None
+    if not close:
+        return None
+    return keys[close[0]] if words_covered(t, close[0]) else None  # "chicken fry" must never become "chicken curry"
+
+
+def _word_in(word: str, pool: list[str]) -> bool:
+    return any(word == p or difflib.SequenceMatcher(None, word, p).ratio() >= 0.8 for p in pool)
+
+
+def words_covered(spoken: str, menu_name: str) -> bool:
+    """True when every real word of the spoken name has a close match in the menu name (different spelling is fine, a different dish word is not)."""
+    pool = norm(re.sub(r"\([^)]*\)", " ", menu_name)).split()
+    return all(_word_in(w, pool) for w in norm(spoken).split() if len(w) >= 3 and not w.isdigit() and w not in FILLER and w not in ("one", "two", "six", "ten"))
+
+
+def spoken_for(menu_name: str, heard: str) -> str | None:
+    """The part of what was said that the dish came from (so a wrong guess by the model can be shown as what the waiter really said)."""
+    best, best_score = None, 0.0
+    for seg in re.split(r"\s*(?:,|;|and|&|plus)\s*", heard or "", flags=re.I):
+        words = [w for w in norm(seg).split() if w not in FILLER and w not in NUMBER_WORDS and not w.isdigit()]
+        pool = norm(re.sub(r"\([^)]*\)", " ", menu_name)).split()
+        score = sum(1 for w in words if _word_in(w, pool))
+        if words and score > best_score:
+            best, best_score = " ".join(words), score
+    return best.title()[:80] if best else None
 
 
 # ------------------------------------------------------------------ the owner's Excel online (OneDrive, SharePoint, Google Sheets)
@@ -701,7 +725,7 @@ OPS_SYSTEM = """You are the order-taking brain of a restaurant waiter's phone. T
 
 RULES
 - The waiter names a table with a number: "table 5", "table no 12", "டேபிள் 3". Put it in "table".
-- Customers order food and drinks with a quantity: "two butter naan", "oru paneer tikka", "ரெண்டு தோசை". Put each in "add" with "qty" (1 when no number is said). Use the EXACT menu name when one fits; otherwise write what was said.
+- Customers order food and drinks with a quantity: "two butter naan", "oru paneer tikka", "ரெண்டு தோசை". Put each in "add" with "qty" (1 when no number is said). Use the EXACT menu name only when the dish said is that dish. A different dish is NOT a fit: "chicken fry" is not "chicken curry", "mutton fry" is not "mutton curry". If no dish on the menu is the one said, write the dish exactly as it was said.
 - A change to an order ("cancel one naan", "make it three", "no onion in that dosa") goes in "remove", "set" (exact new quantity) or the item's "note".
 - A dish heard wrongly ("change roll to grill", "not the roll, the grill", "last one is wrong, tandoori chicken") goes in "replace": {{"from": the wrong dish as it is on the order ("" = the last one added), "to": the right dish}}.
 - "bill", "bill please", "that's all", "பில்" -> "bill": true.
@@ -853,9 +877,42 @@ class RestaurantAgent:
             disallowed_tools=["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch", "NotebookEdit", "Task", "TodoWrite"],
         )
 
+    async def _stt_gemini(self, wav: bytes, menu: list[dict[str, Any]]) -> str | None:
+        """Gemini reads the piece of audio (it copes well with noisy rooms and Tamil-English mixing). "" = no clear speech, None = Gemini could not be used (Groq is tried next)."""
+        key = os.getenv("GEMINI_API_KEY", "").strip()
+        if not key or os.getenv("RESTAURANT_STT", "").strip().lower() == "groq":
+            return None
+        model = os.getenv("RESTAURANT_GEMINI_MODEL", "gemini-3.5-transcribe").strip() or "gemini-3.5-transcribe"
+        dishes = ", ".join(i["name"] for i in menu[:80])[:1500]
+        prompt = ("This is a short recording from a waiter's phone in a noisy restaurant. The waiter and customers speak English, Tamil or a mix. "
+                  "Write down only what is said about an order, a table number or the bill, in the words spoken. Write dish names in English letters. "
+                  "Ignore music, kitchen noise, other tables and chatter you cannot make out clearly. Never invent words. "
+                  "Answer with the words only, nothing else. If there is no clear order talk, answer exactly: NONE. Dishes on this menu: " + dishes)
+        body = {"contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(wav).decode()}}]}],
+                "generationConfig": {"temperature": 0, "maxOutputTokens": 200}}
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        try:
+            res = await self.http.post(url, headers={"x-goog-api-key": key}, json=body, timeout=30)
+        except (httpx.TimeoutException, httpx.TransportError):
+            return None
+        if res.status_code != 200:
+            logger.warning("Gemini speech step answered HTTP %s", res.status_code)
+            return None
+        try:
+            text = "".join(p.get("text", "") for p in res.json()["candidates"][0]["content"]["parts"]).strip()
+        except (KeyError, IndexError, ValueError, TypeError):
+            return ""  # nothing was heard
+        text = text.strip(" \"'`")
+        if not text or text.upper().rstrip(".") == "NONE" or norm(text) in NOT_SPEECH or len(norm(text).split()) < 2 and not re.search(r"\d|table|bill", text, re.I):
+            return ""
+        return text[:600]
+
     async def _stt(self, wav: bytes, menu: list[dict[str, Any]]) -> str:
         """One short piece of audio to words. Returns "" for silence, noise and the phrases Whisper invents on quiet audio."""
         from . import speech_groq
+        heard = await self._stt_gemini(wav, menu)
+        if heard is not None:
+            return heard
         key = speech_groq.api_key()
         if not key:
             raise RestaurantError("GROQ_API_KEY is not set on the server, so voice cannot be read.", 503)
@@ -922,9 +979,17 @@ class RestaurantAgent:
             answer = await self.claude.run_custom(f"What was just said: {text}", self._options(system), timeout=60)  # the backup: slower, but works when Groq does not answer
         m = re.search(r"\{.*\}", answer, re.S)
         try:
-            return clean_ops(json.loads(m.group(0)) if m else {})
+            ops = clean_ops(json.loads(m.group(0)) if m else {})
         except ValueError:
             return {}
+        for a in ops.get("add") or []:  # the model may pick the nearest dish; a dish whose words were not said is shown as said, not guessed
+            it = find_item(menu, a["item"], cutoff=0.99)
+            heard = norm(text).split()
+            if it is not None and not all(_word_in(w, heard) for w in norm(re.sub(r"\([^)]*\)", " ", it["name"])).split() if len(w) >= 3):
+                heard_as = spoken_for(it["name"], text)
+                if heard_as and find_item(menu, heard_as) is None:
+                    a["item"] = heard_as
+        return ops
 
     def _note(self, user_id: str, text: str, changes: list[str], status: str) -> dict[str, Any]:
         entry = {"text": text[:200], "changes": list(changes), "status": status, "at": time.time()}
