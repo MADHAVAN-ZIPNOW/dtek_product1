@@ -25,7 +25,7 @@ import httpx
 from claude_agent_sdk import ClaudeAgentOptions
 from cryptography.fernet import Fernet, InvalidToken
 
-from . import call_files, insights, meeting_log, speech_groq
+from . import call_files, candidate_sheet, insights, meeting_log, speech_groq
 from .speech_azure import extract_audio, find_ffmpeg
 
 logger = logging.getLogger("pr_assistant.calls")
@@ -467,6 +467,8 @@ class CallAgent:
             if who:
                 call["contact_name"] = who["name"][:80] or call["contact_name"]
                 call["phone"] = who["phone"][:30]
+        if candidate_sheet.enabled_for(user.get("email")):  # the WeCare4U candidate sheet: one login only, every other login is untouched
+            call["candidate_sheet"] = True
         self.store.save(call)
         return call
 
@@ -527,11 +529,20 @@ class CallAgent:
                     logger.warning("Insights step failed: %s", type(exc).__name__)
                     return None
 
+            async def found_candidate() -> dict[str, Any] | None:
+                if not call.get("candidate_sheet"):
+                    return None
+                try:
+                    return await candidate_sheet.extract(self.think, call)
+                except Exception as exc:  # noqa: BLE001 - the notes are still made without it
+                    logger.warning("Candidate step failed: %s", type(exc).__name__)
+                    return None
+
             # the rows, the summary and the insights each need only the transcript, so they run together: the call is ready after the slowest one, not after the sum of all three
-            rows, answer, found = await asyncio.gather(
+            rows, answer, found, candidate = await asyncio.gather(
                 meeting_log.analyze(self.claude, self._options(meeting_log.SYSTEM), speaker_lines, call["started_at"][:10], [], allow_empty=True, hint=language_hint(transcript) + VOICE_HINT.get(call.get("source"), "")),
                 self.claude.run_custom(summary_prompt, self._options("You write short, accurate call notes. Answer with one JSON object only."), timeout=180),
-                found_insights(), return_exceptions=True)
+                found_insights(), found_candidate(), return_exceptions=True)
             for failed in (rows, answer):
                 if isinstance(failed, BaseException):
                     raise failed
@@ -540,6 +551,10 @@ class CallAgent:
             call["title"] = str(data.get("title") or "Phone call")[:120]
             call["summary"] = str(data.get("summary") or "")[:2000]
             call["whatsapp"] = str(data.get("whatsapp") or "")[:900]
+            if isinstance(candidate, dict):  # what earlier calls with the same person already told is kept, so the category uses everything known
+                earlier = await asyncio.to_thread(self.store.all_calls, call["user"])
+                key = call_files.contact_key(call)
+                call["candidate"] = candidate_sheet.merge(candidate, [c["candidate"] for c in earlier if c.get("candidate") and c["id"] != call["id"] and call_files.contact_key(c) == key])
             if isinstance(found, dict):
                 q = found.pop("quote")
                 call["promises"], call["fields"] = found.pop("promises"), found.pop("fields")
@@ -553,6 +568,8 @@ class CallAgent:
             await self._stage(call, "Saving your notes")
             call["status"], call["stage"] = "done", "Ready"
             asyncio.create_task(self.deliver(call, "call.done"))  # the owner's webhook (Google Sheets, a CRM), if one is set
+            if call.get("candidate"):
+                asyncio.create_task(self.deliver_candidate(call))  # the WeCare4U candidate sheet
 
     async def think(self, system: str, user: str, timeout: int = 90) -> str:
         """One AI answer as text (JSON when asked in the prompt): a fast Groq text model first, Claude as the backup."""
@@ -591,6 +608,28 @@ class CallAgent:
             return {"ok": False, "detail": "The address did not answer."}
         ok = res.status_code < 400  # Google Apps Script answers a POST with a redirect (302) after it has run: that counts as delivered
         return {"ok": ok, "status": res.status_code, "detail": "Delivered." if ok else f"The address answered with error {res.status_code}."}
+
+    async def deliver_candidate(self, call: dict[str, Any]) -> dict[str, Any]:
+        """Sends this call's candidate row to the WeCare4U Google Sheet script. Best effort: it never affects the call; the answer is kept on the call (call["sheet"])."""
+        url, token = candidate_sheet.sheet_url(), candidate_sheet.sheet_token()
+        if not url or not token:
+            result = {"ok": False, "detail": "The sheet is not connected yet."}
+        elif not candidate_sheet.url_ok(url):
+            result = {"ok": False, "detail": "The sheet address is not a Google Apps Script address."}
+        else:
+            try:
+                body = {**candidate_sheet.payload(call, call["candidate"]), "token": token}
+                res = await self.http.post(url, json=body, headers={"User-Agent": "Talkwise"}, timeout=30, follow_redirects=False)
+                if res.status_code in (301, 302, 303, 307, 308) and candidate_sheet.url_ok(res.headers.get("location", "")):
+                    res = await self.http.get(res.headers["location"], headers={"User-Agent": "Talkwise"}, timeout=30, follow_redirects=False)  # Apps Script answers a POST with a redirect to the result
+                data = res.json() if res.status_code == 200 else {}
+                result = {"ok": bool(data.get("ok")), "detail": str(data.get("detail") or ("Delivered." if data.get("ok") else f"The sheet answered HTTP {res.status_code}."))[:200], "row": data.get("row") or 0}
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Candidate sheet failed: %s", type(exc).__name__)
+                result = {"ok": False, "detail": "The sheet did not answer."}
+        call["sheet"] = {**result, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        await asyncio.to_thread(self.store.save, call)
+        return result
 
     def _notes(self, user_id: str, question: str) -> str:
         """The person's own past calls as plain notes. Calls whose words match the question also include what was said."""

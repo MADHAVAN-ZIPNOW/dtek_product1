@@ -1,0 +1,155 @@
+"""The WeCare4U candidate sheet: one login only; the AI reads the call into the sheet's columns, a plain rule rates green / yellow / red, the row goes to the sheet script."""
+import json
+import time
+
+import pytest
+
+from app.services import candidate_sheet as cs
+from tests.test_pro import FakeClaude, make_call, sign_up, world  # noqa: F401 - `world` is a fixture
+
+WECARE = "info.wecare4u.in@gmail.com"
+
+
+def cand(**kw):
+    """A candidate that fits everything: part-time Care Assistant, all Chennai, flexible, ready, reasonable salary, age 25."""
+    base = {"name": "Asha", "age": 25, "mobile": "9876543210", "roles": ["care_assistant"], "work": ["part_time", "full_time"], "first_priority": "part_time",
+            "chennai": "all", "hours": "flexible", "food_accommodation": "none", "joining": "ready", "salary_min": 20000, "salary_max": 20000, "salary_unit": "month",
+            "no_salary_demand": False, "experience_years": 2.0}
+    base.update(kw)
+    return base
+
+
+def test_only_the_wecare_login_is_enabled(monkeypatch):
+    monkeypatch.delenv("CANDIDATE_SHEET_USERS", raising=False)
+    assert cs.enabled_for(WECARE) and cs.enabled_for("  INFO.WeCare4U.in@gmail.com ")
+    assert not cs.enabled_for("owner@x.com") and not cs.enabled_for("") and not cs.enabled_for(None)
+
+
+def test_green_part_time_is_green_and_the_best_match_gets_highest_priority():
+    e = cs.evaluate(cand())
+    assert e["category"] == "Green" and e["color"] == "green" and "Highest priority" in e["remarks"]
+    assert cs.evaluate(cand(work=["part_time"]))["category"] == "Green"            # part-time only is green too
+    assert cs.evaluate(cand(age=40, salary_min=30000, salary_max=30000))["category"] == "Green"  # 40 and Rs 30,000 are still inside green
+    assert cs.evaluate(cand(roles=["nurse"]))["category"] == "Green"
+
+
+def test_full_time_only_is_yellow():
+    e = cs.evaluate(cand(work=["full_time"], first_priority="full_time"))
+    assert e["category"] == "Yellow" and "full-time only" in e["remarks"] and e["priority"] == "Full-time First" and e["availability"] == "Full-time"
+
+
+def test_yellow_for_some_limits():
+    assert cs.evaluate(cand(age=45))["category"] == "Yellow"
+    assert cs.evaluate(cand(age=50))["category"] == "Yellow"
+    assert cs.evaluate(cand(chennai="selected"))["category"] == "Yellow"
+    assert cs.evaluate(cand(hours="specific"))["category"] == "Yellow"
+    assert cs.evaluate(cand(food_accommodation="both"))["category"] == "Yellow"
+    assert cs.evaluate(cand(joining="needs_time"))["category"] == "Yellow"
+    assert cs.evaluate(cand(salary_min=32000, salary_max=32000))["category"] == "Yellow" and cs.evaluate(cand(salary_min=32000, salary_max=32000))["salary_eval"] == "Moderate"
+    assert cs.evaluate(cand(roles=["care_taker"]))["category"] == "Yellow"
+
+
+def test_red_for_major_limits():
+    assert cs.evaluate(cand(salary_min=40000, salary_max=40000))["category"] == "Red"                       # high salary without a matching profile
+    assert cs.evaluate(cand(chennai="none"))["category"] == "Red"
+    assert cs.evaluate(cand(hours="limited"))["category"] == "Red"
+    assert cs.evaluate(cand(joining="not_ready"))["category"] == "Red"
+    assert cs.evaluate(cand(roles=["other"]))["category"] == "Red"
+    assert cs.evaluate(cand(age=55, work=["full_time"]))["category"] == "Red"                                # over 50 together with another limit
+    assert cs.evaluate(cand(age=55))["category"] == "Yellow"                                                 # age alone is only a lower priority
+
+
+def test_high_salary_is_judged_with_the_profile_before_red():
+    strong = cs.evaluate(cand(roles=["nurse"], experience_years=6.0, salary_min=38000, salary_max=38000))
+    assert strong["category"] == "Yellow" and strong["salary_eval"] == "High"
+    assert cs.evaluate(cand(roles=["care_assistant"], experience_years=1.0, salary_min=38000, salary_max=38000))["category"] == "Red"
+
+
+def test_missing_details_are_pending_never_guessed():
+    e = cs.evaluate(cand(chennai="", salary_min=0, salary_max=0))
+    assert e["category"] == "Pending Evaluation" and e["color"] == "" and "Chennai location" in e["remarks"] and "salary" in e["remarks"]
+    assert cs.evaluate(cand(roles=[], work=[]))["category"] == "Pending Evaluation"
+    assert cs.evaluate(cand(salary_min=0, salary_max=0, no_salary_demand=True))["category"] == "Green"        # "not bothered about salary" is an answer
+    e = cs.evaluate(cand(joining="pending_family"))
+    assert e["category"] == "Pending Confirmation" and e["color"] == ""
+
+
+def test_patients_and_unknown_people_are_not_evaluated():
+    assert cs.evaluate(cand(roles=["patient"]))["category"] == ""
+    assert cs.evaluate(cand(name="", mobile=""))["category"] == ""
+
+
+def test_salary_by_day_and_week_is_turned_into_a_month():
+    assert cs.monthly_salary(cand(salary_min=800, salary_max=800, salary_unit="day")) == 24000
+    assert round(cs.monthly_salary(cand(salary_min=4000, salary_max=4000, salary_unit="week"))) == 17200
+    assert cs.monthly_salary(cand(salary_min=1000, salary_max=1000, salary_unit="")) == 0  # "1000" alone: a day or a shift, not counted
+    assert cs.monthly_salary(cand(salary_min=30000, salary_max=35000, salary_unit="month")) == 32500
+
+
+def test_a_later_call_completes_an_earlier_pending_evaluation():
+    first = cs.merge(cand(chennai="", salary_min=0, salary_max=0, name="Meena"), [])
+    assert first["eval"]["category"] == "Pending Evaluation"
+    second = cs.merge({"name": "Meena", "chennai": "all", "salary_min": 15000, "salary_max": 15000, "salary_unit": "month", "roles": [], "work": [], "age": 0, "mobile": "9876543210"}, [first])
+    assert second["eval"]["category"] == "Green" and second["age"] == 25                        # role, age and the rest come from the first call
+
+
+def test_clean_uses_the_call_number_and_the_sheet_wording():
+    call = {"phone": "+91 73057 80876", "contact_name": "Renuga devi"}
+    c = cs.clean({"person": "candidate", "age": "32", "gender": "Female", "roles": ["care_assistant", "care_taker", "bogus"], "work": ["part_time", "full_time"],
+                  "chennai": "all", "hours": "weird", "joining": "ready", "salary_text": "20 - 25 K", "salary_min": 20000, "salary_max": 25000, "salary_unit": "month"}, call)
+    assert c["name"] == "Renuga devi" and c["mobile"] == "7305780876" and c["age"] == 32 and c["hours"] == ""
+    assert cs._roles_text(c["roles"]) == "Care Ass / Care Taker" and cs._work_text(c["work"]) == "Part time and Full time"
+    assert cs.clean({"gender": "Unknown", "age": 5}, {"phone": "", "contact_name": "+91 99999 11111"})["name"] == ""  # a number is not a name; a made-up age is dropped
+
+
+def test_payload_has_only_the_sheet_values():
+    call = {"id": "c1", "started_at": "2026-12-10T05:00:00+00:00", "phone": "9876543210", "contact_name": "Asha", "summary": "SECRET SUMMARY", "dialogue": [{"speaker": "x", "text": "SECRET WORDS"}]}
+    c = cs.merge(cs.clean({"name": "Asha", "age": 24, "notes": "Wants part time.", "roles": ["nurse"], "work": ["part_time"], "chennai": "all", "no_salary_demand": True}, call), [])
+    p = cs.payload(call, c)
+    assert p["date"] == "10-Dec-2026" and p["candidate"]["mobile"] == "9876543210" and p["candidate"]["age"] == 24 and p["candidate"]["role"] == "Nurse"
+    assert p["candidate"]["work_pref"] == "Part time" and p["candidate"]["category"] == "Green" and p["rating"]["color"] == "green" and p["candidate"]["age_cat"] == "40 or below"
+    assert "SECRET" not in json.dumps(p)  # no transcript and no call summary leave the server
+
+
+def test_only_google_script_addresses_are_called():
+    assert cs.url_ok("https://script.google.com/macros/s/AKfy/exec")
+    assert not cs.url_ok("http://script.google.com/macros/s/x/exec") and not cs.url_ok("https://evil.example.com/x") and not cs.url_ok("https://script.google.com.evil.com/x")
+
+
+TALK = json.dumps({"person": "candidate", "name": "Meena", "age": 24, "gender": "Female", "roles": ["care_assistant"], "work": ["part_time"], "chennai": "all",
+                   "hours": "flexible", "joining": "ready", "food_accommodation": "none", "salary_text": "15 K", "salary_min": 15000, "salary_max": 15000, "salary_unit": "month",
+                   "district": "Chennai", "location": "Koyambedu", "notes": "Looking for a part-time job."})
+
+
+def _wait(pred):
+    for _ in range(200):
+        if pred():
+            return
+        time.sleep(0.05)
+    raise AssertionError("timed out")
+
+
+def test_wecare_login_call_goes_to_the_sheet_and_others_do_not(world, monkeypatch):  # noqa: F811
+    client, app, sent = world
+    monkeypatch.setenv("WECARE_SHEET_URL", "https://script.google.com/macros/s/AKfy/exec")
+    monkeypatch.setenv("WECARE_SHEET_TOKEN", "secret-token")
+    original = FakeClaude.run_custom
+
+    async def run_custom(self, prompt, options, timeout=120, sem=None):
+        if "Fill ONLY what was really said about the person" in prompt:
+            return TALK
+        return await original(self, prompt, options, timeout, sem)
+
+    monkeypatch.setattr(FakeClaude, "run_custom", run_custom)
+
+    other = sign_up(client, "owner@x.com", "Owner")
+    done = make_call(client, other, "Ravi")
+    assert "candidate" not in done and not [s for s in sent if "script.google.com" in s[0]]  # another login: nothing happens
+
+    h = sign_up(client, WECARE, "WeCare")
+    done = make_call(client, h, "Meena", "+91 90000 11111")
+    _wait(lambda: [s for s in sent if "script.google.com" in s[0]])
+    url, body = [s for s in sent if "script.google.com" in s[0]][0]
+    assert body["token"] == "secret-token" and body["candidate"]["name"] == "Meena" and body["candidate"]["mobile"] == "9000011111"
+    assert body["candidate"]["role"] == "Care Ass" and body["candidate"]["work_pref"] == "Part time" and body["rating"]["color"] == "green" and body["candidate"]["category"] == "Green"
+    _wait(lambda: (app.state.calls.store.get(app.state.users.sign_in(WECARE, "longenough1")["id"], done["id"]) or {}).get("sheet"))
