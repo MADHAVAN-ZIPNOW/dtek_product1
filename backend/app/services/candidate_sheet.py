@@ -63,7 +63,7 @@ PROMPT = """This is a phone call on {date} between the recruiter ("me", {me}) an
 
 Fill ONLY what was really said about the person. Use an empty string, empty list, 0 or null when something was not said. Answer ONE JSON object with exactly these keys:
 - "person": "candidate" (looking for work), "patient" (needs care or is asking for a service) or "other"
-- "name": the person's name in English letters, as said, or ""
+- "name": the name of the OTHER person (not the recruiter), in English letters, as said: listen for "my name is...", "this is ...", or the recruiter asking or greeting by name. Or ""
 - "age": a number, or 0
 - "gender": "Female" or "Male" only when it is clear from the conversation, otherwise ""
 - "mobile": a phone number if the person says one, otherwise ""
@@ -85,7 +85,8 @@ Fill ONLY what was really said about the person. Use an empty string, empty list
 - "district": the district in Tamil Nadu (or state or country when outside), or ""
 - "source": where they came to know about the company (for example "Instagram"), only when said, otherwise ""
 - "shift": the hours or days they can work, for example "09 PM - 07 PM", "Saturday - Sunday", or ""
-- "notes": 1 to 3 short English sentences about what is useful to know about this person (situation, availability, willingness to relocate or travel, what they prefer), or ""
+- "duty_hours": "12" if the person wants or is available for a 12-hour duty, "24" for a 24-hour (live-in / full day and night) duty, "both" if they said either is fine, "" if not said
+- "notes": a clear record of who said what, 2 to 6 short lines separated by \n. Each line starts with "Candidate:" (what the other person said or answered) or "Recruiter:" (what the recruiter asked, offered or promised). Plain English, only what was really said, no guessing
 
 LANGUAGE: every value is in English letters (names too). Numbers as digits.
 
@@ -146,7 +147,8 @@ def clean(raw: dict[str, Any], call: dict[str, Any]) -> dict[str, Any]:
         "food_accommodation": _one(raw, "food_accommodation", ("none", "food", "accommodation", "both")),
         "joining": _one(raw, "joining", ("ready", "needs_time", "not_ready", "pending_family")),
         "location": _s(raw.get("location"), 60), "district": _s(raw.get("district"), 40), "source": _s(raw.get("source"), 30), "shift": _s(raw.get("shift"), 60),
-        "notes": _s(raw.get("notes"), 500),
+        "duty_hours": _one(raw, "duty_hours", ("12", "24", "both")),
+        "notes": "\n".join(_s(x, 220) for x in str(raw.get("notes") or "").splitlines() if x.strip())[:900],
     }
     return cand
 
@@ -307,14 +309,17 @@ async def extract(think: Think, call: dict[str, Any]) -> dict[str, Any] | None:
     return cand
 
 
+DUTY_TEXT = {"12": "12 Hours", "24": "24 Hours", "both": "12 / 24 Hours"}
+
+
 def payload(call: dict[str, Any], cand: dict[str, Any]) -> dict[str, Any]:
-    """What the Apps Script receives: the sheet values and the evaluation. No transcript, no summary of the call."""
+    """What the Apps Script receives: the sheet columns, one new column (duty hours) and the colour with its reason. No transcript, no call summary.
+    The evaluation columns of 1.0.50 are gone: the category only shows as the colour of the name cell (the reason is its cell note)."""
     dt = call_files.local_dt(call)
     ev = cand.get("eval") or evaluate(cand)
     return {"callId": call.get("id", ""), "date": dt.strftime("%d-%b-%Y") if dt else "", "candidate": {
         "name": cand["name"], "age": cand["age"] or "", "mobile": cand["mobile"], "qualification": cand["qualification"], "experience": cand["experience"],
         "salary": cand["salary_text"], "role": cand.get("role_text", ""), "location": cand["location"], "district": cand["district"], "source": cand["source"],
         "work_pref": _work_text(cand.get("work") or []), "notes": cand["notes"], "shift": cand["shift"], "gender": cand["gender"],
-        "age_cat": ev["age_cat"], "availability": ev["availability"], "priority": ev["priority"], "salary_eval": ev["salary_eval"], "chennai": ev["chennai"],
-        "hours": ev["hours"], "food": ev["food"], "joining": ev["joining"], "category": ev["category"], "remarks": ev["remarks"]},
+        "duty": DUTY_TEXT.get(cand.get("duty_hours") or "", "")},
         "rating": {"color": ev["color"], "reasons": [ev["remarks"]] if ev["remarks"] else []}}

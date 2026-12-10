@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
 
 from ..config import Settings, get_settings
-from ..services import call_files, doc_files
+from ..services import call_files, candidate_sheet, doc_files
 from ..services.app_users import AccountError
 from ..services.call_agent import EXTRA_KINDS, FILE_KINDS, TONES
 from ..services.rate_limit import RateLimiter
@@ -429,9 +429,9 @@ async def delete_call(call_id: str, request: Request, user: User) -> Response:
 
 
 # ---------- app updates: the phone asks "is there a newer version?" and downloads it from here ----------
-def _version() -> dict:
+def _version(name: str = "version.json") -> dict:
     try:
-        v = json.loads((DOWNLOADS / "version.json").read_text(encoding="utf8"))
+        v = json.loads((DOWNLOADS / name).read_text(encoding="utf8"))
     except (OSError, ValueError):
         v = {}
     return {"versionCode": int(v.get("versionCode", 0)), "versionName": str(v.get("versionName", "")), "notes": str(v.get("notes", "")),
@@ -440,11 +440,30 @@ def _version() -> dict:
 
 @router.get("/version")
 async def latest_version(request: Request) -> dict:
-    """The newest app version available. The app compares versionCode with its own and offers the update."""
+    """The newest app version available. The app compares versionCode with its own and offers the update.
+    A version made for one login only (version-wecare.json + DTEK-wecare.apk, the WeCare4U candidate sheet) is offered to that login alone; everyone else sees the normal version."""
+    token = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    user = await asyncio.to_thread(request.app.state.users.verify, token) if token else None
+    base = str(request.base_url).rstrip("/")
+    if user and candidate_sheet.enabled_for(user.get("email")) and (DOWNLOADS / "DTEK-wecare.apk").is_file():
+        v = _version("version-wecare.json")
+        if v["versionCode"] > 0:
+            v["url"] = base + "/download/DTEK-wecare.apk"
+            v["available"] = True
+            return v
     v = _version()
-    v["url"] = str(request.base_url).rstrip("/") + "/download/DTEK.apk?src=app"  # the app's own update: counted as an update, not a new download
+    v["url"] = base + "/download/DTEK.apk?src=app"  # the app's own update: counted as an update, not a new download
     v["available"] = (DOWNLOADS / "DTEK.apk").is_file() and v["versionCode"] > 0
     return v
+
+
+@public.get("/download/DTEK-wecare.apk", include_in_schema=False)
+async def download_wecare_apk() -> FileResponse:
+    """The login-only version. It is not linked anywhere; only /api/app/version offers it, and only to that login."""
+    f = DOWNLOADS / "DTEK-wecare.apk"
+    if not f.is_file():
+        raise HTTPException(status_code=404, detail="Not published.")
+    return FileResponse(f, media_type="application/vnd.android.package-archive", filename="DTEK.apk")
 
 
 @public.get("/download/DTEK.apk")
@@ -455,11 +474,7 @@ async def download_apk(request: Request, src: str = "") -> FileResponse:
     rng = request.headers.get("range", "")
     stats = getattr(request.app.state, "stats", None)
     if stats is not None and (not rng or rng.startswith("bytes=0-")):  # count a download once, not every resumed piece
-        try:
-            version = str(json.loads((DOWNLOADS / "version.json").read_text(encoding="utf8")).get("versionName", ""))
-        except (OSError, ValueError):
-            version = ""
-        await asyncio.to_thread(stats.download, version, src == "app")
+        await asyncio.to_thread(stats.download, _version()["versionName"], src == "app")
     return FileResponse(f, media_type="application/vnd.android.package-archive", filename="DTEK.apk")
 
 

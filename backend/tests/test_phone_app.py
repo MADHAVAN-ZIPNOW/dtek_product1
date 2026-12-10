@@ -553,3 +553,19 @@ def test_one_persons_excel_is_in_time_order_with_each_conversation_shaded_and_no
     assert [ws.cell(i, 14).value for i in range(2, 6)] == ["Phone call", "Phone call", "WhatsApp audio", "WhatsApp audio"]
     assert ws.cell(2, 5).fill.fill_type is None and ws.cell(4, 5).fill.fill_type == "solid"  # the next conversation has its own shade
     assert [wb["Conversation"].cell(i, 6).value for i in (2, 3)] == ["early words", "late words"]
+
+
+def test_only_the_candidate_sheet_login_is_offered_its_own_version(world, tmp_path, monkeypatch):
+    client, _, _ = world
+    (tmp_path / "version.json").write_text('{"versionCode": 50, "versionName": "1.0.49"}')
+    (tmp_path / "version-wecare.json").write_text('{"versionCode": 51, "versionName": "1.0.50"}')
+    (tmp_path / "DTEK.apk").write_bytes(b"public")
+    (tmp_path / "DTEK-wecare.apk").write_bytes(b"special")
+    monkeypatch.setattr(app_routes, "DOWNLOADS", tmp_path)
+    monkeypatch.setenv("CANDIDATE_SHEET_USERS", "wecare@x.com")
+    other, wecare = sign_up(client, "o@x.com"), sign_up(client, "wecare@x.com", "We")
+    assert client.get("/api/app/version").json()["versionName"] == "1.0.49"
+    assert client.get("/api/app/version", headers=other).json()["versionName"] == "1.0.49"
+    v = client.get("/api/app/version", headers=wecare).json()
+    assert v["versionName"] == "1.0.50" and v["available"] is True and v["url"].endswith("/download/DTEK-wecare.apk")
+    assert client.get("/download/DTEK.apk").content == b"public"

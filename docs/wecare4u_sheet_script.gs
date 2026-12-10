@@ -5,9 +5,9 @@
  *  - finds the candidate already in the sheet (by mobile number; by exact name only when the call had no mobile and exactly one row has that name)
  *    and fills ONLY EMPTY cells of that row. A cell that already has a value is never changed.
  *  - otherwise adds the candidate in the first row below the last candidate (name or mobile), in the same banded colours as the rows above.
- *  - adds the evaluation columns (Age Category ... Evaluation Remarks) at the right of the table the first time, if they are not there yet.
- *    The only cells it may replace are Overall Category / Evaluation Remarks that it wrote itself as "Pending ..." when the missing details arrive.
+ *  - adds ONE column at the right the first time: Duty Hours (12 / 24), the job length the candidate asked for. Nothing else is added.
  *  - colours the Candidate Name cell green / yellow / red (and puts the reason in a cell note). Only on a new row, or on an existing row whose name cell has no colour yet.
+ *    Yellow has black letters; green and red have white letters (as the sheet's own green rows).
  *  - S.No is filled only when empty. The Date is written only when it differs from the date above (the way the sheet is kept today).
  *  - the same call is never written twice.
  *
@@ -21,16 +21,21 @@ var COLUMN_PATTERNS = {            // payload key -> a pattern for the header te
   name: /candidate name/i, age: /^age$/i, mobile: /mobile/i, qualification: /qualification/i, experience: /experience/i,
   salary: /expected salary/i, role: /preferred job role/i, location: /current location/i, district: /district/i, source: /^source$/i,
   work_pref: /work preference/i, notes: /remarks \/ notes/i, shift: /preferred shift/i, gender: /gender/i,
-  age_cat: /^age category$/i, availability: /^job availability$/i, priority: /^job priority$/i, salary_eval: /^salary evaluation$/i,
-  chennai: /^chennai location flexibility$/i, hours: /^working hours flexibility$/i, food: /^food & accommodation requirement$/i,
-  joining: /^joining availability$/i, category: /^overall category$/i, remarks: /^evaluation remarks$/i
+  duty: /duty hours/i
 };
-var NEW_COLUMNS = [                // the evaluation columns, in this order, added at the right when missing: [payload key, header text, width]
-  ['age_cat', 'Age Category', 14], ['availability', 'Job Availability', 16], ['priority', 'Job Priority', 16], ['salary_eval', 'Salary Evaluation', 16],
-  ['chennai', 'Chennai Location Flexibility', 22], ['hours', 'Working Hours Flexibility', 22], ['food', 'Food & Accommodation Requirement', 28],
-  ['joining', 'Joining Availability', 18], ['category', 'Overall Category', 18], ['remarks', 'Evaluation Remarks', 70]
+var NEW_COLUMNS = [                // the ONE column added at the right when missing: [payload key, header text, width]
+  ['duty', 'Duty Hours (12 / 24)', 20]
 ];
-var REPLACEABLE = { category: true, remarks: true };   // may be replaced while they still say "Pending ..."
+var OLD_EVALUATION_HEADERS = /^(age category|job availability|job priority|salary evaluation|chennai location flexibility|working hours flexibility|food & accommodation requirement|joining availability|overall category|evaluation remarks)$/i;
+
+/** Run once by hand (Run > removeEvaluationColumns) to delete the evaluation columns that version 1.0.50 added. It touches only columns with exactly those headers. */
+function removeEvaluationColumns() {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME) || SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
+  var head = 0, top = sh.getRange(1, 1, 10, Math.max(1, sh.getLastColumn())).getValues();
+  for (var r = 0; r < top.length && !head; r++) for (var k = 0; k < top[r].length; k++) if (/candidate name/i.test(String(top[r][k]))) { head = r + 1; break; }
+  if (!head) return;
+  for (var c = sh.getLastColumn(); c >= 1; c--) if (OLD_EVALUATION_HEADERS.test(String(top[head - 1][c - 1]).trim())) sh.deleteColumn(c);
+}
 
 
 function doGet() { return out_({ ok: true, detail: 'WeCare4U sheet script is running.' }); }
@@ -75,7 +80,7 @@ function write_(body) {
     for (var i = 0; i < headers.length; i++) if (COLUMN_PATTERNS[key].test(String(headers[i]).trim())) { cols[key] = i + 1; break; }
   });
   if (!cols.name || !cols.mobile) return { ok: false, detail: 'Name or Mobile column not found.', row: 0 };
-  // the evaluation columns: added to the right of the last header, once, in the same look as the header next to them
+  // the duty column: added to the right of the last header, once, in the same look as the header next to them
   var lastHead = 0;
   for (var h = 0; h < headers.length; h++) if (!blank_(headers[h])) lastHead = h + 1;
   NEW_COLUMNS.forEach(function (nc) {
@@ -115,14 +120,12 @@ function write_(body) {
 
   // 3) fill only the empty cells
   var changed = 0;
-  var wasPending = !isNew && /^pending/i.test(String(sh.getRange(row, cols.category).getValue()).trim());  // read before anything is written
   Object.keys(cols).forEach(function (key) {
     var v = c[key];
     if (blank_(v)) return;
     var cell = sh.getRange(row, cols[key]);
     var cur = String(cell.getValue()).trim();
-    var pending = REPLACEABLE[key] && wasPending;
-    if (cur !== '' && !pending) return;                  // never change what is already there (except a "Pending ..." category and its remarks)
+    if (cur !== '') return;                              // never change what is already there
     cell.setValue(key === 'mobile' ? Number(digits_(v) || v) : v);
     changed++;
   });

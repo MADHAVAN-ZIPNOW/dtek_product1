@@ -107,7 +107,7 @@ def test_payload_has_only_the_sheet_values():
     c = cs.merge(cs.clean({"name": "Asha", "age": 24, "notes": "Wants part time.", "roles": ["nurse"], "work": ["part_time"], "chennai": "all", "no_salary_demand": True}, call), [])
     p = cs.payload(call, c)
     assert p["date"] == "10-Dec-2026" and p["candidate"]["mobile"] == "9876543210" and p["candidate"]["age"] == 24 and p["candidate"]["role"] == "Nurse"
-    assert p["candidate"]["work_pref"] == "Part time" and p["candidate"]["category"] == "Green" and p["rating"]["color"] == "green" and p["candidate"]["age_cat"] == "40 or below"
+    assert p["candidate"]["work_pref"] == "Part time" and p["rating"]["color"] == "green" and "category" not in p["candidate"] and "age_cat" not in p["candidate"] and p["candidate"]["duty"] == ""
     assert "SECRET" not in json.dumps(p)  # no transcript and no call summary leave the server
 
 
@@ -151,5 +151,12 @@ def test_wecare_login_call_goes_to_the_sheet_and_others_do_not(world, monkeypatc
     _wait(lambda: [s for s in sent if "script.google.com" in s[0]])
     url, body = [s for s in sent if "script.google.com" in s[0]][0]
     assert body["token"] == "secret-token" and body["candidate"]["name"] == "Meena" and body["candidate"]["mobile"] == "9000011111"
-    assert body["candidate"]["role"] == "Care Ass" and body["candidate"]["work_pref"] == "Part time" and body["rating"]["color"] == "green" and body["candidate"]["category"] == "Green"
+    assert body["candidate"]["role"] == "Care Ass" and body["candidate"]["work_pref"] == "Part time" and body["rating"]["color"] == "green" and "category" not in body["candidate"]
     _wait(lambda: (app.state.calls.store.get(app.state.users.sign_in(WECARE, "longenough1")["id"], done["id"]) or {}).get("sheet"))
+
+
+def test_duty_hours_and_notes_who_said_what():
+    c = cs.clean({"duty_hours": "24", "notes": "Candidate: I am a nurse, 5 years.\nRecruiter: Duty is 24 hours.\n\n"}, {"phone": "9000011111"})
+    assert c["duty_hours"] == "24" and c["notes"] == "Candidate: I am a nurse, 5 years.\nRecruiter: Duty is 24 hours."
+    assert cs.payload({"id": "x", "started_at": "2026-12-10T10:00:00"}, {**cand(), **c, "name": "A", "mobile": "9000011111"})["candidate"]["duty"] == "24 Hours"
+    assert cs.clean({"duty_hours": "36"}, {})["duty_hours"] == ""
