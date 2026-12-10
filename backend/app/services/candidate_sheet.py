@@ -86,9 +86,9 @@ Fill ONLY what was really said about the person. Use an empty string, empty list
 - "source": where they came to know about the company (for example "Instagram"), only when said, otherwise ""
 - "shift": the hours or days they can work, for example "09 PM - 07 PM", "Saturday - Sunday", or ""
 - "duty_hours": "12" if the person wants or is available for a 12-hour duty, "24" for a 24-hour (live-in / full day and night) duty, "both" if they said either is fine, "" if not said
-- "notes": a clear record of who said what, 2 to 6 short lines separated by \n. Each line starts with "Candidate:" (what the other person said or answered) or "Recruiter:" (what the recruiter asked, offered or promised). Plain English, only what was really said, no guessing
+- "notes": a clear record of who said what, 2 to 6 short lines separated by \n. Each line starts with "Candidate:" (what the other person said or answered) or "Recruiter:" (what the recruiter asked, offered or promised). Only what was really said, no guessing
 
-LANGUAGE: every value is in English letters (names too). Numbers as digits.
+LANGUAGE: every value is in English letters (names too), numbers as digits, EXCEPT "notes": write the notes in the language the call was spoken in. If the call was in Tamil (or mostly Tamil), write the notes in Tamil script (தமிழ்), keeping English words such as nurse, salary, part time as they are; if the call was in English, write English. Never Tanglish (Tamil written in English letters). The words "Candidate:" and "Recruiter:" always stay in English.
 
 Transcript:
 {transcript}
