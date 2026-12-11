@@ -642,6 +642,9 @@ class CallAgent:
                 logger.warning("Candidate sheet failed: %s", type(exc).__name__)
                 result = {"ok": False, "detail": "The sheet did not answer."}
         call["sheet"] = {**result, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        ev = (call.get("candidate") or {}).get("eval") or {}  # no personal text in this log line: only the outcome
+        logger.info("Candidate sheet: call %s | engine=%s | category=%s | colour=%s | sent=%s | answer=%s", call.get("id"), (call.get("read") or {}).get("engine", "?"),
+                    ev.get("category") or "-", ev.get("color") or "-", result.get("ok"), result.get("detail"))
         await asyncio.to_thread(self.store.save, call)
         return result
 

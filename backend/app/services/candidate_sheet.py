@@ -307,7 +307,13 @@ async def extract(think: Think, call: dict[str, Any]) -> dict[str, Any] | None:
         return None
     date, _ = call_files.when_text(call)
     weekday = datetime.strptime(date, "%Y-%m-%d").strftime("%A") if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) else ""
-    prompt = PROMPT.format(date=f"{date} ({weekday})", me=call.get("owner_name") or "Me", who=call.get("contact_name") or call.get("phone") or "the other person", transcript=transcript[:14000])
+    text = transcript[:14000]
+    if (call.get("read") or {}).get("engine") == "gemini":  # a second listener heard the same call: it may have caught details the first one lost in the noise
+        groq = " ".join(str(ln.get("text") or "") for ln in call.get("lines") or []).strip()
+        if groq:
+            text += ("\n\nSecond reading of the same call, by another listener (it makes more mistakes): use it ONLY to fill details the first reading missed; "
+                     "for names and numbers prefer the first reading:\n" + groq[:7000])
+    prompt = PROMPT.format(date=f"{date} ({weekday})", me=call.get("owner_name") or "Me", who=call.get("contact_name") or call.get("phone") or "the other person", transcript=text)
     cand = clean(_json(await think(SYSTEM, prompt)), call)
     cand["role_text"] = _roles_text(cand["roles"])
     cand["eval"] = evaluate(cand)

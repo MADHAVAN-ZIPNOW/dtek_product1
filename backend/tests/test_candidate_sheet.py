@@ -238,3 +238,19 @@ def test_gemini_text_far_shorter_than_the_other_listener_is_not_used(monkeypatch
     http = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=reply)))
     assert asyncio.run(sg.dialogue(http, str(mp3), "R", "C", other_chars=900)) is None     # Gemini kept 60 characters of 900: it lost the call
     assert asyncio.run(sg.dialogue(http, str(mp3), "R", "C", other_chars=90)) is not None  # about the same amount: used
+
+
+def test_the_second_reading_is_given_to_the_extraction_when_gemini_was_used():
+    import asyncio
+    seen = {}
+
+    async def think(system, prompt):
+        seen["p"] = prompt
+        return "{}"
+    call = {"started_at": "2026-12-11T10:00:00", "contact_name": "Asha", "phone": "9000011111", "read": {"engine": "gemini"},
+            "dialogue": [{"speaker": "Asha", "text": "I am a nurse"}], "lines": [{"offset": 0, "text": "mobile 9000011111 age 30 Kovilpatti"}]}
+    asyncio.run(cs.extract(think, call))
+    assert "Second reading" in seen["p"] and "Kovilpatti" in seen["p"]
+    seen.clear()
+    asyncio.run(cs.extract(think, {**call, "read": {"engine": "groq"}}))
+    assert "Second reading" not in seen["p"]
