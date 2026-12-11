@@ -22,14 +22,14 @@ import urllib.request
 from pathlib import Path
 
 SERVICE = "jarvis-calls"
-SITE = "https://jarvis-calls.onrender.com"
+SITE = "https://jarvis-calls-e6lp.onrender.com"  # new Render account since 2026-12-11 (the old one was suspended for bandwidth)
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
 
 
 def _key() -> str:
-    m = re.search(r"^RENDER_API_KEY\s*=\s*(.+)$", ENV_FILE.read_text(encoding="utf8"), re.M)  # note: the line may have spaces around "="
+    m = re.search(r"^RENDER_API_KEY2\s*=\s*(.+)$", ENV_FILE.read_text(encoding="utf8"), re.M)  # note: the line may have spaces around "="
     if not m:
-        sys.exit("RENDER_API_KEY is not in .env")
+        sys.exit("RENDER_API_KEY2 is not in .env")
     return m.group(1).strip().strip("\"'")
 
 

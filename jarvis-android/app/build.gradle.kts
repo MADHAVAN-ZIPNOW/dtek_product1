@@ -19,8 +19,8 @@ android {
         applicationId = "com.dtek.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 51
-        versionName = "1.0.50"
+        versionCode = 52
+        versionName = "1.0.51"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }  // only real phones: keeps the on-device "Hi DTEK" listener small
         buildConfigField("String", "DEFAULT_SERVER", "\"${project.findProperty("jarvisServerUrl") ?: "http://10.0.2.2:8002"}\"")
     }
@@ -40,7 +40,7 @@ android {
         release {
             isMinifyEnabled = false
             // A release build ALWAYS points at the public server (never at a PC on the local network), unless -PreleaseServerUrl=... says otherwise.
-            buildConfigField("String", "DEFAULT_SERVER", "\"${project.findProperty("releaseServerUrl") ?: "https://jarvis-calls.onrender.com"}\"")
+            buildConfigField("String", "DEFAULT_SERVER", "\"${project.findProperty("releaseServerUrl") ?: "https://jarvis-calls-e6lp.onrender.com"}\"")
             if (keystoreProps.containsKey("storeFile")) signingConfig = signingConfigs.getByName("release")
         }
     }
