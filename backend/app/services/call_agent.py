@@ -570,7 +570,7 @@ class CallAgent:
             if isinstance(candidate, dict):  # what earlier calls with the same person already told is kept, so the category uses everything known
                 earlier = await asyncio.to_thread(self.store.all_calls, call["user"])
                 key = call_files.contact_key(call)
-                call["candidate"] = candidate_sheet.merge(candidate, [c["candidate"] for c in earlier if c.get("candidate") and c["id"] != call["id"] and call_files.contact_key(c) == key])
+                call["candidate"] = candidate_sheet.merge(candidate, [c["candidate"] for c in earlier if key != "unknown" and c.get("candidate") and c["id"] != call["id"] and call_files.contact_key(c) == key])  # calls with nobody named are never one person: they must not borrow each other's details
             if isinstance(found, dict):
                 q = found.pop("quote")
                 call["promises"], call["fields"] = found.pop("promises"), found.pop("fields")
@@ -636,7 +636,7 @@ class CallAgent:
         if isinstance(found, dict):
             earlier = await asyncio.to_thread(self.store.all_calls, call["user"])
             key = call_files.contact_key(call)
-            call["candidate"] = candidate_sheet.merge(found, [c["candidate"] for c in earlier if c.get("candidate") and c["id"] != call["id"] and call_files.contact_key(c) == key])
+            call["candidate"] = candidate_sheet.merge(found, [c["candidate"] for c in earlier if key != "unknown" and c.get("candidate") and c["id"] != call["id"] and call_files.contact_key(c) == key])  # calls with nobody named are never one person: they must not borrow each other's details
         if not call.get("candidate"):
             return {"ok": False, "detail": "No candidate details were found in this call."}
         return await self.deliver_candidate(call, again=True)

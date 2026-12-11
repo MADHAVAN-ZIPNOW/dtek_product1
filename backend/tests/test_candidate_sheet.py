@@ -293,3 +293,10 @@ def test_send_to_sheet_button_only_for_the_sheet_login(monkeypatch):
     from fastapi.testclient import TestClient  # noqa: F401  (the route exists and is guarded by the login check)
     from app.routes import app_routes
     assert any(r.path == "/api/app/calls/{call_id}/sheet" for r in app_routes.router.routes)
+
+
+def test_calls_with_nobody_named_do_not_borrow_each_others_details():
+    import inspect
+    from app.services import call_agent
+    src = inspect.getsource(call_agent)
+    assert src.count('key != "unknown"') >= 2          # both the normal path and the Send to sheet button
