@@ -397,14 +397,14 @@ async def download(call_id: str, kind: str, request: Request, user: User) -> Res
 
 
 @router.post("/calls/{call_id}/sheet")
-async def send_to_sheet(call_id: str, request: Request, user: User) -> dict:
+async def send_to_sheet(call_id: str, request: Request, user: User, force: bool = False) -> dict:
     """The WeCare4U login only: writes this call to the candidate Google Sheet again (the "Send to sheet" button) and says what the sheet answered."""
     if not candidate_sheet.enabled_for(user.get("email")):
         raise HTTPException(status_code=404, detail="Not available.")
     call = await _get(request, user, call_id)
     if call["status"] != "done":
         raise HTTPException(status_code=409, detail="Wait until the notes are ready.")
-    result = await request.app.state.calls.resend_sheet(call)
+    result = await request.app.state.calls.resend_sheet(call, force)
     return {"ok": bool(result.get("ok")), "detail": result.get("detail", "")}
 
 

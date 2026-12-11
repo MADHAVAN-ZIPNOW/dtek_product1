@@ -1,1 +1,1 @@
-{"versionCode": 56, "versionName": "1.0.55", "notes": "Candidate sheet login: a Send to sheet button on each call card.", "mandatory": false}
+{"versionCode": 57, "versionName": "1.0.56", "notes": "Candidate sheet login: Write again as a new row for a call that is already in the sheet.", "mandatory": false}
