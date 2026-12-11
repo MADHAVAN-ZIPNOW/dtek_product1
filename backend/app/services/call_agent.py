@@ -17,7 +17,7 @@ import re
 import secrets
 import shutil
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -126,7 +126,7 @@ class CallStore:
 
     @staticmethod
     def _summary(c: dict[str, Any]) -> dict[str, Any]:
-        return ({k: c.get(k) for k in ("id", "title", "summary", "contact_name", "phone", "started_at", "direction", "duration", "source", "status", "stage", "error", "clarity")}
+        return ({k: c.get(k) for k in ("id", "title", "summary", "contact_name", "phone", "started_at", "direction", "duration", "source", "status", "stage", "error", "clarity", "label")}
                 | {"counts": {k: len(v) for k, v in call_files.sections(c.get("rows") or []).items()},
                    "promises_open": sum(1 for p in c.get("promises") or [] if not p.get("done")), "quote_status": (c.get("quote") or {}).get("status", "")})
 
@@ -403,6 +403,8 @@ class CallAgent:
         self.default_country = default_country
         self.running: set[str] = set()
         self.workspace = None  # the business profile store, set by the app: logo, profession, payment link, webhook (None = those extras are off)
+        self._sheet_retry: dict[str, float] = {}
+        self._sheet_busy: set[str] = set()
         self._one_at_a_time = asyncio.Semaphore(1)  # a free server can only make one call's notes at a time
 
     def _options(self, system: str) -> ClaudeAgentOptions:
@@ -457,7 +459,7 @@ class CallAgent:
         call = {
             "id": secrets.token_hex(8), "user": user["id"], "status": "processing", "stage": "Waiting to start", "error": "",
             "contact_name": str(meta.get("contact_name") or "")[:80], "phone": str(meta.get("phone") or "")[:30],
-            "direction": str(meta.get("direction") or "")[:20], "duration": int(meta.get("duration") or 0),
+            "direction": str(meta.get("direction") or "")[:20], "duration": int(meta.get("duration") or 0), "label": str(meta.get("label") or "")[:80],
             "source": (str(meta.get("source") or "").lower() if str(meta.get("source") or "").lower() in ("whatsapp", "shared") else "phone"),
             "started_at": str(meta.get("started_at") or datetime.now(timezone.utc).isoformat())[:32],
             "title": "", "summary": "", "whatsapp": "", "rows": [], "lines": [], "dialogue": [], "owner_name": str(user.get("name") or ""),
@@ -647,6 +649,29 @@ class CallAgent:
                     ev.get("category") or "-", ev.get("color") or "-", result.get("ok"), result.get("detail"))
         await asyncio.to_thread(self.store.save, call)
         return result
+
+    async def retry_sheet(self, user: dict[str, Any]) -> None:
+        """The WeCare4U login only: calls whose delivery to the sheet failed in the last 3 days (for example the sheet script was broken) are sent again, oldest first.
+        Runs at most every 10 minutes per person and stops at the first failure, so a sheet that is still broken is not hammered. The script never writes the same call twice."""
+        if not candidate_sheet.enabled_for(user.get("email")):
+            return
+        now = time.monotonic()
+        if now - self._sheet_retry.get(user["id"], -1e9) < 600 or user["id"] in self._sheet_busy:
+            return
+        self._sheet_retry[user["id"]] = now
+        self._sheet_busy.add(user["id"])
+        try:
+            since = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat(timespec="seconds")
+            failed = sorted((c for c in await asyncio.to_thread(self.store.all_calls, user["id"]) if c.get("candidate") and (c.get("sheet") or {}).get("ok") is False
+                             and (c.get("started_at") or "") >= since[:10]), key=lambda c: c.get("started_at") or "")
+            for c in failed[:20]:
+                call = await asyncio.to_thread(self.store.get, user["id"], c["id"])
+                if call is None or not (await self.deliver_candidate(call)).get("ok"):
+                    break
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Resending to the sheet failed: %s", type(exc).__name__)
+        finally:
+            self._sheet_busy.discard(user["id"])
 
     def _notes(self, user_id: str, question: str) -> str:
         """The person's own past calls as plain notes. Calls whose words match the question also include what was said."""

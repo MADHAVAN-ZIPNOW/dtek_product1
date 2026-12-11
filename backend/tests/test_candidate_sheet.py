@@ -254,3 +254,32 @@ def test_the_second_reading_is_given_to_the_extraction_when_gemini_was_used():
     seen.clear()
     asyncio.run(cs.extract(think, {**call, "read": {"engine": "groq"}}))
     assert "Second reading" not in seen["p"]
+
+
+def test_failed_deliveries_are_sent_again_for_the_wecare_login_only(tmp_path, monkeypatch):
+    import asyncio
+    from datetime import datetime, timezone
+
+    from app.services.call_agent import CallAgent, CallStore
+    from app.services.storage import FileStorage
+    monkeypatch.setenv("WECARE_SHEET_URL", "https://script.google.com/macros/s/x/exec")
+    monkeypatch.setenv("WECARE_SHEET_TOKEN", "t")
+    store = CallStore(FileStorage(tmp_path), "secret")
+    agent = CallAgent.__new__(CallAgent)
+    agent.store, agent._sheet_retry, agent._sheet_busy = store, {}, set()
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%dT10:00:00")
+    for i, ok in enumerate((False, True, False)):
+        store.save({"id": f"abcdef012345678{i}", "user": "u1", "status": "done", "started_at": today[:-8] + f"1{i}:00:00", "rows": [], "candidate": {"name": "A", "mobile": "9000011111"}, "sheet": {"ok": ok, "detail": "x"}})
+    sent = []
+
+    async def deliver(call):
+        sent.append(call["id"])
+        return {"ok": True}
+    agent.deliver_candidate = deliver
+    asyncio.run(agent.retry_sheet({"id": "u1", "email": WECARE}))
+    assert sent == ["abcdef0123456780", "abcdef0123456782"]                                   # only the failed ones, oldest first
+    sent.clear()
+    asyncio.run(agent.retry_sheet({"id": "u1", "email": WECARE}))
+    assert sent == []                                              # not again within 10 minutes
+    asyncio.run(agent.retry_sheet({"id": "u2", "email": "other@x.com"}))
+    assert sent == []                                              # another login: nothing

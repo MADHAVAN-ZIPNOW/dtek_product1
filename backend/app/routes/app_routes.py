@@ -278,6 +278,7 @@ async def upload_call(
     duration: int = Form(0),
     started_at: str = Form(""),
     source: str = Form(""),  # "whatsapp" for a WhatsApp voice message; anything else is a phone call
+    label: str = Form(""),   # the recording's file name, shown on the card while it is processed
 ) -> dict:
     """The phone sends one recorded call. Returns at once; the text, notes, files and WhatsApp message are made in the background."""
     ext = Path(audio.filename or "").suffix.lower()
@@ -307,13 +308,15 @@ async def upload_call(
     except BaseException:
         shutil.rmtree(workdir, ignore_errors=True)
         raise
-    call = await asyncio.to_thread(agent.new_call, user, {"contact_name": contact_name, "phone": phone, "direction": direction, "duration": duration, "started_at": started_at, "source": source})
+    call = await asyncio.to_thread(agent.new_call, user, {"contact_name": contact_name, "phone": phone, "direction": direction, "duration": duration, "started_at": started_at, "source": source, "label": label})
     asyncio.create_task(agent.process(call, str(path)))
     return {"id": call["id"], "status": call["status"]}
 
 
 @router.get("/calls")
 async def list_calls(request: Request, user: User) -> list[dict]:
+    if candidate_sheet.enabled_for(user.get("email")):  # the WeCare4U login: anything that could not be written to the sheet earlier is sent again (in the background)
+        asyncio.create_task(request.app.state.calls.retry_sheet(user))
     return await asyncio.to_thread(request.app.state.calls.store.list, user["id"])
 
 

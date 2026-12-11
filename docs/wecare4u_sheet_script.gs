@@ -86,6 +86,7 @@ function write_(body) {
   NEW_COLUMNS.forEach(function (nc) {
     if (cols[nc[0]]) return;
     lastHead++;
+    if (lastHead > sh.getMaxColumns()) sh.insertColumnsAfter(sh.getMaxColumns(), lastHead - sh.getMaxColumns());  // the sheet may have no spare column at the right (that was the 'coordinates outside the sheet' error)
     var hc = sh.getRange(head, lastHead);
     sh.getRange(head, lastHead - 1).copyTo(hc, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
     hc.setValue(nc[1]);
@@ -115,6 +116,7 @@ function write_(body) {
     var lastUsed = head;
     for (var n = 0; n < count; n++) if (!blank_(nameVals[n][0]) || !blank_(mobVals[n][0]) || (noteVals.length && !blank_(noteVals[n][0]))) lastUsed = head + 1 + n;
     row = lastUsed + 1;
+    if (row > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), row - sh.getMaxRows());  // and no spare row at the bottom
     if (row > head + 2) sh.getRange(row - 2, 1, 1, width).copyTo(sh.getRange(row, 1, 1, width), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);  // same banding as two rows above
   }
 
