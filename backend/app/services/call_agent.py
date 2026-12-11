@@ -625,7 +625,23 @@ class CallAgent:
         ok = res.status_code < 400  # Google Apps Script answers a POST with a redirect (302) after it has run: that counts as delivered
         return {"ok": ok, "status": res.status_code, "detail": "Delivered." if ok else f"The address answered with error {res.status_code}."}
 
-    async def deliver_candidate(self, call: dict[str, Any]) -> dict[str, Any]:
+    async def resend_sheet(self, call: dict[str, Any]) -> dict[str, Any]:
+        """The "Send to sheet" button: reads the call again and sends it again, under a new id so the script does not skip it as already written.
+        The script still only fills EMPTY cells of a candidate it finds by mobile number, so nothing already in the sheet is changed."""
+        try:
+            found = await candidate_sheet.extract(self.think, call)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Candidate step failed on resend: %s", type(exc).__name__)
+            found = None
+        if isinstance(found, dict):
+            earlier = await asyncio.to_thread(self.store.all_calls, call["user"])
+            key = call_files.contact_key(call)
+            call["candidate"] = candidate_sheet.merge(found, [c["candidate"] for c in earlier if c.get("candidate") and c["id"] != call["id"] and call_files.contact_key(c) == key])
+        if not call.get("candidate"):
+            return {"ok": False, "detail": "No candidate details were found in this call."}
+        return await self.deliver_candidate(call, again=True)
+
+    async def deliver_candidate(self, call: dict[str, Any], again: bool = False) -> dict[str, Any]:
         """Sends this call's candidate row to the WeCare4U Google Sheet script. Best effort: it never affects the call; the answer is kept on the call (call["sheet"])."""
         url, token = candidate_sheet.sheet_url(), candidate_sheet.sheet_token()
         if not url or not token:
@@ -635,6 +651,8 @@ class CallAgent:
         else:
             try:
                 body = {**candidate_sheet.payload(call, call["candidate"]), "token": token}
+                if again:
+                    body["callId"] = f"{call.get('id')}-{int(time.time())}"
                 res = await self.http.post(url, json=body, headers={"User-Agent": "Talkwise"}, timeout=30, follow_redirects=False)
                 if res.status_code in (301, 302, 303, 307, 308) and candidate_sheet.url_ok(res.headers.get("location", "")):
                     res = await self.http.get(res.headers["location"], headers={"User-Agent": "Talkwise"}, timeout=30, follow_redirects=False)  # Apps Script answers a POST with a redirect to the result

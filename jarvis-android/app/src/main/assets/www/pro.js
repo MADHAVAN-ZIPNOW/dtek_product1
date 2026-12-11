@@ -68,6 +68,11 @@ function proSections(c) {
   const note = (c.consent || {}).notice;
   h += proSec("🔔 Recording notice", `<p class="faint" style="margin:0 0 6px">${note === true ? "You told them this call is recorded ✓" : note === false ? "They were not told. Tell them next time, or send the notice now." : "Did the other person know this call is recorded?"}</p>
     <div class="row" style="flex-wrap:wrap"><button class="chip ${note === true ? "blue" : ""}" data-notice="1">Yes, I told them</button><button class="chip ${note === false ? "blue" : ""}" data-notice="0">No</button><button class="btn small ghost" id="ntSend">Send them the notice</button></div>`);
+  if (c.candidate_sheet) {  // the WeCare4U login only: what the Google Sheet answered for this call, and a button to write it again
+    const sh = c.sheet;
+    h += proSec("📋 Candidate sheet", `<p class="faint" style="margin:0 0 6px">${sh ? (sh.ok ? "Written: " : "Not written: ") + esc(sh.detail || "") : "Not sent to the sheet yet."}</p>
+      <div class="row"><button class="btn small primary" id="shSend">Send to sheet</button></div>`);
+  }
   h += proSec("✨ More", `<div class="row" style="flex-wrap:wrap"><button class="btn small ghost" id="prProposal">Proposal deck</button><button class="btn small ghost" id="prClient">Client memory</button>${(c.insights || {}).interest === undefined && !(c.promises || []).length ? '<button class="btn small ghost" id="prAnalyze">Find promises and next steps</button>' : ""}</div>`);
   const extra = (c.files || []).filter((k) => ["quote", "invoice", "proposal"].includes(k));
   if (extra.length) h += proSec("Your business files", `<div class="row" style="flex-wrap:wrap">${extra.map((k) => `<button class="btn small" data-xk="${k}">${k === "quote" ? "Quote (Word)" : k === "invoice" ? "Invoice (Word)" : "Proposal deck"}</button>`).join("")}</div>`);
@@ -96,6 +101,11 @@ function proBind(s, c, id, close) {
     try { await api("POST", `/api/app/pro/calls/${id}/consent`, { notice: b.dataset.notice === "1" }); c.consent = { notice: b.dataset.notice === "1" }; s.querySelectorAll("[data-notice]").forEach((x) => x.classList.toggle("blue", x === b)); toast("Saved."); } catch (e) { toast(e.message); }
   }));
   if ($("#ntSend", s)) $("#ntSend", s).onclick = () => native("whatsapp", { link: proWa(c, PRO_NOTICE_MSG) });
+  if ($("#shSend", s)) $("#shSend", s).onclick = async (ev) => {
+    const b = ev.currentTarget; b.disabled = true; b.textContent = "Sending…";
+    try { const r = await api("POST", `/api/app/calls/${id}/sheet`); toast(r.ok ? r.detail : "Not written: " + r.detail); } catch (er) { toast(er.message); }
+    reload();
+  };
   if ($("#qEdit", s)) $("#qEdit", s).onclick = () => quoteSheet(c, id, reload);
   if ($("#qMake", s)) $("#qMake", s).onclick = async () => {
     const items = ((c.quote || {}).items || []).map((i) => ({ description: i.description, qty: i.qty, price: i.price }));

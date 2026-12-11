@@ -396,6 +396,18 @@ async def download(call_id: str, kind: str, request: Request, user: User) -> Res
     return Response(content=data, media_type=FILE_KINDS[kind], headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+@router.post("/calls/{call_id}/sheet")
+async def send_to_sheet(call_id: str, request: Request, user: User) -> dict:
+    """The WeCare4U login only: writes this call to the candidate Google Sheet again (the "Send to sheet" button) and says what the sheet answered."""
+    if not candidate_sheet.enabled_for(user.get("email")):
+        raise HTTPException(status_code=404, detail="Not available.")
+    call = await _get(request, user, call_id)
+    if call["status"] != "done":
+        raise HTTPException(status_code=409, detail="Wait until the notes are ready.")
+    result = await request.app.state.calls.resend_sheet(call)
+    return {"ok": bool(result.get("ok")), "detail": result.get("detail", "")}
+
+
 @router.post("/calls/{call_id}/contact")
 async def set_contact(call_id: str, body: Contact, request: Request, user: User) -> dict:
     """Says who a call was with (WhatsApp voice messages do not say). Moves the call's rows to that person's Excel."""

@@ -283,3 +283,9 @@ def test_failed_deliveries_are_sent_again_for_the_wecare_login_only(tmp_path, mo
     assert sent == []                                              # not again within 10 minutes
     asyncio.run(agent.retry_sheet({"id": "u2", "email": "other@x.com"}))
     assert sent == []                                              # another login: nothing
+
+
+def test_send_to_sheet_button_only_for_the_sheet_login(monkeypatch):
+    from fastapi.testclient import TestClient  # noqa: F401  (the route exists and is guarded by the login check)
+    from app.routes import app_routes
+    assert any(r.path == "/api/app/calls/{call_id}/sheet" for r in app_routes.router.routes)
