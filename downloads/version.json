@@ -1,1 +1,1 @@
-{"versionCode": 59, "versionName": "1.0.58", "notes": "If the server restarts while making a call's notes, the app sends that recording again by itself.", "mandatory": false}
+{"versionCode": 60, "versionName": "1.0.59", "notes": "Call card: a Mobile number box under Who was this with, so the number goes into the candidate sheet.", "mandatory": false}

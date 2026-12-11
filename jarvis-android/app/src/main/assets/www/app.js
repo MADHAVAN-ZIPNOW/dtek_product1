@@ -399,8 +399,9 @@ async function openCall(id) {
     <h2>${esc(c.title || "Phone call")}</h2><p class="faint">${esc(c.contact_name || c.phone || "Unknown caller")} · ${when(c.started_at)}${durText(c.duration) ? " · ⏱ " + durText(c.duration) : ""}${clarityChip(c.clarity)}</p>
     ${c.status === "failed" ? `<p class="err">${esc(c.error)}</p>` : c.status === "processing" ? `<p class="muted"><span class="spin"></span>${esc(c.stage)}</p>` : `
     <p style="margin-top:10px;line-height:1.5">${esc(c.summary)}</p>
-    ${!c.contact_name && !c.phone ? `<div class="sec"><h3>Who was this with?</h3>
-      <input class="input" id="whoName" list="whoList" placeholder="Name" autocomplete="off" /><datalist id="whoList">${[...new Set(calls.map((x) => x.contact_name).filter(Boolean))].map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
+    ${(!c.contact_name && !c.phone) || (c.candidate_sheet && !c.phone) ? `<div class="sec"><h3>Who was this with?</h3>
+      <input class="input" id="whoName" list="whoList" placeholder="Name" value="${esc(c.contact_name || "")}" autocomplete="off" />
+      <input class="input" id="whoPhone" type="tel" inputmode="tel" placeholder="Mobile number (it goes into the sheet)" autocomplete="off" style="margin-top:8px" /><datalist id="whoList">${[...new Set(calls.map((x) => x.contact_name).filter(Boolean))].map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
       ${(c.suggest || []).length ? `<div class="row" style="flex-wrap:wrap;gap:6px;margin-top:10px">${c.suggest.map((p, i) => `<button class="chip blue" data-sug="${i}">${esc(p.name)}</button>`).join("")}</div><small class="faint" style="display:block;margin-top:4px">Tap a name if it is right.</small>` : ""}
       <button class="btn" id="whoSave" style="margin-top:8px">Save</button><p class="faint" style="margin-top:6px">WhatsApp does not say who a voice message was with. Saving moves it into that person's Excel.</p></div>` : ""}
     ${window.proSections ? proSections(c) : ""}
@@ -430,9 +431,10 @@ async function openCall(id) {
     try { await api("POST", `/api/app/calls/${id}/contact`, { contact_name: p.name, phone: p.phone || "" }); toast("Saved. It is now in " + p.name + "'s Excel."); close(); loadCalls(); openCall(id); } catch (e) { toast(e.message); b.disabled = false; }
   }));
   if ($("#whoSave", s)) $("#whoSave", s).onclick = async () => {
-    const name = $("#whoName", s).value.trim();
-    if (!name) { toast("Type a name."); return; }
-    try { await api("POST", `/api/app/calls/${id}/contact`, { contact_name: name }); toast("Saved. It is now in " + name + "'s Excel."); close(); loadCalls(); openCall(id); } catch (e) { toast(e.message); }
+    const name = $("#whoName", s).value.trim(), phone = ($("#whoPhone", s) ? $("#whoPhone", s).value : "").replace(/[^\d+]/g, "");
+    if (!name && !phone) { toast("Type a name or a mobile number."); return; }
+    if (phone && phone.replace(/\D/g, "").length < 10) { toast("The mobile number needs 10 digits."); return; }
+    try { await api("POST", `/api/app/calls/${id}/contact`, { contact_name: name || phone, phone }); toast(phone && c.candidate_sheet ? "Saved. Now tap Send to sheet." : "Saved. It is now in " + (name || phone) + "'s Excel."); close(); loadCalls(); openCall(id); } catch (e) { toast(e.message); }
   };
   s.querySelectorAll(".file").forEach((b) => (b.onclick = async () => {
     b.style.opacity = ".5";
