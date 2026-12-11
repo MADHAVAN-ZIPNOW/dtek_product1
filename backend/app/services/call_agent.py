@@ -628,6 +628,9 @@ class CallAgent:
     async def resend_sheet(self, call: dict[str, Any]) -> dict[str, Any]:
         """The "Send to sheet" button: reads the call again and sends it again, under a new id so the script does not skip it as already written.
         The script still only fills EMPTY cells of a candidate it finds by mobile number, so nothing already in the sheet is changed."""
+        done = call.get("sheet") or {}
+        if done.get("ok") and str(done.get("detail") or "").startswith("Added row"):  # it already has its own row: another tap must not add a second one
+            return {"ok": True, "detail": "Already in the sheet. " + str(done["detail"])}
         try:
             found = await candidate_sheet.extract(self.think, call)
         except Exception as exc:  # noqa: BLE001

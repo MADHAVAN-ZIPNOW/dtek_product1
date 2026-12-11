@@ -2,9 +2,8 @@
  * WeCare4U | Recruitment & Candidate Tracking : receives one candidate per finished call from the Talkwise server.
  *
  * What it does (and nothing else):
- *  - finds the candidate already in the sheet (by mobile number; by exact name only when the call had no mobile and exactly one row has that name)
- *    and fills ONLY EMPTY cells of that row. A cell that already has a value is never changed.
- *  - otherwise adds the candidate in the first row below the last candidate (name or mobile), in the same banded colours as the rows above.
+ *  - every call is added as a NEW row in the first row below the last candidate (name or mobile), in the same banded colours as the rows above.
+ *    A row that is already in the sheet is never edited, even when the same mobile number is listed there.
  *  - adds ONE column at the right the first time: Duty Hours (12 / 24), the job length the candidate asked for. Nothing else is added.
  *  - colours the Candidate Name cell green / yellow / red (and puts the reason in a cell note). Only on a new row, or on an existing row whose name cell has no colour yet.
  *    Yellow has black letters; green and red have white letters (as the sheet's own green rows).
@@ -100,18 +99,11 @@ function write_(body) {
   var mobVals = count ? sh.getRange(head + 1, cols.mobile, count, 1).getValues() : [];
   var noteVals = cols.notes && count ? sh.getRange(head + 1, cols.notes, count, 1).getValues() : [];
 
-  // 1) the candidate that is already there
-  var row = 0, m = digits_(c.mobile), nm = norm_(c.name);
-  if (m) {
-    for (var i = 0; i < count; i++) if (digits_(mobVals[i][0]) === m) { row = head + 1 + i; break; }
-  } else if (nm) {
-    var hits = [];
-    for (var j = 0; j < count; j++) if (norm_(nameVals[j][0]) === nm) hits.push(head + 1 + j);
-    if (hits.length === 1) row = hits[0];
-  }
-  var isNew = !row;
+  // 1) every call is a NEW row: a row that is already in the sheet is never touched (the owner's rule), even for a mobile number that is already listed
+  var row = 0;
+  var isNew = true;
 
-  // 2) or the first row below the last candidate
+  // 2) the first row below the last candidate
   if (isNew) {
     var lastUsed = head;
     for (var n = 0; n < count; n++) if (!blank_(nameVals[n][0]) || !blank_(mobVals[n][0]) || (noteVals.length && !blank_(noteVals[n][0]))) lastUsed = head + 1 + n;
