@@ -25,7 +25,7 @@ import httpx
 from claude_agent_sdk import ClaudeAgentOptions
 from cryptography.fernet import Fernet, InvalidToken
 
-from . import call_files, candidate_sheet, insights, meeting_log, speech_groq
+from . import call_files, candidate_sheet, insights, meeting_log, speech_gemini, speech_groq
 from .speech_azure import extract_audio, find_ffmpeg
 
 logger = logging.getLogger("pr_assistant.calls")
@@ -511,7 +511,11 @@ class CallAgent:
             me = call.get("owner_name") or "Me"
 
             await self._stage(call, "Working out who said what")
-            call["dialogue"] = await self._dialogue(call, me, who, call["lines"])
+            heard = None
+            if call.get("candidate_sheet"):  # the WeCare4U login: Gemini listens to the whole call (Tamil + English, names, numbers)
+                heard = await speech_gemini.dialogue(self.http, mp3, me, call["contact_name"] or "")
+                call["read"]["engine"] = "gemini" if heard else "groq"
+            call["dialogue"] = heard or await self._dialogue(call, me, who, call["lines"])
             transcript = "\n".join(f"{d['speaker']}: {d['text']}" if d["speaker"] else d["text"] for d in call["dialogue"])[: meeting_log.MAX_TRANSCRIPT]
 
             await self._stage(call, "Writing the notes: ideas, decisions, summary and next steps")

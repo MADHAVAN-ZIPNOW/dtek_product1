@@ -63,7 +63,7 @@ PROMPT = """This is a phone call on {date} between the recruiter ("me", {me}) an
 
 Fill ONLY what was really said about the person. Use an empty string, empty list, 0 or null when something was not said. Answer ONE JSON object with exactly these keys:
 - "person": "candidate" (looking for work), "patient" (needs care or is asking for a service) or "other"
-- "name": the name of the OTHER person (not the recruiter), in English letters, as said: listen for "my name is...", "this is ...", or the recruiter asking or greeting by name. Or ""
+- "name": the name the OTHER person (not the recruiter) clearly says for themselves, in English letters. If you are not sure it was said, use "". Never use the recruiter's name or a name from a greeting
 - "age": a number, or 0
 - "gender": "Female" or "Male" only when it is clear from the conversation, otherwise ""
 - "mobile": a phone number if the person says one, otherwise ""
@@ -86,7 +86,7 @@ Fill ONLY what was really said about the person. Use an empty string, empty list
 - "source": where they came to know about the company (for example "Instagram"), only when said, otherwise ""
 - "shift": the hours or days they can work, for example "09 PM - 07 PM", "Saturday - Sunday", or ""
 - "duty_hours": "12" if the person wants or is available for a 12-hour duty, "24" for a 24-hour (live-in / full day and night) duty, "both" if they said either is fine, "" if not said
-- "notes": a clear record of who said what in BOTH English and Tamil, separated by \n. First the line "English", then 2 to 6 short lines, each starting with "Candidate:" (what the other person said or answered) or "Recruiter:" (what the recruiter asked, offered or promised). Then the line "தமிழ்", then the same lines again in Tamil script (keep the words "Candidate:" and "Recruiter:", and keep English words like nurse or part time as they are). Only what was really said, no guessing
+- "notes": a SHORT SUMMARY (not the conversation) of what the recruiter said, asked, offered or promised and what happens next (for example "Recruiter asked about the job and will call back to confirm the joining date"), plus any other useful fact about the person that is NOT already one of the fields above (for example the date they will come, family situation, a reason they cannot work). NEVER repeat the name, age, mobile, qualification, experience, salary, job role, work type, duty hours, location, food or stay: those already have their own columns. Write 1 to 3 lines, each starting with "Recruiter:" (what the recruiter said or will do) or "Note:" (another useful fact). Give them in BOTH languages: first the line "English", then the lines in English, then the line "தமிழ்", then the same lines in Tamil script (keep the words Recruiter: and Note:, and English words such as nurse or part time). Only what was really said, no guessing; use "" if there is nothing to add
 
 LANGUAGE: every value is in English letters (names too), numbers as digits, EXCEPT "notes", which has BOTH languages (see below). Never Tanglish (Tamil written in English letters).
 
@@ -131,10 +131,8 @@ def clean(raw: dict[str, Any], call: dict[str, Any]) -> dict[str, Any]:
         age = int(_num(raw.get("age")))
     except (TypeError, ValueError):
         age = 0
-    name = _s(raw.get("name"), 60)
-    if not name:  # the saved contact name, unless it is only a number
-        saved = _s(call.get("contact_name"), 60)
-        name = saved if saved and not re.fullmatch(r"[\d\s+()-]+", saved) else ""
+    saved = _s(call.get("contact_name"), 60)  # the name saved in the phone is the real one: it wins over any name the AI heard (names are often misheard)
+    name = saved if saved and not re.fullmatch(r"[\d\s+()-]+", saved) else _s(raw.get("name"), 60)
     years = raw.get("experience_years")
     cand = {
         "name": name, "age": age if 14 <= age <= 80 else 0, "gender": raw.get("gender") if raw.get("gender") in ("Female", "Male") else "",
@@ -148,7 +146,7 @@ def clean(raw: dict[str, Any], call: dict[str, Any]) -> dict[str, Any]:
         "joining": _one(raw, "joining", ("ready", "needs_time", "not_ready", "pending_family")),
         "location": _s(raw.get("location"), 60), "district": _s(raw.get("district"), 40), "source": _s(raw.get("source"), 30), "shift": _s(raw.get("shift"), 60),
         "duty_hours": _one(raw, "duty_hours", ("12", "24", "both")),
-        "notes": "\n".join(_s(x, 260) for x in str(raw.get("notes") or "").splitlines() if x.strip())[:1600],
+        "notes": "\n".join(_s(x, 260) for x in str(raw.get("notes") or "").splitlines() if x.strip())[:900],
     }
     return cand
 
@@ -216,9 +214,6 @@ def evaluate(c: dict[str, Any]) -> dict[str, Any]:
         out["category"], out["remarks"] = "Pending Confirmation", "Needs to discuss with family before confirming."
         return out
     missing = [label for label, ok in (("job role", bool(roles)), ("part-time / full-time", bool(work)), ("Chennai location", bool(c.get("chennai"))), ("salary", bool(out["salary_eval"]))) if not ok]
-    if missing:
-        out["category"], out["remarks"] = "Pending Evaluation", "Details needed before a category: " + ", ".join(missing) + "."
-        return out
 
     salary = monthly_salary(c)
     years = c.get("experience_years")
@@ -236,7 +231,7 @@ def evaluate(c: dict[str, Any]) -> dict[str, Any]:
         red.append("cannot work in Chennai")
     elif c.get("chennai") == "selected":
         yellow.append("only selected areas of Chennai")
-    else:
+    elif c.get("chennai") == "all":
         good.append("all areas of Chennai")
     if c.get("hours") == "limited":
         red.append("very limited hours")
@@ -250,11 +245,14 @@ def evaluate(c: dict[str, Any]) -> dict[str, Any]:
         yellow.append("needs time to join")
     elif c.get("joining") == "ready":
         good.append("ready to join")
+    if not roles:
+        good = [g for g in good if not g.startswith("available for")]
+        red = [r for r in red if not r.startswith("not interested")]
     if out["salary_eval"] == "High":
         (yellow if strong else red).append(f"high salary (about Rs {int(salary):,}/month)" + (", but a strong nurse profile" if strong else " without matching experience"))
     elif out["salary_eval"] == "Moderate":
         yellow.append(f"salary a little high (about Rs {int(salary):,}/month)")
-    else:
+    elif out["salary_eval"] == "Reasonable":
         good.append("salary reasonable" + (f" (about Rs {int(salary):,}/month)" if salary else ""))
     if c.get("food_accommodation") in ("food", "accommodation", "both"):
         yellow.append(out["food"].lower() + " from the company")
@@ -262,7 +260,7 @@ def evaluate(c: dict[str, Any]) -> dict[str, Any]:
         good.append("manages own food and stay")
     if work == ["full_time"]:
         yellow.append("full-time only")
-    else:
+    elif work:
         good.append("part-time available" + (" and full-time" if "full_time" in work else ""))
     if age > AGE_YELLOW_MAX:  # age alone is only a lower priority: red only together with another limitation
         (red if (yellow or red) else yellow).append(f"age {age}")
@@ -271,10 +269,15 @@ def evaluate(c: dict[str, Any]) -> dict[str, Any]:
     elif age:
         good.append(f"age {age}")
 
+    # A limitation that was really said already makes it Yellow or Red, whatever is still missing (a missing detail can only make it better, never worse than what is known).
+    # Green needs everything confirmed: while a deciding detail is missing, the person stays "Pending Evaluation".
+    if not red and not yellow and missing:
+        out["category"], out["remarks"] = "Pending Evaluation", "Details needed before a category: " + ", ".join(missing) + "."
+        return out
     category = "Red" if red else ("Yellow" if yellow else "Green")
     out["category"], out["color"] = category, category.lower()
     reasons = {"Red": red + yellow, "Yellow": yellow, "Green": good}[category]
-    note = category + ": " + "; ".join(reasons) + "."
+    note = category + ": " + "; ".join(reasons) + "." + (" Not said yet: " + ", ".join(missing) + "." if missing and category != "Green" else "")
     if category == "Green" and "part_time" in work and any(r in FIRST_ROLES for r in roles) and c.get("chennai") == "all":
         note += " Highest priority: part-time Nurse / Care Assistant across Chennai."
     out["remarks"] = note

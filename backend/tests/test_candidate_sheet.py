@@ -160,3 +160,34 @@ def test_duty_hours_and_notes_who_said_what():
     assert c["duty_hours"] == "24" and c["notes"] == "Candidate: I am a nurse, 5 years.\nRecruiter: Duty is 24 hours."
     assert cs.payload({"id": "x", "started_at": "2026-12-10T10:00:00"}, {**cand(), **c, "name": "A", "mobile": "9000011111"})["candidate"]["duty"] == "24 Hours"
     assert cs.clean({"duty_hours": "36"}, {})["duty_hours"] == ""
+
+
+def test_a_known_limitation_gives_a_colour_even_when_salary_is_missing():
+    e = cs.evaluate(cand(work=["full_time"], food_accommodation="both", salary_min=0, salary_max=0, salary_unit="", no_salary_demand=False))
+    assert e["category"] == "Yellow" and e["color"] == "yellow" and "Not said yet: salary" in e["remarks"]
+    assert cs.evaluate(cand(salary_min=0, salary_max=0, salary_unit="", no_salary_demand=False))["category"] == "Pending Evaluation"  # nothing wrong is known, but green is not confirmed
+    assert cs.evaluate(cand(chennai="none", salary_min=0, salary_max=0, salary_unit="", no_salary_demand=False))["category"] == "Red"
+
+
+def test_the_saved_contact_name_wins_over_a_heard_name():
+    assert cs.clean({"name": "Raman Kesharan"}, {"contact_name": "Dhamu", "phone": "9000011111"})["name"] == "Dhamu"
+    assert cs.clean({"name": "Raman Kesharan"}, {"contact_name": "9000011111", "phone": "9000011111"})["name"] == "Raman Kesharan"  # a number is not a name
+
+
+def test_gemini_dialogue(monkeypatch, tmp_path):
+    import asyncio
+
+    import httpx
+
+    from app.services import speech_gemini as sg
+    mp3 = tmp_path / "call.mp3"
+    mp3.write_bytes(b"ID3" + b"0" * 200)
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    reply = {"candidates": [{"content": {"parts": [{"text": '[{"speaker":"recruiter","text":"Hello, WeCare4U. உங்கள் பெயர் என்ன?"},{"speaker":"other","text":"I am Raman, nurse, 10 years."}]'}]}}]}
+    http = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=reply)))
+    out = asyncio.run(sg.dialogue(http, str(mp3), "Ravi", "Dhamu"))
+    assert out == [{"speaker": "Ravi", "text": "Hello, WeCare4U. உங்கள் பெயர் என்ன?"}, {"speaker": "Dhamu", "text": "I am Raman, nurse, 10 years."}]
+    bad = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(500)))
+    assert asyncio.run(sg.dialogue(bad, str(mp3), "Ravi", "Dhamu")) is None  # any failure: the normal path is used
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    assert asyncio.run(sg.dialogue(http, str(mp3), "Ravi", "Dhamu")) is None
