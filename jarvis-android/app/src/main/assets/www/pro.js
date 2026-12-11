@@ -71,7 +71,7 @@ function proSections(c) {
   if (c.candidate_sheet) {  // the WeCare4U login only: what the Google Sheet answered for this call, and a button to write it again
     const sh = c.sheet;
     h += proSec("📋 Candidate sheet", `<p class="faint" style="margin:0 0 6px">${sh ? (sh.ok ? "Written: " : "Not written: ") + esc(sh.detail || "") : "Not sent to the sheet yet."}</p>
-      <div class="row"><button class="btn small primary" id="shSend" data-done="${sh && sh.ok && String(sh.detail || "").startsWith("Added row") ? 1 : 0}">${sh && sh.ok && String(sh.detail || "").startsWith("Added row") ? "Write again as a new row" : "Send to sheet"}</button></div>`);
+      <div class="row"><button class="btn small primary" id="shSend" data-done="${sh && sh.ok && String(sh.detail || "").startsWith("Added row") ? 1 : 0}">${sh && sh.ok && String(sh.detail || "").startsWith("Added row") ? "Send again" : "Send to sheet"}</button></div>`);
   }
   h += proSec("✨ More", `<div class="row" style="flex-wrap:wrap"><button class="btn small ghost" id="prProposal">Proposal deck</button><button class="btn small ghost" id="prClient">Client memory</button>${(c.insights || {}).interest === undefined && !(c.promises || []).length ? '<button class="btn small ghost" id="prAnalyze">Find promises and next steps</button>' : ""}</div>`);
   const extra = (c.files || []).filter((k) => ["quote", "invoice", "proposal"].includes(k));
@@ -103,7 +103,6 @@ function proBind(s, c, id, close) {
   if ($("#ntSend", s)) $("#ntSend", s).onclick = () => native("whatsapp", { link: proWa(c, PRO_NOTICE_MSG) });
   if ($("#shSend", s)) $("#shSend", s).onclick = async (ev) => {
     const b = ev.currentTarget, again = b.dataset.done === "1";
-    if (again && !b.dataset.sure) { b.dataset.sure = "1"; b.textContent = "Tap again: add it as a NEW row"; return; }   // it is already in the sheet: ask once before adding a second row
     b.disabled = true; b.textContent = "Sending…";
     try { const r = await api("POST", `/api/app/calls/${id}/sheet${again ? "?force=true" : ""}`); toast(r.ok ? r.detail : "Not written: " + r.detail); } catch (er) { toast(er.message); }
     reload();

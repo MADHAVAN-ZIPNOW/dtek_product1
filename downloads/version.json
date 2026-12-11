@@ -1,1 +1,1 @@
-{"versionCode": 57, "versionName": "1.0.56", "notes": "Candidate sheet login: Write again as a new row for a call that is already in the sheet.", "mandatory": false}
+{"versionCode": 58, "versionName": "1.0.57", "notes": "Candidate sheet login: one-tap Send again on a call already in the sheet.", "mandatory": false}
