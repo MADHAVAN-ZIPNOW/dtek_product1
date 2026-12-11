@@ -22,14 +22,17 @@ They speak Tamil, English or a mix.
 Write the whole call as a conversation, in the order spoken, exactly as said:
 - Tamil words in Tamil script. English words (job, nurse, care assistant, care taker, salary, part time, full time, qualifications such as B.Sc Nursing, GNM, ANM, DGNM) in English letters. Never Tamil written in English letters.
 - Numbers (age, years, salary, phone numbers, dates) as digits.
+- There may be loud background noise: traffic, a TV, music, a crowd, other people talking nearby. Write ONLY the two people on this call. Never write words from background voices, TV or music.
+- If a word or a stretch cannot be made out clearly, write [unclear] there. Never guess to fill a gap.
 - Write a name only as it is really said; if it is unclear, leave the name out. Never invent or guess a word, a name or a number. Skip what you cannot hear clearly.
 - The recruiter is the one who greets from WeCare4U and asks the questions; the other person answers.
 
 Answer with ONE JSON array only: [{{"speaker": "recruiter", "text": "..."}}, {{"speaker": "other", "text": "..."}}, ...]"""
 
 
-async def dialogue(http: httpx.AsyncClient, mp3_path: str, me: str, them: str) -> list[dict[str, str]] | None:
-    """The call as [{"speaker": name, "text": ...}], or None when Gemini could not be used."""
+async def dialogue(http: httpx.AsyncClient, mp3_path: str, me: str, them: str, other_chars: int = 0) -> list[dict[str, str]] | None:
+    """The call as [{"speaker": name, "text": ...}], or None when Gemini could not be used.
+    other_chars = how many characters the other listener (Groq) heard: a Gemini text far longer than that is more likely invented than better, so it is not used."""
     key = os.getenv("GEMINI_API_KEY", "").strip()
     if not key or os.getenv("CANDIDATE_STT", "").strip().lower() == "groq":
         return None
@@ -61,4 +64,8 @@ async def dialogue(http: httpx.AsyncClient, mp3_path: str, me: str, them: str) -
         words = str((t or {}).get("text") or "").strip()
         if words:
             out.append({"speaker": (me or "Recruiter") if str(t.get("speaker", "")).lower().startswith("rec") else (them or "Other"), "text": words})
-    return out if sum(len(x["text"]) for x in out) >= 20 else None
+    total = sum(len(x["text"]) for x in out)
+    if total < 20 or (other_chars >= 200 and total > 2.5 * other_chars):  # far more words than another listener heard: probably invented
+        logger.warning("Gemini transcript was not used (%s characters against %s).", total, other_chars)
+        return None
+    return out

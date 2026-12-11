@@ -513,7 +513,13 @@ class CallAgent:
             await self._stage(call, "Working out who said what")
             heard = None
             if call.get("candidate_sheet"):  # the WeCare4U login: Gemini listens to the whole call (Tamil + English, names, numbers)
-                heard = await speech_gemini.dialogue(self.http, mp3, me, call["contact_name"] or "")
+                voice = str(Path(audio_path).with_name("call-voice.mp3"))  # a second, noise-cleaned copy only for Gemini; if the clean-up fails the normal copy is used
+                try:
+                    await extract_audio(audio_path, voice, ffmpeg, strong=True)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Noise clean-up failed (%s); the normal audio is used.", type(exc).__name__)
+                    voice = mp3
+                heard = await speech_gemini.dialogue(self.http, voice, me, call["contact_name"] or "", sum(len(ln["text"]) for ln in call["lines"]))
                 call["read"]["engine"] = "gemini" if heard else "groq"
             call["dialogue"] = heard or await self._dialogue(call, me, who, call["lines"])
             transcript = "\n".join(f"{d['speaker']}: {d['text']}" if d["speaker"] else d["text"] for d in call["dialogue"])[: meeting_log.MAX_TRANSCRIPT]

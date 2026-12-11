@@ -191,3 +191,19 @@ def test_gemini_dialogue(monkeypatch, tmp_path):
     assert asyncio.run(sg.dialogue(bad, str(mp3), "Ravi", "Dhamu")) is None  # any failure: the normal path is used
     monkeypatch.setenv("GEMINI_API_KEY", "")
     assert asyncio.run(sg.dialogue(http, str(mp3), "Ravi", "Dhamu")) is None
+
+
+def test_gemini_text_far_longer_than_the_other_listener_is_not_used(monkeypatch, tmp_path):
+    import asyncio
+
+    import httpx
+
+    from app.services import speech_gemini as sg
+    mp3 = tmp_path / "c.mp3"
+    mp3.write_bytes(b"ID3" + b"0" * 200)
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    long_text = "word " * 400
+    reply = {"candidates": [{"content": {"parts": [{"text": json.dumps([{"speaker": "other", "text": long_text}])}]}}]}
+    http = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=reply)))
+    assert asyncio.run(sg.dialogue(http, str(mp3), "R", "C", other_chars=300)) is None      # 2000 characters against 300: invented
+    assert asyncio.run(sg.dialogue(http, str(mp3), "R", "C", other_chars=1500)) is not None  # similar length: used

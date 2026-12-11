@@ -90,6 +90,8 @@ Fill ONLY what was really said about the person. Use an empty string, empty list
 
 LANGUAGE: every value is in English letters (names too), numbers as digits, EXCEPT "notes", which has BOTH languages (see below). Never Tanglish (Tamil written in English letters).
 
+Every value must come from words really in this transcript. A part marked [unclear] was not understood: never fill it in or guess it.
+
 Transcript:
 {transcript}
 """
