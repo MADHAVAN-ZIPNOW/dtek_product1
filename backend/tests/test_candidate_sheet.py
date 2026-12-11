@@ -300,3 +300,12 @@ def test_calls_with_nobody_named_do_not_borrow_each_others_details():
     from app.services import call_agent
     src = inspect.getsource(call_agent)
     assert src.count('key != "unknown"') >= 2          # both the normal path and the Send to sheet button
+
+
+def test_long_remarks_are_not_cut_in_the_middle():
+    tamil = "சென்னை வந்து வேலை செய்ய தயாராக இருக்கேன், மற்ற இடங்களிலிருந்து 25-28 K சம்பளம் வரை பேசுறேன், " * 6   # a line longer than the old 260-character cut
+    out = cs._notes(tamil)
+    assert out == " ".join(tamil.split()) and len(out) > 260
+    longer = ("முடிந்த வாக்கியம். " * 200)
+    cut = cs._notes(longer)
+    assert len(cut) <= 1800 and cut.endswith(".")

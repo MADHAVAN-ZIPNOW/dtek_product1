@@ -123,6 +123,16 @@ def _one(raw: dict[str, Any], key: str, allowed: tuple[str, ...]) -> str:
     return v if v in allowed else ""
 
 
+def _notes(v: Any) -> str:
+    """The remarks: a long Tamil line is not cut in the middle of a sentence (the old 260-character cut left half-written remarks). Over the limit, it ends at the last finished sentence."""
+    text = "\n".join(" ".join(x.split()) for x in str(v or "").splitlines() if x.strip())
+    if len(text) <= 1800:
+        return text
+    cut = text[:1800]
+    end = max(cut.rfind(". "), cut.rfind("\n"), cut.rfind("। "), cut.rfind("."))
+    return (cut[:end + 1] if end > 600 else cut).strip()
+
+
 def clean(raw: dict[str, Any], call: dict[str, Any]) -> dict[str, Any]:
     """Whatever the AI returned, made safe. The mobile is the number the call was made with when there is one."""
     roles = _pick(raw, "roles", ("nurse", "care_assistant", "care_taker", "home_assistant", "other", "patient"))
@@ -148,7 +158,7 @@ def clean(raw: dict[str, Any], call: dict[str, Any]) -> dict[str, Any]:
         "joining": _one(raw, "joining", ("ready", "needs_time", "not_ready", "pending_family")),
         "location": _s(raw.get("location"), 60), "district": _s(raw.get("district"), 40), "source": _s(raw.get("source"), 30), "shift": _s(raw.get("shift"), 60),
         "duty_hours": _one(raw, "duty_hours", ("12", "24", "both")),
-        "notes": "\n".join(_s(x, 260) for x in str(raw.get("notes") or "").splitlines() if x.strip())[:900],
+        "notes": _notes(raw.get("notes")),
     }
     return cand
 
