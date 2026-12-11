@@ -77,7 +77,7 @@ Fill ONLY what was really said about the person. Use an empty string, empty list
 - "roles": a list using only these words for the jobs the person is willing to do: "nurse", "care_assistant", "care_taker", "home_assistant", "other", "patient"
 - "work": a list using only "part_time" and "full_time" for the kinds of job they are available for
 - "first_priority": "part_time" or "full_time" if they said which they prefer first, otherwise ""
-- "chennai": "all" if they will work anywhere in Chennai (or will move to Chennai and work anywhere), "selected" if only in certain areas, "none" if they cannot work in Chennai at all, "" if not said
+- "chennai": "all" if they will work anywhere in Chennai (or will move to Chennai and work anywhere), "selected" ONLY if they said they can work just in certain areas; where they live or stay is NOT a limit (a person who says "I live in Ayanavaram" and is looking for work in Chennai is "all" unless they say they cannot travel), "none" if they cannot work in Chennai at all, "" if not said
 - "hours": "flexible" (any shift or time), "specific" (only certain shifts or hours), "limited" (only a few hours or a very restricted schedule), "" if not said
 - "food_accommodation": "none" (they manage their own food and stay), "food" (needs food provided), "accommodation" (needs a stay or room), "both", "" if not said
 - "joining": "ready" (can join when a job comes), "needs_time" (needs some time to confirm or join), "not_ready" (cannot join or cannot confirm), "pending_family" (must talk to family or husband before confirming), "" if not said
@@ -86,7 +86,7 @@ Fill ONLY what was really said about the person. Use an empty string, empty list
 - "source": where they came to know about the company (for example "Instagram"), only when said, otherwise ""
 - "shift": the hours or days they can work, for example "09 PM - 07 PM", "Saturday - Sunday", or ""
 - "duty_hours": "12" if the person wants or is available for a 12-hour duty, "24" for a 24-hour (live-in / full day and night) duty, "both" if they said either is fine, "" if not said
-- "notes": a SHORT SUMMARY of what the CANDIDATE (the other person, the one asking for the job) said, and ONLY the candidate: never what the recruiter said, asked or promised. Keep only the unique, important points and key words from the candidate's own words that are NOT already one of the fields above (for example: the date they will come, family situation, why they left the last job, a special condition, a skill, a worry, a preference). NEVER repeat the name, age, mobile, qualification, experience, salary, job role, work type, duty hours, location, food or stay: those already have their own columns. Write 1 to 4 short lines in the SAME language the candidate spoke: Tamil in Tamil script, English in English, and if the candidate mixed Tamil and English, keep that same mix (Tamil script with the English words as they said them). Do NOT translate and do NOT write the same thing twice in two languages. Only what the candidate really said, no guessing. Never write about the audio or call quality (noisy, unclear, could not hear, bad line, poor audio). Use "" if the candidate said nothing beyond the fields above
+- "notes": a SHORT SUMMARY of what the CANDIDATE (the other person, the one asking for the job) said, and ONLY the candidate: never what the recruiter said, asked or promised. Keep only the unique, important points and key words from the candidate's own words that are NOT already one of the fields above. ALWAYS include the days, hours or shift they said they are free or can work (for example 'free after 6 PM, Sundays all day') because the sheet has no column for it (for example: the date they will come, family situation, why they left the last job, a special condition, a skill, a worry, a preference). NEVER repeat the name, age, mobile, qualification, experience, salary, job role, work type, duty hours, location, food or stay: those already have their own columns. Write 1 to 4 short lines in the SAME language the candidate spoke: Tamil in Tamil script, English in English, and if the candidate mixed Tamil and English, keep that same mix (Tamil script with the English words as they said them). Do NOT translate and do NOT write the same thing twice in two languages. Only what the candidate really said, no guessing. Never write about the audio or call quality (noisy, unclear, could not hear, bad line, poor audio). Use "" if the candidate said nothing beyond the fields above
 
 LANGUAGE: every value is in English letters (names too), numbers as digits, EXCEPT "notes", which follows the language the candidate spoke (see below). Never Tanglish (Tamil written in English letters).
 
@@ -215,7 +215,8 @@ def evaluate(c: dict[str, Any]) -> dict[str, Any]:
     if c.get("joining") == "pending_family":
         out["category"], out["remarks"] = "Pending Confirmation", "Needs to discuss with family before confirming."
         return out
-    missing = [label for label, ok in (("job role", bool(roles)), ("part-time / full-time", bool(work)), ("Chennai location", bool(c.get("chennai"))), ("salary", bool(out["salary_eval"]))) if not ok]
+    missing = [label for label, ok in (("job role", bool(roles)), ("part-time / full-time", bool(work)), ("Chennai location", bool(c.get("chennai")) or "chennai" in str(c.get("district") or "").lower())) if not ok]
+    salary_unsaid = not out["salary_eval"]  # a salary not asked yet does not hold back a candidate who fits everything else (the salary can be talked about later)
 
     salary = monthly_salary(c)
     years = c.get("experience_years")
@@ -237,7 +238,7 @@ def evaluate(c: dict[str, Any]) -> dict[str, Any]:
         good.append("all areas of Chennai")
     if c.get("hours") == "limited":
         red.append("very limited hours")
-    elif c.get("hours") == "specific":
+    elif c.get("hours") == "specific" and "part_time" not in work:  # a part-timer naming the hours they are free is just part-time work, not a restriction
         yellow.append("only specific shifts")
     elif c.get("hours") == "flexible":
         good.append("flexible hours")
@@ -279,7 +280,8 @@ def evaluate(c: dict[str, Any]) -> dict[str, Any]:
     category = "Red" if red else ("Yellow" if yellow else "Green")
     out["category"], out["color"] = category, category.lower()
     reasons = {"Red": red + yellow, "Yellow": yellow, "Green": good}[category]
-    note = category + ": " + "; ".join(reasons) + "." + (" Not said yet: " + ", ".join(missing) + "." if missing and category != "Green" else "")
+    unsaid = missing + (["salary"] if salary_unsaid else [])
+    note = category + ": " + "; ".join(reasons) + "." + (" Not said yet: " + ", ".join(unsaid) + "." if unsaid and category != "Green" else "")
     if category == "Green" and "part_time" in work and any(r in FIRST_ROLES for r in roles) and c.get("chennai") == "all":
         note += " Highest priority: part-time Nurse / Care Assistant across Chennai."
     out["remarks"] = note

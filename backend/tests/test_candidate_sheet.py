@@ -42,7 +42,9 @@ def test_yellow_for_some_limits():
     assert cs.evaluate(cand(age=45))["category"] == "Yellow"
     assert cs.evaluate(cand(age=50))["category"] == "Yellow"
     assert cs.evaluate(cand(chennai="selected"))["category"] == "Yellow"
-    assert cs.evaluate(cand(hours="specific"))["category"] == "Yellow"
+    assert cs.evaluate(cand(hours="specific", work=["full_time"]))["category"] == "Yellow"
+    assert cs.evaluate(cand(hours="specific"))["category"] == "Green"              # a part-timer's free hours are not a limit
+    assert cs.evaluate(cand(roles=["nurse"], age=34, work=["part_time"], hours="specific", chennai="all", salary_min=0, salary_max=0, salary_unit="", no_salary_demand=True))["category"] == "Green"
     assert cs.evaluate(cand(food_accommodation="both"))["category"] == "Yellow"
     assert cs.evaluate(cand(joining="needs_time"))["category"] == "Yellow"
     assert cs.evaluate(cand(salary_min=32000, salary_max=32000))["category"] == "Yellow" and cs.evaluate(cand(salary_min=32000, salary_max=32000))["salary_eval"] == "Moderate"
@@ -67,7 +69,7 @@ def test_high_salary_is_judged_with_the_profile_before_red():
 
 def test_missing_details_are_pending_never_guessed():
     e = cs.evaluate(cand(chennai="", salary_min=0, salary_max=0))
-    assert e["category"] == "Pending Evaluation" and e["color"] == "" and "Chennai location" in e["remarks"] and "salary" in e["remarks"]
+    assert e["category"] == "Pending Evaluation" and e["color"] == "" and "Chennai location" in e["remarks"]
     assert cs.evaluate(cand(roles=[], work=[]))["category"] == "Pending Evaluation"
     assert cs.evaluate(cand(salary_min=0, salary_max=0, no_salary_demand=True))["category"] == "Green"        # "not bothered about salary" is an answer
     e = cs.evaluate(cand(joining="pending_family"))
@@ -165,7 +167,9 @@ def test_duty_hours_and_notes_who_said_what():
 def test_a_known_limitation_gives_a_colour_even_when_salary_is_missing():
     e = cs.evaluate(cand(work=["full_time"], food_accommodation="both", salary_min=0, salary_max=0, salary_unit="", no_salary_demand=False))
     assert e["category"] == "Yellow" and e["color"] == "yellow" and "Not said yet: salary" in e["remarks"]
-    assert cs.evaluate(cand(salary_min=0, salary_max=0, salary_unit="", no_salary_demand=False))["category"] == "Pending Evaluation"  # nothing wrong is known, but green is not confirmed
+    assert cs.evaluate(cand(salary_min=0, salary_max=0, salary_unit="", no_salary_demand=False))["category"] == "Green"  # fits everything else; the salary can be discussed later
+    assert cs.evaluate(cand(chennai="", district="Chennai", salary_min=0, salary_max=0, salary_unit="", no_salary_demand=False))["category"] == "Green"  # lives in Chennai
+    assert cs.evaluate(cand(chennai="", salary_min=0, salary_max=0, salary_unit="", no_salary_demand=False))["category"] == "Pending Evaluation"  # Chennai still unknown
     assert cs.evaluate(cand(chennai="none", salary_min=0, salary_max=0, salary_unit="", no_salary_demand=False))["category"] == "Red"
 
 
