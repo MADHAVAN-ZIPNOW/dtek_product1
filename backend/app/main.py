@@ -31,6 +31,7 @@ from .services.restaurant import RestaurantAgent, RestaurantStore
 from .services.workspace import WorkspaceStore
 from .services.storage import make_storage
 from .services.claude_switcher import AccountSwitcher
+from .services.claude_pool import ClaudePool
 from .services.claude_usage import ClaudeUsage, LimitsCache
 from .services.graph_mailer import Mailer
 from .services.meeting_agent import MeetingAgent
@@ -95,6 +96,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             asyncio.get_running_loop().create_task(app.state.switcher.check(force=True))  # a refused call: look at the limits right now
 
     app.state.claude.on_event = _on_claude_event
+    # Team Pulse owns the Claude accounts and their rotation: follow its account every minute and report every call to its Claude Monitor (Apps tab).
+    app.state.pool = ClaudePool(app.state.http)
+    app.state.pool.start(app.state.claude_usage)
     # --- the DTEK phone app: accounts and phone calls (recording -> text -> notes -> Excel/Word/PPT -> WhatsApp message) ---
     call_dir = Path(os.getenv("CALL_DIR") or Path(settings.meeting_dir).parent / "calls")
     storage = make_storage(call_dir, os.getenv("DATABASE_URL", ""))
@@ -142,6 +146,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         if switch_task:
             switch_task.cancel()
+        await app.state.pool.stop()
         if whisper_task:
             whisper_task.cancel()
         if app.state.meetings is not None:
