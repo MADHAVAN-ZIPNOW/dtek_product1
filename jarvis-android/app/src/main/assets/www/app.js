@@ -339,14 +339,16 @@ async function loadFollowups() {
   if (!box) return;
   let list = [];
   try { list = await api("GET", "/api/app/pro/followups"); } catch (e) { return; }
-  const sig = JSON.stringify(list);
+  const sig = JSON.stringify(list) + (window.__fuAll ? "|all" : "");
   if (sig === window.__fuSig) return;
   window.__fuSig = sig;
   if (!list.length) { box.innerHTML = ""; return; }
   const today = new Date().toISOString().slice(0, 10);
   box.innerHTML = `<div class="glass pad fu"><b>To remember</b><small class="faint" style="display:block;margin:2px 0 6px">What you promised or must do, from your calls</small>
-    ${list.slice(0, 6).map((f) => `<div class="fuRow"><button class="fuTick" data-c="${f.call_id}" data-n="${f.n}" aria-label="Done"></button><div class="t"><span>${esc(f.what)}</span><small>${esc(f.name)}${f.due ? " · " + (f.overdue ? '<b class="late">overdue ' : "<b>") + (f.due === today ? "today" : esc(f.due)) + "</b>" : ""}</small></div></div>`).join("")}
-    ${list.length > 6 ? `<small class="faint">and ${list.length - 6} more</small>` : ""}</div>`;
+    ${(window.__fuAll ? list : list.slice(0, 6)).map((f) => `<div class="fuRow"><button class="fuTick" data-c="${f.call_id}" data-n="${f.n}" aria-label="Done"></button><div class="t"><span>${esc(f.what)}</span><small>${esc(f.name)}${f.due ? " · " + (f.overdue ? '<b class="late">overdue ' : "<b>") + (f.due === today ? "today" : esc(f.due)) + "</b>" : ""}</small></div></div>`).join("")}
+    ${list.length > 6 ? `<button class="fuMore" type="button" style="background:none;border:0;padding:6px 0 0;color:#0a84ff;font-size:13px">${window.__fuAll ? "Show less" : "Show " + (list.length - 6) + " more"}</button>` : ""}</div>`;
+  const more = box.querySelector(".fuMore");
+  if (more) more.onclick = () => { window.__fuAll = !window.__fuAll; window.__fuSig = ""; loadFollowups(); };
   box.querySelectorAll(".fuTick").forEach((b) => (b.onclick = async () => {
     b.classList.add("done");
     try { await api("PUT", `/api/app/pro/calls/${b.dataset.c}/promises/${b.dataset.n}`, { done: true }); } catch (e) { toast(e.message); b.classList.remove("done"); return; }
