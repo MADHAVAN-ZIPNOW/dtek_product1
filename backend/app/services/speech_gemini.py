@@ -24,6 +24,7 @@ Write the whole call as a conversation, in the order spoken, exactly as said:
 - Numbers (age, years, salary, phone numbers, dates) as digits.
 - There may be loud background noise: traffic, a TV, music, a crowd, other people talking nearby. Write ONLY the two people on this call. Never write words from background voices, TV or music.
 - If a word or a stretch cannot be made out clearly, write [unclear] there. Never guess to fill a gap.
+- Keep EVERY short answer, even a single word such as yes, ok, ஆமா, இல்ல, சரி, no, and the numbers and dates in it: the other person's short replies to the recruiter's questions often carry the facts (for example the recruiter asks 'available after 25 December?' and the answer is only 'ஆமா'). Never drop a short reply.
 - Write a name only as it is really said; if it is unclear, leave the name out. Never invent or guess a word, a name or a number. Skip what you cannot hear clearly.
 - The recruiter is the one who greets from WeCare4U and asks the questions; the other person answers.
 
