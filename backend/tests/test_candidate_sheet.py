@@ -223,3 +223,18 @@ def test_clarity_levels_and_what_the_files_show():
     assert cf.turns_of({**call, "clarity": {"level": "noisy", "percent": 20}}) == [("", cf.NOISY_TEXT)]
     assert cf.clarity_line(call) == "Call clarity: Partly clear (about 70% understood)"
     assert cf.build_docx(call) and cf.build_pptx(call)                          # both files are made with the label
+
+
+def test_gemini_text_far_shorter_than_the_other_listener_is_not_used(monkeypatch, tmp_path):
+    import asyncio
+
+    import httpx
+
+    from app.services import speech_gemini as sg
+    mp3 = tmp_path / "s.mp3"
+    mp3.write_bytes(b"ID3" + b"0" * 200)
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    reply = {"candidates": [{"content": {"parts": [{"text": json.dumps([{"speaker": "other", "text": "I am a nurse and I have ten years experience in home care."}])}]}}]}
+    http = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=reply)))
+    assert asyncio.run(sg.dialogue(http, str(mp3), "R", "C", other_chars=900)) is None     # Gemini kept 60 characters of 900: it lost the call
+    assert asyncio.run(sg.dialogue(http, str(mp3), "R", "C", other_chars=90)) is not None  # about the same amount: used

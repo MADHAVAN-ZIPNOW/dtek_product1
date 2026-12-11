@@ -65,7 +65,9 @@ async def dialogue(http: httpx.AsyncClient, mp3_path: str, me: str, them: str, o
         if words:
             out.append({"speaker": (me or "Recruiter") if str(t.get("speaker", "")).lower().startswith("rec") else (them or "Other"), "text": words})
     total = sum(len(x["text"]) for x in out)
-    if total < 20 or (other_chars >= 200 and total > 2.5 * other_chars):  # far more words than another listener heard: probably invented
-        logger.warning("Gemini transcript was not used (%s characters against %s).", total, other_chars)
+    heard = sum(len(re.sub(r"\[unclear\]", "", x["text"], flags=re.I).strip()) for x in out)  # what Gemini really understood
+    if total < 20 or (other_chars >= 200 and (total > 2.5 * other_chars or heard < 0.5 * other_chars)):
+        # far more words than the other listener (Groq) heard: probably invented. Far fewer: Gemini lost the call (noise), so Groq's reading is used.
+        logger.warning("Gemini transcript was not used (%s characters, %s understood, against %s).", total, heard, other_chars)
         return None
     return out
