@@ -314,7 +314,19 @@ async function renderCalls() {
   };
   $("#sync").onclick = async () => { $("#sync").disabled = true; try { const r = await native("syncNow"); toast(r.message); } catch (e) { toast(e.message); } $("#sync").disabled = false; loadCalls(); };
   $("#manual").onclick = async () => {
-    try { const r = await native("pickRecording", {}); if (r.id) { toast("Sent. Your notes will be ready in a minute."); loadCalls(); } } catch (e) { toast(e.message); }
+    if (cfg.web) { try { const r = await native("pickRecording", {}); if (r.id) { toast("Sent. Your notes will be ready in a minute."); loadCalls(); } } catch (e) { toast(e.message); } return; }
+    try {
+      const picked = await native("pickRecordings", {});
+      const files = picked.files || [];
+      if (!files.length) return;
+      let ok = 0;
+      for (let i = 0; i < files.length; i++) {
+        toast("Uploading " + (i + 1) + " of " + files.length + "…");
+        try { const r = await native("uploadPicked", { uri: files[i].uri, name: files[i].name }); if (r.id) { ok++; loadCalls(); } else toast("Could not send " + files[i].name); } catch (e) { toast(e.message); }
+      }
+      toast(ok === files.length ? "Sent " + ok + (ok === 1 ? " recording" : " recordings") + ". Your notes are being made." : "Sent " + ok + " of " + files.length + ". Try the rest again.");
+      loadCalls();
+    } catch (e) { toast(e.message); }
   };
   if (!calls.length) { try { calls = JSON.parse(localStorage.getItem("callsCache") || "[]"); } catch (e) { calls = []; } if (calls.length) { window.__callsSig = ""; drawCalls(); } }  // the last list shows at once; the fresh one replaces it when the server answers
   await loadCalls();
@@ -367,7 +379,7 @@ function drawCalls() {
     const body = c.status === "processing" ? `<div class="sub"><span class="spin"></span>${esc(c.stage || "Working")}</div>`
       : c.status === "failed" ? `<div class="sub" style="color:#DC2626">${esc(c.error || "Could not be processed")}</div>`
       : `<div class="sub">${esc((c.summary || "").slice(0, 110))}</div><div class="row" style="margin-top:8px;flex-wrap:wrap"><span class="chip blue">💡 ${cnt.ideas || 0}</span><span class="chip green">✔ ${cnt.decisions || 0}</span><span class="chip amber">☑ ${cnt.actions || 0}</span></div>`;
-    return `<button class="glass call" data-id="${c.id}"><div class="title">${esc(c.title || (c.status === "processing" ? "Making your notes…" : "Phone call"))}</div><div class="faint">${who} · ${when(c.started_at)}${durText(c.duration) ? " · ⏱ " + durText(c.duration) : ""}${clarityChip(c.clarity)}</div>${body}</button>`;
+    return `<button class="glass call" data-id="${c.id}"><div class="title">${esc(c.title || (c.status === "processing" ? (c.label ? "Notes for " + c.label : "Making your notes…") : "Phone call"))}</div><div class="faint">${who} · ${when(c.started_at)}${durText(c.duration) ? " · ⏱ " + durText(c.duration) : ""}${clarityChip(c.clarity)}</div>${body}</button>`;
   }).join("");
   l.querySelectorAll(".call[data-id]").forEach((b) => (b.onclick = () => openCall(b.dataset.id)));
   l.querySelectorAll("[data-need]").forEach((b) => (b.onclick = () => openCall(b.dataset.need)));

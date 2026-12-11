@@ -93,6 +93,8 @@
     checkUpdate: async () => ({ available: false, current: "web" }),
     updateCached: async () => ({ available: false, current: "web" }),
     pickRecording: async () => pickRecording(),
+    pickRecordings: async () => ({ files: [] }),  // the browser picks one file at a time with pickRecording; these two exist only on the phone
+    uploadPicked: async () => ({ id: null }),
     saveFile,
     openFile: async () => ({}),
     whatsapp: async (a) => { window.open(a.link, "_blank", "noopener"); return {}; },

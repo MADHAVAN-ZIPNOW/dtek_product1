@@ -236,6 +236,7 @@ object Uploader {
         val fields = mapOf(
             "contact_name" to contact.ifEmpty { parsed.name }, "phone" to phone.ifEmpty { parsed.phone }, "direction" to "", "duration" to "0",
             "started_at" to (if (parsed.startedSec > 0) java.time.Instant.ofEpochSecond(parsed.startedSec) else java.time.Instant.now()).toString(),
+            "label" to name,  // the file's name: shown on the call card while it is being processed
         )
         val reply = c.contentResolver.openInputStream(uri)?.use { Api.upload(c, "/api/app/calls", fields, it, "call.$ext", mime) } ?: return null
         if (reply.status != 202) return null

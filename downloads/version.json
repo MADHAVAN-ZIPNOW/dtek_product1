@@ -1,1 +1,1 @@
-{"versionCode": 53, "versionName": "1.0.52", "notes": "Every call card shows how long the call was and how clear it was. Noisy calls are shown in a clearer way.", "mandatory": false}
+{"versionCode": 54, "versionName": "1.0.53", "notes": "Add a recording: pick several recordings at once and see Uploading 1 of 3. Processing cards show the recording's name.", "mandatory": false}

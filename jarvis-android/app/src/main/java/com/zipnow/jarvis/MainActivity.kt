@@ -383,6 +383,21 @@ class MainActivity : Activity() {
                 return JSONObject().put("folder", Files.folderName(this)).toString()
             }
             "clearFolder" -> { Prefs.setFolder(this, ""); return "{}" }
+            "pickRecordings" -> {  // several recordings at once: the page shows "Uploading 1 of 3" and then sends them one by one
+                val uris = startForUris(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true))
+                val files = JSONArray()
+                for (u in uris) {
+                    var nm = "recording.m4a"
+                    contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) nm = it.getString(0) ?: nm }
+                    try { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (e: Exception) { /* a temporary permission is enough for now */ }
+                    files.put(JSONObject().put("uri", u.toString()).put("name", nm))
+                }
+                return JSONObject().put("files", files).toString()
+            }
+            "uploadPicked" -> {
+                val callId = Uploader.uploadPicked(this, Uri.parse(a.getString("uri")), a.getString("name"), a.optString("phone"), a.optString("contact"))
+                return JSONObject().put("id", callId ?: JSONObject.NULL).toString()
+            }
             "pickRecording" -> {
                 val result = startForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*"))
                 val uri = result?.data ?: return JSONObject().put("id", JSONObject.NULL).toString()
@@ -498,6 +513,22 @@ class MainActivity : Activity() {
         var out: Result? = null
         val code = 1000 + waiting.size
         waiting[code] = { data, resultCode -> out = if (resultCode == RESULT_OK) Result(data?.data) else null; latch.countDown() }
+        runOnUiThread { startActivityForResult(intent, code) }
+        latch.await(300, java.util.concurrent.TimeUnit.SECONDS)
+        return out
+    }
+
+    private fun startForUris(intent: Intent): List<Uri> {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var out: List<Uri> = emptyList()
+        val code = 1000 + waiting.size
+        waiting[code] = { data, resultCode ->
+            if (resultCode == RESULT_OK && data != null) {
+                val clip = data.clipData
+                out = if (clip != null) (0 until clip.itemCount).map { clip.getItemAt(it).uri } else listOfNotNull(data.data)
+            }
+            latch.countDown()
+        }
         runOnUiThread { startActivityForResult(intent, code) }
         latch.await(300, java.util.concurrent.TimeUnit.SECONDS)
         return out
