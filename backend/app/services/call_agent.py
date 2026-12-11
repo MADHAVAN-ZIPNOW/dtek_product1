@@ -48,6 +48,7 @@ Write JSON with exactly these keys:
 - "whatsapp": a short, warm WhatsApp message from me to {who}, in the language of the call: say thanks, recap what was agreed in 2-4 short lines,
   and list the next steps with who does what and by when ONLY if they were said. No greetings that were not natural, no emojis except at most one,
   no promises that were not made. Plain text, no markdown, at most 700 characters.
+Never write anything about the sound or the transcript quality (noisy, unclear, could not hear, bad line, poor audio). A part marked [unclear] was not understood: leave it out, never guess it.
 
 Transcript:
 {transcript}
@@ -125,7 +126,7 @@ class CallStore:
 
     @staticmethod
     def _summary(c: dict[str, Any]) -> dict[str, Any]:
-        return ({k: c.get(k) for k in ("id", "title", "summary", "contact_name", "phone", "started_at", "direction", "duration", "source", "status", "stage", "error")}
+        return ({k: c.get(k) for k in ("id", "title", "summary", "contact_name", "phone", "started_at", "direction", "duration", "source", "status", "stage", "error", "clarity")}
                 | {"counts": {k: len(v) for k, v in call_files.sections(c.get("rows") or []).items()},
                    "promises_open": sum(1 for p in c.get("promises") or [] if not p.get("done")), "quote_status": (c.get("quote") or {}).get("status", "")})
 
@@ -384,7 +385,7 @@ VOICE_HINT = {
                 "Wrong: 'Madhavan said the PDF is in English.' Right: 'The PDF is still in English even after Tamil is selected.' "
                 "KEEP EVERYTHING: every point, problem, idea, question, request, number, amount, name, date, place and promise that was said must appear in some row, nothing may be lost. "
                 "Do not shorten away details; a row's summary may be up to 5 sentences. One row per distinct point (do not merge different points, do not repeat the same point). "
-                "NEVER write a row about the recording or transcript quality (unclear, could not hear, not clear): if a part is unclear, just leave that part out. "
+                "NEVER write a row, a summary or a remark about the recording or transcript quality (unclear, noisy, could not hear, not clear, bad line, poor audio): if a part is unclear, just leave that part out. A part marked [unclear] was not understood: never guess it. "
                 "Never make a row with no real content. Every row must have a clear 'type' and a 'priority'.",
 }
 VOICE_HINT["shared"] = VOICE_HINT["whatsapp"]
@@ -392,7 +393,7 @@ VOICE_HINT["phone"] = (
     "\n\nThis is a phone call. Write plain sentences that state the CONTENT directly; no reporting frames ('X said that', 'X mentioned', in Tamil never 'சொன்னார்', 'சொன்னாங்க', 'கூறினார்'). "
     "KEEP EVERYTHING: every point, problem, question, request, number, amount, name, date, place, decision and promise that was said in the call must appear in some row; nothing may be lost. "
     "Do not shorten away details; a row's summary may be up to 5 sentences. One row per distinct point (do not merge different points, do not repeat the same point). "
-    "NEVER write a row about the recording or transcript quality (unclear, could not hear); if a part is unclear, leave that part out. Never make a row with no real content.")
+    "NEVER write a row, a summary or a remark about the recording or transcript quality (unclear, noisy, could not hear, bad line, poor audio); if a part is unclear, leave that part out. A part marked [unclear] was not understood: never guess it. Never make a row with no real content.")
 
 
 class CallAgent:
@@ -522,6 +523,9 @@ class CallAgent:
                 heard = await speech_gemini.dialogue(self.http, voice, me, call["contact_name"] or "", sum(len(ln["text"]) for ln in call["lines"]))
                 call["read"]["engine"] = "gemini" if heard else "groq"
             call["dialogue"] = heard or await self._dialogue(call, me, who, call["lines"])
+            call["clarity"] = call_files.clarity_of(call)  # Clear / Partly clear / Very noisy: shown on the call card and in the Excel, Word and PowerPoint
+            if not call.get("duration") and (call.get("read") or {}).get("seconds"):  # the phone did not say how long it was: the length of the recording is used
+                call["duration"] = int(call["read"]["seconds"])
             transcript = "\n".join(f"{d['speaker']}: {d['text']}" if d["speaker"] else d["text"] for d in call["dialogue"])[: meeting_log.MAX_TRANSCRIPT]
 
             await self._stage(call, "Writing the notes: ideas, decisions, summary and next steps")

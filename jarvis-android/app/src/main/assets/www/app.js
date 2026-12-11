@@ -294,6 +294,8 @@ function showTab(t) {
 
 // ----- calls -----
 // File name for a call's Word and PowerPoint: date, time, who, title (the Excel is one fixed file, so it ignores this)
+const durText = (n) => { n = Math.round(Number(n) || 0); if (n <= 0) return ""; if (n < 60) return n + " s"; if (n < 3600) return Math.floor(n / 60) + " min" + (n % 60 ? " " + String(n % 60).padStart(2, "0") + " s" : ""); return Math.floor(n / 3600) + " h " + String(Math.floor((n % 3600) / 60)).padStart(2, "0") + " min"; };
+const clarityChip = (c) => { const k = c && c.level; if (k !== "partly" && k !== "noisy") return ""; return `<span class="chip ${k === "noisy" ? "red" : "amber"}" style="margin-left:6px">${k === "noisy" ? "Very noisy" : "Partly clear"}${c.percent != null ? " · " + c.percent + "%" : ""}</span>`; };
 const fileBase = (x) => { const d = new Date(x.started_at), p = (n) => String(n).padStart(2, "0"); const t = isNaN(d) ? (x.started_at || "").slice(0, 10) : `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}${p(d.getMinutes())}`; return `${t} ${x.contact_name || x.phone || "Call"} - ${x.title || "Call"}`; };
 const when = (iso) => { try { return new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); } catch (e) { return iso || ""; } };
 async function renderCalls() {
@@ -350,7 +352,7 @@ function drawCalls() {
   const cf = $("#clearFailed"); if (cf) cf.style.display = calls.some((x) => x.status === "failed") ? "" : "none";
   const q = window.__q || "";
   const shown = q ? calls.filter((x) => [x.title, x.summary, x.contact_name, x.phone].some((v) => (v || "").toLowerCase().includes(q))) : calls;
-  const sig = q + JSON.stringify(calls.map((x) => [x.id, x.status, x.stage, x.title, x.contact_name, x.phone, x.promises_open, x.quote_status, x.started_at]));
+  const sig = q + JSON.stringify(calls.map((x) => [x.id, x.status, x.stage, x.title, x.contact_name, x.phone, x.promises_open, x.quote_status, x.started_at, x.duration, x.clarity && x.clarity.level]));
   if (sig === window.__callsSig && l.childElementCount) return;  // nothing changed since the last look: do not redraw the list (saves battery and avoids flicker)
   window.__callsSig = sig;
   const sub = $("#subline");
@@ -365,7 +367,7 @@ function drawCalls() {
     const body = c.status === "processing" ? `<div class="sub"><span class="spin"></span>${esc(c.stage || "Working")}</div>`
       : c.status === "failed" ? `<div class="sub" style="color:#DC2626">${esc(c.error || "Could not be processed")}</div>`
       : `<div class="sub">${esc((c.summary || "").slice(0, 110))}</div><div class="row" style="margin-top:8px;flex-wrap:wrap"><span class="chip blue">💡 ${cnt.ideas || 0}</span><span class="chip green">✔ ${cnt.decisions || 0}</span><span class="chip amber">☑ ${cnt.actions || 0}</span></div>`;
-    return `<button class="glass call" data-id="${c.id}"><div class="title">${esc(c.title || (c.status === "processing" ? "Making your notes…" : "Phone call"))}</div><div class="faint">${who} · ${when(c.started_at)}</div>${body}</button>`;
+    return `<button class="glass call" data-id="${c.id}"><div class="title">${esc(c.title || (c.status === "processing" ? "Making your notes…" : "Phone call"))}</div><div class="faint">${who} · ${when(c.started_at)}${durText(c.duration) ? " · ⏱ " + durText(c.duration) : ""}${clarityChip(c.clarity)}</div>${body}</button>`;
   }).join("");
   l.querySelectorAll(".call[data-id]").forEach((b) => (b.onclick = () => openCall(b.dataset.id)));
   l.querySelectorAll("[data-need]").forEach((b) => (b.onclick = () => openCall(b.dataset.need)));
@@ -380,7 +382,7 @@ async function openCall(id) {
   s.className = "sheet";
   const sec = c.sections || {};
   s.innerHTML = `<div class="panel"><div class="grab"></div>
-    <h2>${esc(c.title || "Phone call")}</h2><p class="faint">${esc(c.contact_name || c.phone || "Unknown caller")} · ${when(c.started_at)}</p>
+    <h2>${esc(c.title || "Phone call")}</h2><p class="faint">${esc(c.contact_name || c.phone || "Unknown caller")} · ${when(c.started_at)}${durText(c.duration) ? " · ⏱ " + durText(c.duration) : ""}${clarityChip(c.clarity)}</p>
     ${c.status === "failed" ? `<p class="err">${esc(c.error)}</p>` : c.status === "processing" ? `<p class="muted"><span class="spin"></span>${esc(c.stage)}</p>` : `
     <p style="margin-top:10px;line-height:1.5">${esc(c.summary)}</p>
     ${!c.contact_name && !c.phone ? `<div class="sec"><h3>Who was this with?</h3>

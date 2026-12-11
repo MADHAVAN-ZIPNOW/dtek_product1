@@ -207,3 +207,19 @@ def test_gemini_text_far_longer_than_the_other_listener_is_not_used(monkeypatch,
     http = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=reply)))
     assert asyncio.run(sg.dialogue(http, str(mp3), "R", "C", other_chars=300)) is None      # 2000 characters against 300: invented
     assert asyncio.run(sg.dialogue(http, str(mp3), "R", "C", other_chars=1500)) is not None  # similar length: used
+
+
+def test_clarity_levels_and_what_the_files_show():
+    from app.services import call_files as cf
+    assert cf.clarity_of({"read": {"seconds": 100, "unread": 5}, "dialogue": [{"speaker": "A", "text": "hello there friend"}]}) == {"level": "clear", "percent": 95}
+    partly = cf.clarity_of({"read": {"seconds": 100, "unread": 30}, "dialogue": []})
+    assert partly["level"] == "partly" and partly["percent"] == 70
+    noisy = {"read": {"seconds": 100, "unread": 70}, "dialogue": [{"speaker": "A", "text": "[unclear] [unclear] hi"}]}
+    assert cf.clarity_of(noisy)["level"] == "noisy"
+    assert cf.clarity_of({"read": {}, "dialogue": [{"speaker": "A", "text": "[unclear]"}, {"speaker": "B", "text": "ok"}]})["percent"] == 50  # half of the words not understood
+    call = {"id": "x", "started_at": "2026-12-11T10:00:00", "contact_name": "Asha", "dialogue": [{"speaker": "Asha", "text": "[unclear]"}, {"speaker": "Ravi", "text": "Hello Asha"}],
+            "clarity": {"level": "partly", "percent": 70}, "summary": "s", "title": "t", "rows": []}
+    assert cf.turns_of(call) == [("Ravi", "Hello Asha")]                       # a turn that is only [unclear] is not shown
+    assert cf.turns_of({**call, "clarity": {"level": "noisy", "percent": 20}}) == [("", cf.NOISY_TEXT)]
+    assert cf.clarity_line(call) == "Call clarity: Partly clear (about 70% understood)"
+    assert cf.build_docx(call) and cf.build_pptx(call)                          # both files are made with the label

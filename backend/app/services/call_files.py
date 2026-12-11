@@ -151,16 +151,46 @@ LOG_WIDTHS = (12, 8, 22, 16, 34, 60, 14, 10, 34, 34, 16, 14, 14, 16)
 
 ID_COL = 15
 CONV_SHEET = "Conversation"
-CONV_HEADERS = ["Date", "Time", "Contact", "Via", "Speaker", "Said", "ID"]
-CONV_WIDTHS = (12, 8, 22, 16, 22, 100, 4)
+CONV_HEADERS = ["Date", "Time", "Contact", "Via", "Speaker", "Said", "ID", "Clarity"]
+CONV_WIDTHS = (12, 8, 22, 16, 22, 100, 4, 9)
+
+
+CLARITY_LABELS = {"clear": "Clear", "partly": "Partly clear", "noisy": "Very noisy"}
+CLARITY_MARKS = {"clear": "✓", "partly": "~", "noisy": "✗"}
+NOISY_TEXT = "The call was too noisy to write word for word. Play the recording to check."
+
+
+def clarity_of(call: dict[str, Any]) -> dict[str, Any]:
+    """How much of the call was understood: {"level": clear | partly | noisy, "percent": 0-100}. From the seconds without readable speech and from the parts marked [unclear]."""
+    read = call.get("read") or {}
+    secs, unread = float(read.get("seconds") or 0), float(read.get("unread") or 0)
+    pct = 100.0 * (1 - min(unread, secs) / secs) if secs > 0 else 100.0
+    words = unclear = 0
+    for t in call.get("dialogue") or []:
+        text = str(t.get("text") or "")
+        n_unclear = len(re.findall(r"\[unclear\]", text, re.I))
+        unclear += n_unclear
+        words += len(re.sub(r"\[unclear\]", " ", text, flags=re.I).split())
+    if words + unclear:
+        pct *= 1 - unclear / (words + unclear)
+    pct = max(0, min(100, round(pct)))
+    return {"level": "clear" if pct >= 85 else ("partly" if pct >= 50 else "noisy"), "percent": pct}
+
+
+def clarity_line(call: dict[str, Any]) -> str:
+    cl = call.get("clarity") or {}
+    return f"Call clarity: {CLARITY_LABELS[cl['level']]} (about {cl.get('percent', 0)}% understood)" if cl.get("level") in CLARITY_LABELS else ""
 
 
 def turns_of(call: dict[str, Any]) -> list[tuple[str, str]]:
-    """The whole conversation as (speaker, words), in order. When the speakers could not be told apart the words are still all there, with no name."""
+    """The whole conversation as (speaker, words), in order. When the speakers could not be told apart the words are still all there, with no name.
+    A very noisy call has no half-broken sentences: one line says so. A turn that is only [unclear] is left out."""
+    if (call.get("clarity") or {}).get("level") == "noisy":
+        return [("", NOISY_TEXT)]
     dialogue = [(str(t.get("speaker") or ""), str(t.get("text") or "").strip()) for t in (call.get("dialogue") or [])]
     if not any(text for _, text in dialogue):
         dialogue = [("", str(ln.get("text") or "").strip()) for ln in (call.get("lines") or [])]
-    return [(sp, text) for sp, text in dialogue if text]
+    return [(sp, text) for sp, text in dialogue if text and text.strip(" .[]").lower() != "unclear"]
 
 
 def _speaker_kind(call: dict[str, Any], speaker: str) -> str:
@@ -264,13 +294,13 @@ def append_to_log(existing: bytes | None, call: dict[str, Any]) -> bytes:
             for c in cs[1]:
                 c.font, c.fill = Font(bold=True, color="FFFFFF", name=FONT), PatternFill("solid", fgColor=BLUE)
                 c.alignment = Alignment(vertical="center", wrap_text=True)
-            for col, width in zip("ABCDEFG", CONV_WIDTHS):
+            for col, width in zip("ABCDEFGH", CONV_WIDTHS):
                 cs.column_dimensions[col].width = width
             cs.column_dimensions["G"].hidden = True
             cs.freeze_panes = "A2"
         tint = {"me": "E6F1FD", "them": "F1ECFD", "": "F3F3F3"}
         for speaker, words in turns:
-            cs.append([date, clock, contact or phone, via_text(call), speaker or "(not told apart)", words, call.get("id") or ""])
+            cs.append([date, clock, contact or phone, via_text(call), speaker or "(not told apart)", words, call.get("id") or "", CLARITY_MARKS.get((call.get("clarity") or {}).get("level"), "")])
             fill = PatternFill("solid", fgColor=tint[_speaker_kind(call, speaker)])
             for c in cs[cs.max_row]:
                 c.alignment, c.font, c.fill = Alignment(wrap_text=True, vertical="top"), Font(name=FONT, bold=(c.column == 5)), fill
@@ -324,6 +354,10 @@ def _length(seconds: int) -> str:
 def _conversation_docx(doc: Document, call: dict[str, Any]) -> None:
     """Every turn of the conversation in a two-column table: who, and what they said. Rows are tinted per person."""
     turns = turns_of(call)
+    if (call.get("clarity") or {}).get("level") == "noisy":
+        doc.add_heading("Conversation", 1)
+        doc.add_paragraph(NOISY_TEXT).runs[0].italic = True
+        return
     doc.add_heading(f"Conversation ({len(turns)} turns)" if turns else "Conversation", 1)
     if not turns:
         doc.add_paragraph("No speech could be read from this recording.").runs[0].italic = True
@@ -368,6 +402,12 @@ def build_docx(call: dict[str, Any]) -> bytes:
         r.bold, r.font.color.rgb, r.font.size, r.font.name = True, RGBColor(0xFF, 0xFF, 0xFF), Pt(9), FONT
         _shade(top, BLUE)
         bottom.paragraphs[0].add_run(v).font.name = FONT
+    line = clarity_line(call)
+    if line:
+        cp = doc.add_paragraph()
+        cr = cp.add_run(line)
+        cr.bold, cr.font.name = True, FONT
+        cr.font.color.rgb = {"clear": RGBColor(0x38, 0x76, 0x1D), "partly": RGBColor(0xB4, 0x5F, 0x06), "noisy": RGBColor(0xCC, 0x00, 0x00)}[call["clarity"]["level"]]
     doc.add_heading("Summary", 1)
     doc.add_paragraph(call.get("summary") or "")
     me, them = call.get("owner_name") or "Me", call.get("contact_name") or call.get("phone") or "The other person"
@@ -397,10 +437,6 @@ def build_docx(call: dict[str, Any]) -> bytes:
             p = doc.add_paragraph(style="List Bullet")
             p.add_run((r.get("topic") or "") + ": " if r.get("topic") else "").bold = True
             p.add_run(r.get("summary") or "")
-    unread = int((call.get("read") or {}).get("unread") or 0)
-    if unread >= 20:  # be honest about what the notes are built on
-        gap = doc.add_paragraph(f"Note: about {unread} seconds of the recording had no readable speech (silence, noise or unclear audio), so something said then may be missing.")
-        gap.runs[0].italic = True
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
@@ -475,6 +511,8 @@ def build_pptx(call: dict[str, Any]) -> bytes:
     text(s1, 1.2, 2.0, 9.5, 1.7, clip(_title(call), 70), 44, "FFFFFF", True, anchor=MSO_ANCHOR.MIDDLE)
     text(s1, 1.2, 3.8, 9.5, 0.7, f"{me}  and  {them}", 24, "9FD0FF")
     text(s1, 1.2, 4.5, 9.5, 0.6, date, 18, "C8D4F0")
+    if clarity_line(call):
+        text(s1, 1.2, 5.1, 9.5, 0.6, clarity_line(call), 16, {"clear": "9BE08A", "partly": "FFD27A", "noisy": "FF9B9B"}[call["clarity"]["level"]], True)
 
     # 2. summary: counts as coloured chips
     s2 = slide(PAPER)
