@@ -104,6 +104,10 @@ object Prefs {
     fun uploaded(c: Context): Set<String> = set(c, "uploaded")
     fun addUploaded(c: Context, id: String) = putSet(c, "uploaded", set(c, "uploaded").also { it.add(id) })
 
+    /** Where each sent-but-unfinished recording came from (call id -> file address, name, type, details, tries), so it can be sent again if the server restarts while making its notes. */
+    fun sources(c: Context): String = sp(c).getString("pendingSrc", "{}") ?: "{}"
+    fun setSources(c: Context, json: String) = sp(c).edit().putString("pendingSrc", json).apply()
+
     /** Calls sent but not finished yet; the app tells you when each one is ready. */
     fun pending(c: Context): Set<String> = set(c, "pending")
     fun addPending(c: Context, callId: String) = putSet(c, "pending", set(c, "pending").also { it.add(callId) })

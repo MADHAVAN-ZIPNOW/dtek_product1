@@ -1,1 +1,1 @@
-{"versionCode": 58, "versionName": "1.0.57", "notes": "Candidate sheet login: one-tap Send again on a call already in the sheet.", "mandatory": false}
+{"versionCode": 59, "versionName": "1.0.58", "notes": "If the server restarts while making a call's notes, the app sends that recording again by itself.", "mandatory": false}

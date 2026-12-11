@@ -222,8 +222,47 @@ object Uploader {
         Prefs.addUploaded(c, rec.id.toString())
         Prefs.addSentName(c, dupKey)
         Prefs.addSentName(c, "t|" + rec.addedSec)
-        Prefs.addPending(c, JSONObject(reply.body).getString("id"))
+        val newId = JSONObject(reply.body).getString("id")
+        Prefs.addPending(c, newId)
+        remember(c, newId, rec.uri, rec.name, rec.mime, fields, 0)
         return true
+    }
+
+    /** Keeps where a sent recording came from until its notes are made, so the app can send it again by itself if the server restarts in the middle. */
+    private fun remember(c: Context, id: String, uri: Uri, name: String, mime: String, fields: Map<String, String>, tries: Int) {
+        try {
+            try { c.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (e: Exception) { /* not a document address: fine */ }
+            val all = JSONObject(Prefs.sources(c))
+            all.put(id, JSONObject().put("uri", uri.toString()).put("name", name).put("mime", mime).put("tries", tries).put("fields", JSONObject(fields as Map<*, *>)))
+            while (all.length() > 40) all.remove(all.keys().next())
+            Prefs.setSources(c, all.toString())
+        } catch (e: Exception) { /* best effort */ }
+    }
+
+    /** The server restarted while it was making this call's notes (its work died with it): send the same recording again, at most twice, and remove the failed card. */
+    private fun resendAfterRestart(c: Context, id: String): Boolean {
+        try {
+            val all = JSONObject(Prefs.sources(c))
+            val src = all.optJSONObject(id) ?: return false
+            val tries = src.optInt("tries", 0)
+            if (tries >= 2) return false
+            val uri = Uri.parse(src.getString("uri"))
+            val name = src.optString("name", "call.m4a")
+            val f = src.getJSONObject("fields")
+            val fields = HashMap<String, String>()
+            for (k in f.keys()) fields[k] = f.optString(k)
+            val ext = name.substringAfterLast('.', "m4a")
+            val reply = c.contentResolver.openInputStream(uri)?.use { Api.upload(c, "/api/app/calls", fields, it, "call.$ext", src.optString("mime", "audio/mp4")) } ?: return false
+            if (reply.status != 202) return false
+            val newId = JSONObject(reply.body).getString("id")
+            Prefs.removePending(c, id)
+            Prefs.addPending(c, newId)
+            all.remove(id)
+            Prefs.setSources(c, all.toString())
+            remember(c, newId, uri, name, src.optString("mime", "audio/mp4"), fields, tries + 1)
+            Api.request(c, "DELETE", "/api/app/calls/$id")  // the failed card is not needed any more
+            return true
+        } catch (e: Exception) { return false }
     }
 
     fun sizeOf(c: Context, uri: Uri): Long = try { c.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L } catch (e: Exception) { -1L }
@@ -242,6 +281,7 @@ object Uploader {
         if (reply.status != 202) return null
         val id = JSONObject(reply.body).getString("id")
         Prefs.addPending(c, id)
+        remember(c, id, uri, name, mime, fields, 0)
         return id
     }
 
@@ -261,6 +301,7 @@ object Uploader {
                     notify(c, id, "Call notes are ready", call.optString("title").ifEmpty { "Tap to see the notes and your WhatsApp message" })
                 }
                 "failed" -> {
+                    if (call.optString("error").contains("restarted") && resendAfterRestart(c, id)) continue  // sent again by itself
                     Prefs.removePending(c, id)
                     finished++
                     notify(c, id, "A call could not be processed", call.optString("error").ifEmpty { "Please try again." })
