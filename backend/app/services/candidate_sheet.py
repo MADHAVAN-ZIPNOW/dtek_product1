@@ -126,9 +126,9 @@ def _one(raw: dict[str, Any], key: str, allowed: tuple[str, ...]) -> str:
 def _notes(v: Any) -> str:
     """The remarks: a long Tamil line is not cut in the middle of a sentence (the old 260-character cut left half-written remarks). Over the limit, it ends at the last finished sentence."""
     text = "\n".join(" ".join(x.split()) for x in str(v or "").splitlines() if x.strip())
-    if len(text) <= 1800:
+    if len(text) <= 3000:
         return text
-    cut = text[:1800]
+    cut = text[:3000]
     end = max(cut.rfind(". "), cut.rfind("\n"), cut.rfind("। "), cut.rfind("."))
     return (cut[:end + 1] if end > 600 else cut).strip()
 
