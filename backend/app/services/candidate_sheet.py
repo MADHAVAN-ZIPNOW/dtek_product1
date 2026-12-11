@@ -70,16 +70,16 @@ Fill ONLY what was really said about the person. Use an empty string, empty list
 - "qualification": for example "Diploma nurse", "B.Sc. Nursing", "10th", "B.Com", or ""
 - "experience": for example "5 years", "No Experience", or ""
 - "experience_years": the total experience in years as a number (0 for none), or null when not said
-- "salary_text": the expected salary as the person said it, short, for example "25 K", "800/Day", "20 - 25 K", "4000/week", or ""
+- "salary_text": the salary the CANDIDATE expects or asks for, as she said it, short, for example "25 K", "800/Day", "20 - 25 K", "4000/week", or "". A rate or salary that only the RECRUITER quotes or offers (for example "24-hour duty is 1000 to 1200 a day") is NOT her expectation: leave it "" and the numbers 0 unless she herself asks for that amount
 - "salary_min": a number in rupees for the unit below, or 0. "salary_max": the same for the top of a range (same as min when one number), or 0
 - "salary_unit": "month", "day", "week" or "" (when no amount was said, or the unit is unclear)
-- "no_salary_demand": true only if the person said they are not bothered about the salary or expect nothing in particular
+- "no_salary_demand": true if the person said they are not bothered about the salary or expect nothing in particular, or if the recruiter told the pay and she simply agreed to it without asking for more
 - "roles": a list using only these words for the jobs the person is willing to do: "nurse", "care_assistant", "care_taker", "home_assistant", "other", "patient"
 - "work": a list using only "part_time" and "full_time" for the kinds of job they are available for
 - "first_priority": "part_time" or "full_time" if they said which they prefer first, otherwise ""
 - "chennai": "all" if they will work anywhere in Chennai (or will move to Chennai and work anywhere), "selected" ONLY if they said they can work just in certain areas; where they live or stay is NOT a limit (a person who says "I live in Ayanavaram" and is looking for work in Chennai is "all" unless they say they cannot travel), "none" if they cannot work in Chennai at all, "" if not said
 - "hours": "flexible" (any shift or time), "specific" (only certain shifts or hours), "limited" (only a few hours or a very restricted schedule), "" if not said
-- "food_accommodation": "none" (they manage their own food and stay), "food" (needs food provided), "accommodation" (needs a stay or room), "both", "" if not said
+- "food_accommodation": "food" / "accommodation" / "both" ONLY if the CANDIDATE says she needs or asks for food or a stay from the company. If the recruiter tells the facilities (food and room provided) and she just agrees or says okay, that is NOT a requirement: use "none". "none" also when they manage their own food and stay. "" if it was not talked about
 - "joining": "ready" (can join when a job comes), "needs_time" (needs some time to confirm or join), "not_ready" (cannot join or cannot confirm), "pending_family" (must talk to family or husband before confirming), "" if not said
 - "location": the place they live now (area or city), or ""
 - "district": the district in Tamil Nadu (or state or country when outside), or ""
