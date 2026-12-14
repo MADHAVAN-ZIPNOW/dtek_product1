@@ -499,7 +499,7 @@ function renderChat() {
   };
   const fmt = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(https?:\/\/[^\s<)]+)/g, '<a href="$1" data-ext="$1">$1</a>');
   draw();
-  // hands-free: "Hi Talkwise", then talk. The phone listens even when it is locked and answers aloud; what was said shows here too.
+  // hands-free: "Hi Iyampal", then talk. The phone listens even when it is locked and answers aloud; what was said shows here too.
   let lastVoice = 0;
   const drawHf = async () => {
     const box = $("#hf");
@@ -509,8 +509,8 @@ function renderChat() {
     if (sig === box.__sig) return;
     box.__sig = sig;
     box.innerHTML = `<div class="shift"><div class="t"><b>${st.on ? '<span class="pulse"></span>Hands-free is on' : "Hands-free"}</b>
-      <small>${st.on ? "Say <b>Hi Talkwise</b> and ask anything, even with the phone locked. It answers aloud." : "Turn on, then say <b>Hi Talkwise</b>. Works with the phone locked in your pocket."}</small>
-      ${st.on ? `<small>${st.wake === "ready" ? "✔ “Hi Talkwise” is recognised on this phone: nothing is sent until you say it." : st.wake === "downloading" ? "Getting the “Hi Talkwise” listener (about 40 MB, once)…" : st.wake === "failed" ? "The on-device listener could not be downloaded (needs internet once). The server listens instead." : ""}</small>` : ""}
+      <small>${st.on ? "Say <b>Hi Iyampal</b> and ask anything, even with the phone locked. It answers aloud." : "Turn on, then say <b>Hi Iyampal</b>. Works with the phone locked in your pocket."}</small>
+      ${st.on ? `<small>${st.wake === "ready" ? "✔ “Hi Iyampal” is recognised on this phone: nothing is sent until you say it." : st.wake === "downloading" ? "Getting the “Hi Iyampal” listener (about 40 MB, once)…" : st.wake === "failed" ? "The on-device listener could not be downloaded (needs internet once). The server listens instead." : ""}</small>` : ""}
       ${st.on && st.last ? `<small style="white-space:pre-line;margin-top:8px">${esc(st.last)}</small>` : ""}
       ${st.on && !st.tamil ? `<small class="warn">This phone has no Tamil voice, so Iyampal answers in English.</small><button class="btn small" id="hfTts" style="margin-top:8px">Install the Tamil voice</button>` : ""}
       <small style="margin-top:6px">Stops by itself when the battery is low or after 10 hours.</small></div><button class="switch ${st.on ? "on" : ""}" id="hfSw" aria-label="Hands-free"></button></div>`;
@@ -520,7 +520,7 @@ function renderChat() {
         if (!st.on) {
           if (st.shift) { toast("Waiter mode is using the microphone. End the shift first."); return; }
           const p = await native("restPerms"); if (!p.mic) { toast("The microphone must be allowed."); return; }
-          await native("assistStart"); toast("Say “Hi Talkwise”.");
+          await native("assistStart"); toast("Say “Hi Iyampal”.");
         } else { await native("assistStop"); toast("Hands-free is off."); }
       } catch (e) { toast(e.message); }
       box.__sig = ""; drawHf();

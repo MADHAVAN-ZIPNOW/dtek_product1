@@ -24,7 +24,7 @@ import java.util.Locale
 import java.util.concurrent.LinkedBlockingQueue
 
 /**
- * Hands-free Talkwise. The phone listens, even when it is locked in a pocket. A piece of speech is sent to the server; the server answers only after "Hi Talkwise"
+ * Hands-free Iyampal. The phone listens, even when it is locked in a pocket. A piece of speech is sent to the server; the server answers only after "Hi Iyampal"
  * (or inside a running conversation) and the answer is spoken aloud. While Iyampal speaks, the microphone is ignored so it never hears itself.
  * Nothing is saved on the phone; speech that is not for Iyampal is dropped on the server.
  */
@@ -51,7 +51,7 @@ class AssistService : Service(), TextToSpeech.OnInitListener {
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Hands-free Iyampal", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 3, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Iyampal is listening")
-            .setContentText("Say “Hi Talkwise”. Open Talkwise to turn hands-free off.").setContentIntent(open).setOngoing(true).build()
+            .setContentText("Say “Hi Iyampal”. Open Iyampal to turn hands-free off.").setContentIntent(open).setOngoing(true).build()
         try {
             if (Build.VERSION.SDK_INT >= 30) startForeground(1802, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(1802, n)
         } catch (e: Exception) {
@@ -63,7 +63,7 @@ class AssistService : Service(), TextToSpeech.OnInitListener {
             running = true
             tts = TextToSpeech(applicationContext, this)
             lock = (getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dtek:assist").also { it.acquire(12 * 3600 * 1000L) }
-            Thread { WakeDetector.prepare(applicationContext) }.start()  // the on-device "Hi Talkwise" model (downloaded once); until it is ready the server checks the words
+            Thread { WakeDetector.prepare(applicationContext) }.start()  // the on-device "Hi Iyampal" model (downloaded once); until it is ready the server checks the words
             Thread { sender() }.start()
             Thread { listen() }.start()
         }
@@ -137,11 +137,11 @@ class AssistService : Service(), TextToSpeech.OnInitListener {
                     val seconds = piece.size() / 32000.0
                     if (quiet >= 45 || seconds >= 25) {
                         val awake = System.currentTimeMillis() < awakeUntil
-                        // "Hi Talkwise" is short: when no conversation is running, long talk is not even sent (saves the free speech quota and the battery)
+                        // "Hi Iyampal" is short: when no conversation is running, long talk is not even sent (saves the free speech quota and the battery)
                         if (voiced >= 10 && (awake || seconds <= 9.0)) {
                             val pcm = lift(piece.toByteArray())
                             if (awake) offer(Piece(wav(pcm, rate), true))
-                            else if (WakeDetector.heard(pcm)) {  // sounds like "Hi Talkwise": only now does anything leave the phone
+                            else if (WakeDetector.heard(pcm)) {  // sounds like "Hi Iyampal": only now does anything leave the phone
                                 try { (tone ?: android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 55).also { tone = it }).startTone(android.media.ToneGenerator.TONE_PROP_ACK, 120) } catch (e: Exception) { }
                                 offer(Piece(wav(pcm, rate), WakeDetector.ready()))
                             }

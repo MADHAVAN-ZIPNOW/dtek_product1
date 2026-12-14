@@ -99,3 +99,10 @@ def test_password_reset_with_an_emailed_code():
         users.sign_in("ravi@example.com", "longpassword1")
     with pytest.raises(AccountError):  # the code works once
         users.finish_reset("ravi@example.com", code, "another12345")
+
+
+def test_iyampal_wake_word_and_old_names_both_work():
+    assert split_wake("Hi Iyampal, what is the time") == (True, "what is the time")
+    assert split_wake("hey iyambal search news") == (True, "search news")
+    assert split_wake("Hi Talkwise what time") == (True, "what time")
+    assert split_wake("I am palatable food")[0] is False

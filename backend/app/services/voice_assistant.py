@@ -1,4 +1,4 @@
-"""Hands-free Talkwise: the phone listens for "Hi Talkwise", then talks with the person (answers are short and meant to be spoken aloud).
+"""Hands-free Iyampal: the phone listens for "Hi Talkwise", then talks with the person (answers are short and meant to be spoken aloud).
 
 The phone cuts the sound into pieces of speech and sends each piece here. A piece is read to text (Groq Whisper). Unless the person said "Hi Talkwise" (or is
 already in a conversation: 30 seconds after the last answer) the piece is ignored and thrown away. Nothing about ignored speech is kept.
@@ -15,7 +15,7 @@ import httpx
 from . import speech_groq
 from .restaurant import RestaurantError
 
-NAME = r"(?:talk[\s.\-]*wi[sz]e|d[\s.\-]*tech?|d[\s.\-]*tek|dee[\s.\-]*tek|dtek|detec|detek|டி[\s.\-]*டெக்|டீ[\s.\-]*டெக்|டிடெக்)"
+NAME = r"(?:(?:iy|ey|ay|i|ee)[\s.\-]*(?:a|u)?m[\s.\-]*(?:pal|bal|paul|pul|ball)|இயம்பல்|இயம்பால்|இயம்பள்|talk[\s.\-]*wi[sz]e|d[\s.\-]*tech?|d[\s.\-]*tek|dee[\s.\-]*tek|dtek|detec|detek|டி[\s.\-]*டெக்|டீ[\s.\-]*டெக்|டிடெக்)"
 GREET = r"(?:hi|hey|hello|ok|okay|hai|hay|ஹாய்|ஹலோ|ஹே|ஓகே)"
 WAKE = re.compile(rf"(?<!\w){GREET}[\s,.!\-]*{NAME}(?!\w)|^\W*{NAME}(?!\w)", re.I)
 END = re.compile(r"^\W*(?:ok(?:ay)?\W+)?(?:thanks?|thank you|bye|stop|that'?s all|that is all|never ?mind|நன்றி|போதும்|சரி போதும்)\W*$", re.I)
@@ -27,7 +27,7 @@ NOT_SPEECH = {"you", "thank you", "thanks for watching", "bye", "okay", "ok", "u
 
 
 def split_wake(text: str) -> tuple[bool, str]:
-    """(said "Hi Talkwise", what was said after it)."""
+    """(said "Hi Iyampal", what was said after it)."""
     m = WAKE.search(text)
     if not m:
         return False, text.strip()
@@ -45,7 +45,7 @@ class VoiceAssistant:
         key = speech_groq.api_key()
         if not key:
             raise RestaurantError("GROQ_API_KEY is not set on the server, so voice cannot be read.", 503)
-        data = {"model": speech_groq.model(), "response_format": "verbose_json", "temperature": "0", "prompt": "Hi Talkwise. Hey Talkwise. Hello Talkwise. Hi DTEK. வணக்கம் Talkwise."}
+        data = {"model": speech_groq.model(), "response_format": "verbose_json", "temperature": "0", "prompt": "Hi Iyampal. Hey Iyampal. Hello Iyampal. Hi Talkwise. Hi DTEK. வணக்கம் Iyampal. இயம்பல்."}
         lang = os.getenv("VOICE_LANGUAGE", "").strip()
         if lang:
             data["language"] = lang
@@ -90,7 +90,7 @@ class VoiceAssistant:
             notes = self.calls._notes(user["id"], message)
         except Exception:  # noqa: BLE001
             notes = ""
-        system = (f"You are Talkwise, the voice assistant on {user['name']}'s phone. You can search the web for anything current. " + VOICE_RULES + (ENGLISH_ONLY if not tamil else "")
+        system = (f"You are Iyampal, the voice assistant on {user['name']}'s phone. You can search the web for anything current. " + VOICE_RULES + (ENGLISH_ONLY if not tamil else "")
                   + (f"\nWhat was said in their own phone calls (use it only when they ask about their calls): {notes[:4000]}" if notes else ""))
         msgs = [{"role": "system", "content": system}] + [{"role": "assistant" if h["role"] == "assistant" else "user", "content": h["text"][:600]} for h in history[-4:]] + [{"role": "user", "content": message}]
         try:

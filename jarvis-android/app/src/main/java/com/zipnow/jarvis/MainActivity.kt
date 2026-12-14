@@ -256,7 +256,7 @@ class MainActivity : Activity() {
                 if (!Uploader.has(this, Manifest.permission.RECORD_AUDIO)) throw IllegalStateException("Allow the microphone for Iyampal first.")
                 if (Prefs.shift(this)) throw IllegalStateException("Waiter mode is using the microphone. End the shift first.")
                 Prefs.setAssist(this, true)
-                Prefs.setAssistLast(this, "Listening. Say “Hi Talkwise”.")
+                Prefs.setAssistLast(this, "Listening. Say “Hi Iyampal”.")
                 runOnUiThread { AssistService.sync(this) }
                 return JSONObject().put("on", true).toString()
             }

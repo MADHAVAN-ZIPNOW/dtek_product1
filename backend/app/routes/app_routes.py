@@ -343,7 +343,7 @@ async def chat(body: Chat, request: Request, user: User) -> dict:
 
 @router.post("/assistant/listen")
 async def assistant_listen(request: Request, user: User, audio: UploadFile = File(...), forced: int = 0, tamil: int = 1) -> dict:
-    """Hands-free Talkwise: one piece of speech from the phone. Answers only after "Hi Talkwise" (or inside a running conversation); other speech is dropped."""
+    """Hands-free Iyampal: one piece of speech from the phone. Answers only after "Hi Iyampal" (or inside a running conversation); other speech is dropped."""
     if not _limiter_voice.check(user["id"]):
         raise HTTPException(status_code=429, detail="Slow down a little.")
     data = await audio.read(3_000_001)
