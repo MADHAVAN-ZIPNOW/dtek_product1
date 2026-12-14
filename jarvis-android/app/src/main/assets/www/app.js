@@ -398,7 +398,7 @@ async function openCall(id) {
   s.innerHTML = `<div class="panel"><div class="grab"></div>
     <h2>${esc(c.title || "Phone call")}</h2><p class="faint">${esc(c.contact_name || c.phone || "Unknown caller")} · ${when(c.started_at)}${durText(c.duration) ? " · ⏱ " + durText(c.duration) : ""}${clarityChip(c.clarity)}</p>
     ${c.status === "failed" ? `<p class="err">${esc(c.error)}</p>` : c.status === "processing" ? `<p class="muted"><span class="spin"></span>${esc(c.stage)}</p>` : `
-    <p style="margin-top:10px;line-height:1.5">${esc(c.summary)}</p>
+    <p style="margin-top:10px;line-height:1.5;white-space:pre-line">${esc(c.summary)}</p>
     ${(!c.contact_name && !c.phone) || (c.candidate_sheet && !c.phone) ? `<div class="sec"><h3>Who was this with?</h3>
       <input class="input" id="whoName" list="whoList" placeholder="Name" value="${esc(c.contact_name || "")}" autocomplete="off" />
       <input class="input" id="whoPhone" type="tel" inputmode="tel" placeholder="Mobile number (it goes into the sheet)" autocomplete="off" style="margin-top:8px" /><datalist id="whoList">${[...new Set(calls.map((x) => x.contact_name).filter(Boolean))].map((n) => `<option value="${esc(n)}">`).join("")}</datalist>

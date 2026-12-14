@@ -196,8 +196,28 @@ object Uploader {
         }
         val parsed = parseFileName(fileName)
         val b = best
-        if (b != null) return CallInfo(b.phone.ifEmpty { parsed.phone }, b.name.ifEmpty { parsed.name }, b.direction, b.duration, parsed.startedSec)
-        return CallInfo(parsed.phone, parsed.name, "", 0, parsed.startedSec)
+        val name = (b?.name ?: "").ifEmpty { parsed.name }
+        var phone = (b?.phone ?: "").ifEmpty { parsed.phone }
+        if (phone.isEmpty()) phone = lookupPhone(c, name, parsed.startedSec)   // a saved contact puts only the NAME in the file name: the number is found in the call log
+        return CallInfo(phone, name, b?.direction ?: "", b?.duration ?: 0, parsed.startedSec)
+    }
+
+    /** The phone number for a recording that only has a name: the call-log entry at the time the call started, else the newest call-log entry with that saved name. Needs the call-log permission; "" when it is not found. */
+    fun lookupPhone(c: Context, name: String, startedSec: Long): String {
+        if (!has(c, Manifest.permission.READ_CALL_LOG) || (name.isEmpty() && startedSec <= 0)) return ""
+        return try {
+            var byTime = ""; var byName = ""; var bestGap = Long.MAX_VALUE
+            c.contentResolver.query(CallLog.Calls.CONTENT_URI, arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.DATE), null, null, "${CallLog.Calls.DATE} DESC")?.use { cur ->
+                var seen = 0
+                while (cur.moveToNext() && seen++ < 600) {
+                    val num = cur.getString(0) ?: ""
+                    if (num.isEmpty()) continue
+                    if (startedSec > 0) { val gap = Math.abs(cur.getLong(2) / 1000 - startedSec); if (gap < 240 && gap < bestGap) { bestGap = gap; byTime = num } }
+                    if (byName.isEmpty() && name.isNotEmpty() && (cur.getString(1) ?: "").equals(name, ignoreCase = true)) byName = num
+                }
+            }
+            byTime.ifEmpty { byName }
+        } catch (e: Exception) { "" }
     }
 
     val LOCK = Any()
@@ -306,7 +326,7 @@ object Uploader {
         val ext = name.substringAfterLast('.', "m4a")
         val parsed = parseFileName(name)
         val fields = mapOf(
-            "contact_name" to contact.ifEmpty { parsed.name }, "phone" to phone.ifEmpty { parsed.phone }, "direction" to "", "duration" to "0",
+            "contact_name" to contact.ifEmpty { parsed.name }, "phone" to phone.ifEmpty { parsed.phone.ifEmpty { lookupPhone(c, contact.ifEmpty { parsed.name }, parsed.startedSec) } }, "direction" to "", "duration" to "0",
             "started_at" to (if (parsed.startedSec > 0) java.time.Instant.ofEpochSecond(parsed.startedSec) else java.time.Instant.now()).toString(),
             "label" to name,  // the file's name: shown on the call card while it is being processed
         )

@@ -44,7 +44,7 @@ the people spoke. English words stay in ENGLISH letters, even in the middle of a
 
 Write JSON with exactly these keys:
 - "title": a short title for the call (max 8 words).
-- "summary": 3 to 6 short sentences: what the call was about, what was agreed, what happens next. Do not invent anything that was not said.
+- "summary": a clear written account, 3 to 8 short lines separated by a line break, one point per line, in plain words, about the PEOPLE and what was said or agreed (use their names, not "I" or "you"). Cover: what the call was about, what each side said, asked, agreed to or refused, the numbers, dates and places mentioned, and what happens next and who does it. Never copy sentences from the transcript and never write it as a conversation: no greetings, no "sir", no filler or hesitations, no question and answer pairs. When someone only says yes, ஆமா or ok to a question, read the question before it and write the fact it confirms (for example "Agreed to meet on Friday at 10 AM"). Do not invent anything that was not said.
 - "whatsapp": a short, warm WhatsApp message from me to {who}, in the language of the call: say thanks, recap what was agreed in 2-4 short lines,
   and list the next steps with who does what and by when ONLY if they were said. No greetings that were not natural, no emojis except at most one,
   no promises that were not made. Plain text, no markdown, at most 700 characters.
