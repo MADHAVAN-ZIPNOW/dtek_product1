@@ -1,4 +1,4 @@
-/* Talkwise phone app. Runs inside a WebView; everything that touches the phone goes through the Native bridge (see MainActivity.kt). */
+/* Iyampal phone app. Runs inside a WebView; everything that touches the phone goes through the Native bridge (see MainActivity.kt). */
 "use strict";
 
 // ---------- bridge ----------
@@ -13,7 +13,7 @@ window.__cb = (id, ok, json) => {
 const native = (method, args) => new Promise((resolve, reject) => {
   const id = "c" + ++seq;
   pending[id] = { resolve, reject };
-  if (!window.Native) { reject(new Error("Open this in the Talkwise app.")); return; }
+  if (!window.Native) { reject(new Error("Open this in the Iyampal app.")); return; }
   window.Native.call(id, method, JSON.stringify(args || {}));
 });
 
@@ -33,7 +33,7 @@ function toast(text) {
 
 function orb(size, state = "idle", id = "") {
   const face = (n) => `<div class="f f${n}">${n <= 2 ? '<img src="dtek-logo.png" alt="" />' : ""}</div>`;
-  return `<div class="hero ${size < 70 ? "mini" : ""}" ${id ? `id="${id}"` : ""} data-state="${state}" style="--s:${size}px" role="img" aria-label="Talkwise"><span class="hero-halo"></span><div class="hero-shake"><div class="hero-stage">` +
+  return `<div class="hero ${size < 70 ? "mini" : ""}" ${id ? `id="${id}"` : ""} data-state="${state}" style="--s:${size}px" role="img" aria-label="Iyampal"><span class="hero-halo"></span><div class="hero-shake"><div class="hero-stage">` +
     `<div class="hero-cube">${[1, 2, 3, 4, 5, 6].map(face).join("")}</div><div class="hero-core"><i></i><i></i><i></i><i></i><i></i><i></i></div>` +
     `<div class="hero-sparks"><i></i><i></i><i></i><i></i><i></i><i></i></div></div></div></div>`;
 }
@@ -63,7 +63,7 @@ async function api(method, path, body) {
   return data;
 }
 
-// ---------- scenes: Talkwise' own animated backgrounds, cross-fading ----------
+// ---------- scenes: Iyampal' own animated backgrounds, cross-fading ----------
 (function scenes() {
   const stars = $("#stars");
   const rnd = (i, k) => { const x = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); };
@@ -98,7 +98,7 @@ function renderAuth(mode = "in") {
     <div class="stage" id="stage">
       
       <div class="glass card">
-        <img class="logo" src="logo-icon.png" alt="Talkwise" width="72" height="72" /><div class="wordmark">Talkwise</div>
+        <img class="logo" src="logo-icon.png" alt="Iyampal" width="72" height="72" /><div class="wordmark">Iyampal</div>
         <p class="tagline">Your phone calls, turned into notes, Excel, Word and PowerPoint files, and a WhatsApp message.</p>
         <div class="seg"><button data-m="in" class="${mode === "in" ? "on" : ""}">Sign in</button><button data-m="up" class="${mode === "up" ? "on" : ""}">Create account</button></div>
         <form id="authForm" class="stack" autocomplete="on">
@@ -142,7 +142,7 @@ function renderAuth(mode = "in") {
 function serverSheet() {
   const s = document.createElement("div");
   s.className = "sheet";
-  s.innerHTML = `<div class="panel"><div class="grab"></div><h2>Server address</h2><p class="muted" style="margin:6px 0 12px">The address of the computer that runs Talkwise. Usually you never need to change this.</p>
+  s.innerHTML = `<div class="panel"><div class="grab"></div><h2>Server address</h2><p class="muted" style="margin:6px 0 12px">The address of the computer that runs Iyampal. Usually you never need to change this.</p>
     <input class="input" id="srvUrl" value="${esc(cfg.server)}" inputmode="url" autocapitalize="off" /><div class="err" id="srvMsg" style="margin:8px 0"></div>
     <div class="row"><button class="btn" id="srvTest">Test</button><button class="btn primary" id="srvSave">Save</button></div></div>`;
   document.body.appendChild(s);
@@ -161,7 +161,7 @@ const BRANDS = {
   oppo: ["Open the <b>Phone</b> app", "Tap <b>⋮</b> or the settings icon", "Tap <b>Call recording</b>", "Turn on <b>Auto-record calls</b> for all numbers"],
   vivo: ["Open the <b>Phone</b> app", "Tap <b>⋮</b> or the settings icon, then <b>Settings</b>", "Tap <b>Call recording</b>", "Turn on automatic recording for all calls"],
   google: ["Open the <b>Phone</b> app", "Tap <b>⋮</b>, then <b>Settings</b>", "Tap <b>Call Recording</b> (if you see it)", "Turn on <b>Always record</b> for the numbers you want. If your phone has no Call Recording, use speakerphone (see below)."],
-  iphone: ["Your iPhone needs <b>iOS 18.1 or newer</b> (Settings, General, Software Update). Older iPhones cannot record calls.", "During a call, tap the <b>Record</b> button on the call screen", "Both people hear a short notice that the call is being recorded. Tap the button again, or hang up, to stop", "Open the <b>Notes</b> app, find the call in the <b>Call Recordings</b> folder, tap <b>Share</b>, then <b>Save to Files</b>", "Open Talkwise and tap <b>Add a recording</b>, then pick that file"],
+  iphone: ["Your iPhone needs <b>iOS 18.1 or newer</b> (Settings, General, Software Update). Older iPhones cannot record calls.", "During a call, tap the <b>Record</b> button on the call screen", "Both people hear a short notice that the call is being recorded. Tap the button again, or hang up, to stop", "Open the <b>Notes</b> app, find the call in the <b>Call Recordings</b> folder, tap <b>Share</b>, then <b>Save to Files</b>", "Open Iyampal and tap <b>Add a recording</b>, then pick that file"],
   other: ["Open the <b>Phone</b> app", "Open its <b>Settings</b> (usually <b>⋮</b> at the top)", "Look for <b>Call recording</b> or <b>Record calls</b>", "Turn on automatic recording for all calls"],
 };
 function brandKey(b) {
@@ -182,38 +182,38 @@ function renderSetup(step) {
   const head = (title, sub) => `<div style="text-align:center">${orb(80, step === 5 ? "success" : "idle", "setOrb")}</div>${dots}<h2 style="text-align:center">${title}</h2><p class="muted" style="text-align:center;line-height:1.5">${sub}</p>`;
   let body = "";
   if (step === 0) {
-    body = `${head("Welcome, " + esc((user && user.name || "").split(" ")[0]), "Talkwise listens to your phone calls for you: it writes what was said, finds the ideas, decisions and tasks, makes your files and prepares a WhatsApp message.")}
-      <div class="glass pad stack"><div class="item">🔒 Your calls are private to your account.</div><div class="item">🎙️ Talkwise only reads the recordings your phone's own call recorder saves. It never listens in live.</div><div class="item">📁 You choose where your Excel, Word and PowerPoint files are kept.</div></div>
+    body = `${head("Welcome, " + esc((user && user.name || "").split(" ")[0]), "Iyampal listens to your phone calls for you: it writes what was said, finds the ideas, decisions and tasks, makes your files and prepares a WhatsApp message.")}
+      <div class="glass pad stack"><div class="item">🔒 Your calls are private to your account.</div><div class="item">🎙️ Iyampal only reads the recordings your phone's own call recorder saves. It never listens in live.</div><div class="item">📁 You choose where your Excel, Word and PowerPoint files are kept.</div></div>
       <div class="notice">Please tell the people you speak with that calls may be recorded. Many places require their consent.</div>
       <button class="btn primary" id="next">Let's set it up</button>`;
   } else if (step === 1) {
-    body = `${head("Allow what Talkwise needs", "Android will ask you for each one. You can change them later in Settings.")}
+    body = `${head("Allow what Iyampal needs", "Android will ask you for each one. You can change them later in Settings.")}
       <div class="glass pad" id="permList"></div>
       <button class="btn primary" id="allow">Allow permissions</button><button class="btn ghost" id="next">Continue</button>`;
   } else if (step === 2) {
     const k = brandKey(cfg.brand);
-    body = `${head("Turn on call recording", cfg.web ? "Talkwise cannot switch recording on for you: only your phone's Phone app can. On an iPhone you record each call yourself, then add the recording to Talkwise." : "Your phone records the call. Talkwise then picks the recording up by itself. Android only lets the Phone app switch this on, so it takes one minute, once.")}
+    body = `${head("Turn on call recording", cfg.web ? "Iyampal cannot switch recording on for you: only your phone's Phone app can. On an iPhone you record each call yourself, then add the recording to Iyampal." : "Your phone records the call. Iyampal then picks the recording up by itself. Android only lets the Phone app switch this on, so it takes one minute, once.")}
       <div class="glass pad"><b>Steps on your ${esc(cfg.brand || "phone")}</b><ol class="how">${BRANDS[k].map((s) => `<li>${s}</li>`).join("")}</ol></div>
       ${cfg.web ? "" : `<button class="btn" id="openRec">Open my phone's call settings</button>`}
-      <div class="notice">No call recorder on your phone? Put important calls on <b>speakerphone</b> and Talkwise can add the recording from the Calls screen. The sound is not as clear.</div>
+      <div class="notice">No call recorder on your phone? Put important calls on <b>speakerphone</b> and Iyampal can add the recording from the Calls screen. The sound is not as clear.</div>
       <button class="btn primary" id="next">I turned it on</button><button class="btn ghost" id="skip">Skip for now</button>`;
   } else if (step === 3) {
     const hint = { samsung: "Call", xiaomi: "MIUI / sound_recorder / call_rec", oppo: "Music / Recordings / Call Recordings", vivo: "Record / Call", google: "Recordings", other: "Recordings" }[brandKey(cfg.brand)];
-    body = `${head("Where does your phone save call recordings?", "Every phone keeps them in its own folder. Pick that folder and Talkwise looks at it every few seconds, so each new call is sent for notes as soon as it ends.")}
+    body = `${head("Where does your phone save call recordings?", "Every phone keeps them in its own folder. Pick that folder and Iyampal looks at it every few seconds, so each new call is sent for notes as soon as it ends.")}
       <div class="glass pad stack"><div id="recName" class="muted">${cfg.recFolder ? "Folder: <b>" + esc(cfg.recFolder) + "</b>" : "No folder chosen yet."}</div>
         <button class="btn" id="pickRec">Choose the call recordings folder</button></div>
       <div class="notice">On a ${esc(cfg.brand || "phone")} it is usually <b>${esc(hint)}</b>. Not sure? Open your file manager, go to Audio, tap a call recording and look at its folder. Choose that folder, then tap <b>Use this folder</b>.</div>
       <button class="btn primary" id="next">${cfg.recFolder ? "Continue" : "Skip for now"}</button>`;
   } else if (step === 4) {
-    body = `${head("Where should your files go?", "Pick a folder in Google Drive, OneDrive, Dropbox or on your phone. Use the account you want. Talkwise puts every call's Excel, Word and PowerPoint there.")}
+    body = `${head("Where should your files go?", "Pick a folder in Google Drive, OneDrive, Dropbox or on your phone. Use the account you want. Iyampal puts every call's Excel, Word and PowerPoint there.")}
       <div class="glass pad stack"><div id="folderName" class="muted">${cfg.folder ? "Folder: <b>" + esc(cfg.folder) + "</b>" : "No folder chosen yet. Files go to Downloads/DTEK."}</div>
         <button class="btn" id="pick">Choose a folder or account</button></div>
       <button class="btn primary" id="next">Continue</button>`;
   } else {
-    body = `${head("Keep Talkwise running", "Phones stop apps in the background to save battery. If Talkwise is stopped, new calls are not picked up by themselves. Do these 2 things once.")}
+    body = `${head("Keep Iyampal running", "Phones stop apps in the background to save battery. If Iyampal is stopped, new calls are not picked up by themselves. Do these 2 things once.")}
       <div class="glass pad stack">
-        <div><b>1. Auto-launch</b><div class="faint">Turn the switch ON for Talkwise, so the phone starts it again if it was closed.</div></div><button class="btn" id="auto">Open auto-launch settings</button>
-        <div><b>2. Lock Talkwise in recent apps</b><div class="faint">Open the recent-apps screen, press and hold the Talkwise card (or tap its icon), and choose Lock. Then clearing apps will not close Talkwise.</div></div>
+        <div><b>1. Auto-launch</b><div class="faint">Turn the switch ON for Iyampal, so the phone starts it again if it was closed.</div></div><button class="btn" id="auto">Open auto-launch settings</button>
+        <div><b>2. Lock Iyampal in recent apps</b><div class="faint">Open the recent-apps screen, press and hold the Iyampal card (or tap its icon), and choose Lock. Then clearing apps will not close Iyampal.</div></div>
       </div>
       <button class="btn green" id="finish">Start taking my call notes</button>`;
   }
@@ -266,7 +266,7 @@ function renderHome() {
     <div class="top"><button class="burger" id="burger" aria-label="Menu"><i></i><i></i><i></i></button><div class="grow"><b id="tabTitle"></b><div class="faint" id="subline"></div></div><span class="pill" id="watchPill"></span></div>
     <div class="content" id="content"></div>
     <div class="drawer" id="drawer"><div class="scrim" id="scrim"></div>
-      <aside class="side"><div class="sidehead"><div class="mini">${orb(44, "idle", "miniOrb")}</div><div class="grow"><b>Hi ${esc((user && user.name || "").split(" ")[0])}</b><div class="faint">Talkwise</div></div></div>
+      <aside class="side"><div class="sidehead"><div class="mini">${orb(44, "idle", "miniOrb")}</div><div class="grow"><b>Hi ${esc((user && user.name || "").split(" ")[0])}</b><div class="faint">Iyampal</div></div></div>
         <nav class="sidenav">${items.map(([k, t, d]) => `<button data-t="${k}">${ICON[k]}<span class="lbl"><b>${t}</b><small>${d}</small></span></button>`).join("")}</nav></aside></div></section>`;
   app.querySelectorAll(".sidenav button").forEach((b) => (b.onclick = () => { drawer(false); if (b.dataset.t !== tab || !$("#content").firstChild) showTab(b.dataset.t); }));
   $("#burger").onclick = () => drawer(true);
@@ -322,16 +322,16 @@ async function renderCalls() {
       let ok = 0;
       for (let i = 0; i < files.length; i++) {
         toast("Uploading " + (i + 1) + " of " + files.length + "…");
-        try { const r = await native("uploadPicked", { uri: files[i].uri, name: files[i].name }); if (r.id) { ok++; loadCalls(); } else toast("Could not send " + files[i].name); } catch (e) { toast(e.message); }
+        try { const r = await native("uploadPicked", { uri: files[i].uri, name: files[i].name }); if (r.id) { ok++; loadCalls(); } else toast("Could not send " + files[i].name + " now. The app will try again by itself."); } catch (e) { toast(e.message); }
       }
-      toast(ok === files.length ? "Sent " + ok + (ok === 1 ? " recording" : " recordings") + ". Your notes are being made." : "Sent " + ok + " of " + files.length + ". Try the rest again.");
+      toast(ok === files.length ? "Sent " + ok + (ok === 1 ? " recording" : " recordings") + ". Your notes are being made." : "Sent " + ok + " of " + files.length + ". The rest will be sent by themselves.");
       loadCalls();
     } catch (e) { toast(e.message); }
   };
   if (!calls.length) { try { calls = JSON.parse(localStorage.getItem("callsCache") || "[]"); } catch (e) { calls = []; } if (calls.length) { window.__callsSig = ""; drawCalls(); } }  // the last list shows at once; the fresh one replaces it when the server answers
   await loadCalls();
   loadFollowups();
-  pollTimer = setInterval(() => { if (!document.hidden && !sheetOpen && tab === "calls") { loadCalls(); loadFollowups(); } }, 5000);  // new calls and WhatsApp voice messages show up on their own
+  let pollN = 0; pollTimer = setInterval(() => { if (!document.hidden && !sheetOpen && tab === "calls") { loadCalls(); if (++pollN % 3 === 0) loadFollowups(); } }, 6000);  // new calls and WhatsApp voice messages show up on their own
 }
 // the promises still open, from every call: what to remember today
 async function loadFollowups() {
@@ -372,7 +372,7 @@ function drawCalls() {
   const sub = $("#subline");
   if (sub) sub.textContent = calls.length ? calls.length + " call" + (calls.length === 1 ? "" : "s") + " noted" : "Ready for your first call";
   if (calls.length && !shown.length) { l.innerHTML = `<div class="glass empty"><p><b>No call matches “${esc(q)}”.</b></p><p>Try a name, a number or a word from the summary.</p></div>`; return; }
-  if (!calls.length) { l.innerHTML = `<div class="glass empty">${orb(72, "idle")}<p style="margin-top:12px"><b>No calls yet.</b></p><p>${cfg.web ? "Tap <b>Add a recording</b> and pick a call recording from your Files or Voice Memos." : "Make or take a call with call recording on. Talkwise picks the recording up as soon as it is saved,"} Your notes, files and WhatsApp message appear here a minute or two later.</p><button class="btn small" id="trouble" style="margin-top:12px">Not showing? Troubleshoot</button></div>`;
+  if (!calls.length) { l.innerHTML = `<div class="glass empty">${orb(72, "idle")}<p style="margin-top:12px"><b>No calls yet.</b></p><p>${cfg.web ? "Tap <b>Add a recording</b> and pick a call recording from your Files or Voice Memos." : "Make or take a call with call recording on. Iyampal picks the recording up as soon as it is saved,"} Your notes, files and WhatsApp message appear here a minute or two later.</p><button class="btn small" id="trouble" style="margin-top:12px">Not showing? Troubleshoot</button></div>`;
     const tb = $("#trouble"); if (tb && cfg.web) tb.remove(); else if (tb) tb.onclick = troubleshoot; return; }
   const unnamed = calls.filter((x) => x.status === "done" && !x.contact_name && !x.phone);
   l.innerHTML = (unnamed.length && !q ? `<button class="glass call needname" data-need="${unnamed[0].id}"><div class="title">${unnamed.length} message${unnamed.length === 1 ? "" : "s"} need${unnamed.length === 1 ? "s" : ""} a name</div><div class="sub">Tap to say who ${unnamed.length === 1 ? "it was" : "they were"} with. It then goes into that person's Excel.</div></button>` : "") + shown.map((c) => {
@@ -512,7 +512,7 @@ function renderChat() {
       <small>${st.on ? "Say <b>Hi Talkwise</b> and ask anything, even with the phone locked. It answers aloud." : "Turn on, then say <b>Hi Talkwise</b>. Works with the phone locked in your pocket."}</small>
       ${st.on ? `<small>${st.wake === "ready" ? "✔ “Hi Talkwise” is recognised on this phone: nothing is sent until you say it." : st.wake === "downloading" ? "Getting the “Hi Talkwise” listener (about 40 MB, once)…" : st.wake === "failed" ? "The on-device listener could not be downloaded (needs internet once). The server listens instead." : ""}</small>` : ""}
       ${st.on && st.last ? `<small style="white-space:pre-line;margin-top:8px">${esc(st.last)}</small>` : ""}
-      ${st.on && !st.tamil ? `<small class="warn">This phone has no Tamil voice, so Talkwise answers in English.</small><button class="btn small" id="hfTts" style="margin-top:8px">Install the Tamil voice</button>` : ""}
+      ${st.on && !st.tamil ? `<small class="warn">This phone has no Tamil voice, so Iyampal answers in English.</small><button class="btn small" id="hfTts" style="margin-top:8px">Install the Tamil voice</button>` : ""}
       <small style="margin-top:6px">Stops by itself when the battery is low or after 10 hours.</small></div><button class="switch ${st.on ? "on" : ""}" id="hfSw" aria-label="Hands-free"></button></div>`;
     if ($("#hfTts", box)) $("#hfTts", box).onclick = () => native("ttsSetup").catch((e) => toast(e.message));
     $("#hfSw", box).onclick = async () => {
@@ -574,7 +574,7 @@ function renderWebSettings() {
       <button class="btn" id="ctBtn" style="margin:6px 0">Country and recording advice</button>
       <button class="btn ghost" id="delAcct" style="margin:6px 0;color:#DC2626">Delete my account</button>
       <p class="faint" style="margin:8px 0;line-height:1.5"><b>On an iPhone:</b> tap the Share button in Safari, then <b>Add to Home Screen</b>, so it opens like an app.</p></div>
-    <p class="faint" style="text-align:center;margin:14px 0">Talkwise web · Only the recordings you add are used. Nothing is sent without your account.</p>`;
+    <p class="faint" style="text-align:center;margin:14px 0">Iyampal web · Only the recordings you add are used. Nothing is sent without your account.</p>`;
   $("#out").onclick = () => signOut(false);
   $("#recHelp").onclick = () => renderSetup(2);
   $("#webBiz").onclick = () => window.businessSheet && businessSheet();
@@ -589,10 +589,10 @@ async function renderSettings() {
   const p = await native("perms");
   c.innerHTML = `<div class="glass pad" style="margin-bottom:12px"><div class="setrow"><div class="t"><b>${esc(user && user.name)}</b><small>${esc(user && user.email)}</small></div><button class="btn small ghost" id="out">Sign out</button></div></div>
     <div class="glass pad" style="margin-bottom:12px">
-      <div class="setrow"><div class="t"><b>Take notes of my calls</b><small>Talkwise picks up each call recording and makes your notes.</small></div><button class="switch ${cfg.watching ? "on" : ""}" id="tWatch" aria-label="Take notes of my calls"></button></div>
+      <div class="setrow"><div class="t"><b>Take notes of my calls</b><small>Iyampal picks up each call recording and makes your notes.</small></div><button class="switch ${cfg.watching ? "on" : ""}" id="tWatch" aria-label="Take notes of my calls"></button></div>
       <div class="setrow"><div class="t"><b>Save files automatically</b><small>Excel, Word and PowerPoint go to your folder when notes are ready.</small></div><button class="switch ${cfg.autoSave ? "on" : ""}" id="tAuto" aria-label="Save files automatically"></button></div>
       <div class="setrow"><div class="t"><b>Where my files go</b><small id="fol">${cfg.folder ? esc(cfg.folder) : "Downloads/DTEK"}</small></div><button class="btn small" id="pick">Change</button></div>
-      <div class="setrow"><div class="t"><b>Call recordings folder</b><small id="recf">${cfg.recFolder ? esc(cfg.recFolder) : "Not chosen (Talkwise also looks for call recordings on its own)"}</small></div><button class="btn small" id="pickRec2">Change</button></div>
+      <div class="setrow"><div class="t"><b>Call recordings folder</b><small id="recf">${cfg.recFolder ? esc(cfg.recFolder) : "Not chosen (Iyampal also looks for call recordings on its own)"}</small></div><button class="btn small" id="pickRec2">Change</button></div>
       <div class="setrow"><div class="t"><b>WhatsApp voice messages: automatic</b><small id="waAutoT">Checking…</small></div><button class="btn small" id="waAutoB">Allow</button></div>
       <div class="setrow"><div class="t"><b>WhatsApp voice messages: who they are from</b><small id="waNameT">Checking…</small></div><button class="btn small" id="waNameB">Allow</button></div>
       <div class="setrow"><div class="t"><b>WhatsApp voice messages you send</b><small id="waChatT">Checking…</small></div><button class="btn small" id="waChatB">Allow</button></div>
@@ -607,10 +607,10 @@ async function renderSettings() {
       <div class="setrow"><div class="t"><b>Call recorder help</b><small>Steps to turn on your phone's automatic call recording.</small></div><button class="btn small" id="rec">Show</button></div>
     </div>
     <div class="glass pad" style="margin-bottom:12px"><b>Permissions</b>${[["audio", "Audio files"], ["callLog", "Call log"], ["notifications", "Notifications"]].map(([k, t]) => `<div class="perm"><span class="dot ${p[k] ? "yes" : "no"}">${p[k] ? "✓" : "!"}</span><div class="grow">${t}</div></div>`).join("")}
-      <button class="btn" id="perm" style="margin-top:8px">Allow missing permissions</button><button class="btn" id="keep" style="margin-top:8px">Keep Talkwise running (auto-launch, lock)</button></div>
+      <button class="btn" id="perm" style="margin-top:8px">Allow missing permissions</button><button class="btn" id="keep" style="margin-top:8px">Keep Iyampal running (auto-launch, lock)</button></div>
     <div class="glass pad"><div class="setrow"><div class="t"><b>Server</b><small>${esc(cfg.server)}</small></div><button class="btn small" id="srv2">Change</button></div></div>
-    <div class="glass pad" style="margin-bottom:12px"><div class="setrow"><div class="t"><b>App version</b><small id="ver">Talkwise</small></div><button class="btn small" id="upd">Check for update</button></div></div>
-    <p class="faint" style="text-align:center;margin:14px 0">Talkwise 1.0 · Only call recordings are read. Nothing is sent without your account.</p>`;
+    <div class="glass pad" style="margin-bottom:12px"><div class="setrow"><div class="t"><b>App version</b><small id="ver">Iyampal</small></div><button class="btn small" id="upd">Check for update</button></div></div>
+    <p class="faint" style="text-align:center;margin:14px 0">Iyampal 1.0 · Only call recordings are read. Nothing is sent without your account.</p>`;
   $("#out").onclick = () => signOut(false);
   $("#tWatch").onclick = async (e) => { cfg.watching = !cfg.watching; await native("setWatching", { on: cfg.watching }); e.target.classList.toggle("on", cfg.watching); updatePill(); };
   $("#tAuto").onclick = async (e) => { cfg.autoSave = !cfg.autoSave; await native("setAutoSave", { on: cfg.autoSave }); e.target.classList.toggle("on", cfg.autoSave); };
@@ -618,15 +618,15 @@ async function renderSettings() {
   $("#rec").onclick = () => renderSetup(2);
   $("#trb").onclick = troubleshoot;
   $("#pickRec2").onclick = async () => { try { const r = await native("pickRecFolder"); cfg.recFolder = r.folder; $("#recf").textContent = r.folder || "Not chosen"; } catch (e) { toast(e.message); } };
-  const waState = async () => { try { const r = await native("waAuto"); $("#waAutoT").textContent = r.on ? "On. Every new WhatsApp voice message you send or get is picked up and gets notes." : "Off. Tap Allow, switch on 'Allow access to manage all files' for Talkwise, then come back."; $("#waAutoB").textContent = r.on ? "On" : "Allow"; $("#waAutoB").disabled = r.on; } catch (e) { $("#waAutoT").textContent = e.message; } };
+  const waState = async () => { try { const r = await native("waAuto"); $("#waAutoT").textContent = r.on ? "On. Every new WhatsApp voice message you send or get is picked up and gets notes." : "Off. Tap Allow, switch on 'Allow access to manage all files' for Iyampal, then come back."; $("#waAutoB").textContent = r.on ? "On" : "Allow"; $("#waAutoB").disabled = r.on; } catch (e) { $("#waAutoT").textContent = e.message; } };
   waState();
-  $("#waAutoB").onclick = async () => { await native("openAllFiles"); toast("Switch it on for Talkwise, then come back."); };
-  const waNameState = async () => { try { const r = await native("waNames"); $("#waNameT").textContent = r.on ? "On. A voice message you receive goes into the Excel of the name you saved in WhatsApp. Ones you send yourself ask you to choose the person." : "Off, so voice messages land in 'Unknown'. Tap Allow, switch on Talkwise under notification access, then come back. Only the chat name and time of WhatsApp voice messages are read, never the text."; $("#waNameB").textContent = r.on ? "On" : "Allow"; $("#waNameB").disabled = r.on; } catch (e) { $("#waNameT").textContent = e.message; } };
-  const waChatState = async () => { try { const r = await native("waNames"); $("#waChatT").textContent = r.chat ? "On. A voice message you send goes into the Excel of the chat that is open." : "Off, so voice messages you send need you to pick the person. Tap Allow, open Installed apps (or Downloaded apps), switch on Talkwise. Talkwise reads only the name of the open WhatsApp chat."; $("#waChatB").textContent = r.chat ? "On" : "Allow"; $("#waChatB").disabled = r.chat; } catch (e) { $("#waChatT").textContent = e.message; } };
+  $("#waAutoB").onclick = async () => { await native("openAllFiles"); toast("Switch it on for Iyampal, then come back."); };
+  const waNameState = async () => { try { const r = await native("waNames"); $("#waNameT").textContent = r.on ? "On. A voice message you receive goes into the Excel of the name you saved in WhatsApp. Ones you send yourself ask you to choose the person." : "Off, so voice messages land in 'Unknown'. Tap Allow, switch on Iyampal under notification access, then come back. Only the chat name and time of WhatsApp voice messages are read, never the text."; $("#waNameB").textContent = r.on ? "On" : "Allow"; $("#waNameB").disabled = r.on; } catch (e) { $("#waNameT").textContent = e.message; } };
+  const waChatState = async () => { try { const r = await native("waNames"); $("#waChatT").textContent = r.chat ? "On. A voice message you send goes into the Excel of the chat that is open." : "Off, so voice messages you send need you to pick the person. Tap Allow, open Installed apps (or Downloaded apps), switch on Iyampal. Iyampal reads only the name of the open WhatsApp chat."; $("#waChatB").textContent = r.chat ? "On" : "Allow"; $("#waChatB").disabled = r.chat; } catch (e) { $("#waChatT").textContent = e.message; } };
   waChatState();
-  $("#waChatB").onclick = async () => { await native("openAccessibility"); toast("Switch Talkwise on, then come back."); };
+  $("#waChatB").onclick = async () => { await native("openAccessibility"); toast("Switch Iyampal on, then come back."); };
   waNameState();
-  $("#waNameB").onclick = async () => { await native("openNotifAccess"); toast("Switch Talkwise on, then come back."); };
+  $("#waNameB").onclick = async () => { await native("openNotifAccess"); toast("Switch Iyampal on, then come back."); };
   window.__resumeWa = () => { waState(); waNameState(); waChatState(); };
   $("#pickWa").onclick = async () => { try { const r = await native("pickWaFolder"); cfg.waFolder = r.folder; $("#waf").textContent = r.folder ? "Folder: " + r.folder + " · new voice messages (sent and received) get notes" : "Not set."; if (r.folder) toast("WhatsApp voice messages will get notes from now on."); } catch (e) { toast(e.message); } };
   $("#tRec").onclick = async (e) => { cfg.recWatch = !cfg.recWatch; await native("setRecWatch", { on: cfg.recWatch }); e.target.classList.toggle("on", cfg.recWatch); };
@@ -638,7 +638,9 @@ async function renderSettings() {
   $("#proRecap").onclick = () => window.recapSheet && recapSheet();
   $("#perm").onclick = async () => { await native("requestPerms"); renderSettings(); };
   $("#srv2").onclick = serverSheet;
-  native("checkUpdate").then((u) => { const v = $("#ver"); if (v) v.textContent = "Version " + u.current + (u.available ? " (new version " + u.versionName + " ready)" : " (newest)"); }).catch(() => {});
+  const showVer = (u) => { const v = $("#ver"); if (v) v.textContent = "Version " + u.current + (u.available ? " (new version " + u.versionName + " ready)" : " (newest)"); };
+  if (window.__verInfo && Date.now() - window.__verAt < 5 * 60 * 1000) showVer(window.__verInfo);   // opening Settings again does not ask the server again
+  else native("checkUpdate").then((u) => { if (u && u.current) { window.__verInfo = u; window.__verAt = Date.now(); } showVer(u); }).catch(() => {});
   $("#upd").onclick = () => checkUpdate(true);
 }
 
@@ -760,34 +762,34 @@ async function signOut(silent) {
   renderAuth("in");
 }
 
-// ---------- troubleshoot: shows what the phone has and what Talkwise can see ----------
+// ---------- troubleshoot: shows what the phone has and what Iyampal can see ----------
 async function troubleshoot() {
   let d;
   try { d = await native("diagnose"); } catch (e) { toast(e.message); return; }
   const ago = (t) => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? "just now" : m < 90 ? m + " min ago" : m < 2880 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " days ago"; };
   const tips = [];
-  if (!d.hasAudioPermission) tips.push("Talkwise is not allowed to see audio files. Open Settings, then Allow missing permissions.");
+  if (!d.hasAudioPermission) tips.push("Iyampal is not allowed to see audio files. Open Settings, then Allow missing permissions.");
   if (!d.watching) tips.push("Call notes are switched off. Turn them on in Settings.");
   if (d.hasAudioPermission && d.files.length === 0) tips.push("Your phone has no audio files at all, so its call recorder is probably not saving anything. Turn on automatic call recording in the Phone app (Settings, step 3).");
   const newCall = d.files.filter((f) => f.newer && f.call).length;
   const newOther = d.files.filter((f) => f.newer && !f.call).length;
   if (d.files.length && !newCall && newOther) tips.push("Your phone saved a new recording, but its name or folder does not look like a call recording. Turn on \"Treat every new voice recording as a call\" below, then make another call.");
   if (d.files.length && !d.files.some((f) => f.newer)) tips.push("No audio file has been saved since you started. Make a call, wait for it to end, then press Check now. If nothing appears, your call recorder is not switched on.");
-  if (d.callsSinceStart === 0 && d.hasCallLog) tips.push("Talkwise sees no calls since you started. Make a test call of 20 seconds or more.");
+  if (d.callsSinceStart === 0 && d.hasCallLog) tips.push("Iyampal sees no calls since you started. Make a test call of 20 seconds or more.");
   const wa = d.wa || {};
-  if (!wa.allowed) tips.push("WhatsApp voice messages: Talkwise is not allowed to see WhatsApp's folder yet. In Settings tap Allow under 'WhatsApp voice messages: automatic' and switch on 'manage all files'.");
-  else if (!wa.count) tips.push(wa.whatsappMedia ? "WhatsApp voice messages: allowed, but no voice message file was found in WhatsApp's folders. Send a voice message, then press Check now." : "WhatsApp voice messages: allowed, but this phone has no WhatsApp media folder where Talkwise looks. Send me the report below.");
+  if (!wa.allowed) tips.push("WhatsApp voice messages: Iyampal is not allowed to see WhatsApp's folder yet. In Settings tap Allow under 'WhatsApp voice messages: automatic' and switch on 'manage all files'.");
+  else if (!wa.count) tips.push(wa.whatsappMedia ? "WhatsApp voice messages: allowed, but no voice message file was found in WhatsApp's folders. Send a voice message, then press Check now." : "WhatsApp voice messages: allowed, but this phone has no WhatsApp media folder where Iyampal looks. Send me the report below.");
   else if (!(wa.newest || []).some((f) => f.newer)) tips.push("WhatsApp voice messages: only voice messages from after you allowed it are used. Send a new one, wait 10 seconds, then press Check now.");
   if (!tips.length && d.pending) tips.push("Your notes are being made. This takes a minute or two.");
   if (!tips.length) tips.push("Everything looks fine. If a call was recorded, press Check now.");
   const waAge = (s) => (s < 90 ? s + " s" : s < 5400 ? Math.round(s / 60) + " min" : Math.round(s / 3600) + " h") + " ago";
   const waLines = (wa.checked || []).map((p) => `${p.found ? "found" : "missing"}: ${p.path}`).join("\n") + "\n" + (wa.newest || []).map((f) => `${f.name} ${f.size}B ${waAge(f.age)} sent=${f.sent} new=${f.newer} uploaded=${f.uploaded}`).join("\n");
-  const report = `WhatsApp: allowed=${wa.allowed} files=${wa.count} baselineSet=${!!wa.baseline}\n${waLines}\n` + `Talkwise ${cfg.brand} ${cfg.model} Android ${d.sdk}\nwatching=${d.watching} allAudio=${d.allAudio} audioPerm=${d.hasAudioPermission} callLog=${d.hasCallLog}\nuploaded=${d.uploaded} pending=${d.pending} callsSinceStart=${d.callsSinceStart}\nlast check: ${d.lastRun}\n` + d.files.map((f) => `${f.path}/${f.name} ${f.size}B ${ago(f.added)} call=${f.call} new=${f.newer}`).join("\n");
+  const report = `WhatsApp: allowed=${wa.allowed} files=${wa.count} baselineSet=${!!wa.baseline}\n${waLines}\n` + `Iyampal ${cfg.brand} ${cfg.model} Android ${d.sdk}\nwatching=${d.watching} allAudio=${d.allAudio} audioPerm=${d.hasAudioPermission} callLog=${d.hasCallLog}\nuploaded=${d.uploaded} pending=${d.pending} callsSinceStart=${d.callsSinceStart}\nlast check: ${d.lastRun}\n` + d.files.map((f) => `${f.path}/${f.name} ${f.size}B ${ago(f.added)} call=${f.call} new=${f.newer}`).join("\n");
   const s = document.createElement("div");
   s.className = "sheet";
   s.innerHTML = `<div class="panel"><div class="grab"></div><h2>Why is nothing showing?</h2>
     <div class="stack" style="margin-top:10px">${tips.map((t) => `<div class="notice">${esc(t)}</div>`).join("")}</div>
-    <div class="sec"><h3>What Talkwise sees</h3>
+    <div class="sec"><h3>What Iyampal sees</h3>
       <div class="item">Permissions<small>${d.hasAudioPermission ? "✓" : "✗"} audio files · ${d.hasCallLog ? "✓" : "✗"} call log</small></div>
       <div class="item">Notes are ${d.watching ? "on" : "off"}<small>Last check: ${esc(d.lastRun || "not yet")}</small></div>
       <div class="item">Calls since you started: ${d.callsSinceStart}<small>Recordings sent: ${d.uploaded} · being made: ${d.pending}</small></div></div>
@@ -837,7 +839,7 @@ function showUpdateSheet(u) {
   const s = document.createElement("div");
   s.className = "sheet";
   s.innerHTML = `<div class="panel"><div class="grab"></div><div style="text-align:center">${orb(80, "success")}</div>
-    <h2 style="text-align:center;margin-top:8px">A new version is ready</h2><p class="muted" style="text-align:center;margin:6px 0">Talkwise ${esc(u.versionName)}</p>
+    <h2 style="text-align:center;margin-top:8px">A new version is ready</h2><p class="muted" style="text-align:center;margin:6px 0">Iyampal ${esc(u.versionName)}</p>
     <p class="muted" style="text-align:center;margin:0">You have ${esc(u.current)} &rarr; new ${esc(u.versionName)}</p>
     ${u.notes ? `<p style="text-align:center;line-height:1.5">${esc(u.notes)}</p>` : ""}
     <div id="updProg" style="display:none;margin:12px 0"><div style="height:8px;border-radius:8px;background:rgba(20,24,40,.12);overflow:hidden"><div id="updBar" style="height:100%;width:0;background:#4F46E5"></div></div><p class="muted" style="text-align:center;margin:6px 0">Downloading <span id="updPct">0%</span></p></div>
@@ -853,7 +855,7 @@ function showUpdateSheet(u) {
     let r;
     try { r = await native("installUpdate", { url: u.url }); } catch (e) { $("#updProg", s).style.display = "none"; $("#updGo", s).disabled = false; $("#updErr", s).textContent = e.message; return; }
     $("#updProg", s).style.display = "none"; $("#updGo", s).disabled = false;
-    if (r.result === "permission") { $("#updErr", s).textContent = "Allow Talkwise to install updates in the screen that opened, come back and tap Update again."; $("#updGo", s).textContent = "Update"; return; }
+    if (r.result === "permission") { $("#updErr", s).textContent = "Allow Iyampal to install updates in the screen that opened, come back and tap Update again."; $("#updGo", s).textContent = "Update"; return; }
     $("#updErr", s).textContent = "Tap Install in the box that opened. If Google Play Protect warns you, tap More details, then Install anyway.";
     $("#updGo", s).textContent = "Update again";
   };

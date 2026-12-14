@@ -52,7 +52,7 @@ object Updater {
             nm.createNotificationChannel(android.app.NotificationChannel("update", "App updates", android.app.NotificationManager.IMPORTANCE_DEFAULT))
             val open = android.app.PendingIntent.getActivity(c, 7, Intent(c, MainActivity::class.java).putExtra("update", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
-            val n = android.app.Notification.Builder(c, "update").setSmallIcon(android.R.drawable.stat_sys_download_done).setContentTitle("A new version of Talkwise is ready")
+            val n = android.app.Notification.Builder(c, "update").setSmallIcon(android.R.drawable.stat_sys_download_done).setContentTitle("A new version of Iyampal is ready")
                 .setContentText("Version " + u.optString("versionName") + ". Tap to update.").setContentIntent(open).setAutoCancel(true).build()
             nm.notify(1810, n)
             Prefs.setUpdNotified(c, code)

@@ -40,7 +40,7 @@ object Uploader {
     private fun runOnce(c: Context, force: Boolean): String {
         if (Prefs.token(c).isEmpty()) return "Sign in first."
         if (!force && !Prefs.watching(c)) return "Automatic notes are switched off."
-        if (!has(c, audioPermission())) return "Allow access to audio files so Talkwise can find your call recordings."
+        if (!has(c, audioPermission())) return "Allow access to audio files so Iyampal can find your call recordings."
         val sent = scanAndSend(c)
         val ready = checkPending(c)
         return when {
@@ -233,36 +233,69 @@ object Uploader {
         try {
             try { c.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (e: Exception) { /* not a document address: fine */ }
             val all = JSONObject(Prefs.sources(c))
-            all.put(id, JSONObject().put("uri", uri.toString()).put("name", name).put("mime", mime).put("tries", tries).put("fields", JSONObject(fields as Map<*, *>)))
+            all.put(id, JSONObject().put("uri", uri.toString()).put("name", name).put("mime", mime).put("tries", tries).put("sentAt", System.currentTimeMillis()).put("fields", JSONObject(fields as Map<*, *>)))
             while (all.length() > 40) all.remove(all.keys().next())
             Prefs.setSources(c, all.toString())
         } catch (e: Exception) { /* best effort */ }
     }
 
-    /** The server restarted while it was making this call's notes (its work died with it): send the same recording again, at most twice, and remove the failed card. */
-    private fun resendAfterRestart(c: Context, id: String): Boolean {
-        try {
-            val all = JSONObject(Prefs.sources(c))
-            val src = all.optJSONObject(id) ?: return false
-            val tries = src.optInt("tries", 0)
-            if (tries >= 2) return false
+    /** Sends one remembered recording to the server again. Returns the new call id, or null when it could not be sent (no network, server down, file gone). */
+    private fun sendSource(c: Context, src: JSONObject): String? {
+        return try {
             val uri = Uri.parse(src.getString("uri"))
             val name = src.optString("name", "call.m4a")
             val f = src.getJSONObject("fields")
             val fields = HashMap<String, String>()
             for (k in f.keys()) fields[k] = f.optString(k)
             val ext = name.substringAfterLast('.', "m4a")
-            val reply = c.contentResolver.openInputStream(uri)?.use { Api.upload(c, "/api/app/calls", fields, it, "call.$ext", src.optString("mime", "audio/mp4")) } ?: return false
-            if (reply.status != 202) return false
-            val newId = JSONObject(reply.body).getString("id")
+            val reply = c.contentResolver.openInputStream(uri)?.use { Api.upload(c, "/api/app/calls", fields, it, "call.$ext", src.optString("mime", "audio/mp4")) } ?: return null
+            if (reply.status != 202) null else JSONObject(reply.body).getString("id")
+        } catch (e: Exception) { null }
+    }
+
+    /** A call that did not finish (the server restarted, it was lost, it timed out, it stayed stuck): the same recording is sent again by itself, at most 3 times, and the old card is removed.
+     *  "No speech was heard" is the one reason that is not tried again: the recording itself is silent. */
+    private fun resendFailed(c: Context, id: String): Boolean {
+        try {
+            val all = JSONObject(Prefs.sources(c))
+            val src = all.optJSONObject(id) ?: return false
+            val tries = src.optInt("tries", 0)
+            if (tries >= 3) return false
+            val newId = sendSource(c, src) ?: return false
             Prefs.removePending(c, id)
             Prefs.addPending(c, newId)
             all.remove(id)
             Prefs.setSources(c, all.toString())
-            remember(c, newId, uri, name, src.optString("mime", "audio/mp4"), fields, tries + 1)
-            Api.request(c, "DELETE", "/api/app/calls/$id")  // the failed card is not needed any more
+            remember(c, newId, Uri.parse(src.getString("uri")), src.optString("name", "call.m4a"), src.optString("mime", "audio/mp4"), HashMap<String, String>().also { m -> val f = src.getJSONObject("fields"); for (k in f.keys()) m[k] = f.optString(k) }, tries + 1)
+            Api.request(c, "DELETE", "/api/app/calls/$id")  // the old card is not needed any more
             return true
         } catch (e: Exception) { return false }
+    }
+
+    /** Recordings that could not be sent (no network, server restarting) wait here and are sent by themselves as soon as the server answers. */
+    fun hasQueued(c: Context): Boolean = try { JSONObject(Prefs.sources(c)).keys().asSequence().any { it.startsWith("queued:") } } catch (e: Exception) { false }
+
+    private fun queue(c: Context, uri: Uri, name: String, mime: String, fields: Map<String, String>) {
+        remember(c, "queued:" + System.currentTimeMillis() + "-" + name.hashCode(), uri, name, mime, fields, 0)
+    }
+
+    private fun retryQueued(c: Context) {
+        try {
+            val all = JSONObject(Prefs.sources(c))
+            val keys = all.keys().asSequence().filter { it.startsWith("queued:") }.toList()
+            for (k in keys) {
+                val src = all.optJSONObject(k) ?: continue
+                val tries = src.optInt("tries", 0)
+                val newId = sendSource(c, src)
+                val now = JSONObject(Prefs.sources(c))
+                if (newId != null) {
+                    now.remove(k); Prefs.setSources(c, now.toString())
+                    Prefs.addPending(c, newId)
+                    remember(c, newId, Uri.parse(src.getString("uri")), src.optString("name", "call.m4a"), src.optString("mime", "audio/mp4"), HashMap<String, String>().also { m -> val f = src.getJSONObject("fields"); for (x in f.keys()) m[x] = f.optString(x) }, 0)
+                } else if (tries + 1 >= 12) { now.remove(k); Prefs.setSources(c, now.toString()) }  // gave up after many tries (the file is gone or unreadable)
+                else { src.put("tries", tries + 1); now.put(k, src); Prefs.setSources(c, now.toString()) }
+            }
+        } catch (e: Exception) { /* best effort */ }
     }
 
     fun sizeOf(c: Context, uri: Uri): Long = try { c.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L } catch (e: Exception) { -1L }
@@ -277,8 +310,8 @@ object Uploader {
             "started_at" to (if (parsed.startedSec > 0) java.time.Instant.ofEpochSecond(parsed.startedSec) else java.time.Instant.now()).toString(),
             "label" to name,  // the file's name: shown on the call card while it is being processed
         )
-        val reply = c.contentResolver.openInputStream(uri)?.use { Api.upload(c, "/api/app/calls", fields, it, "call.$ext", mime) } ?: return null
-        if (reply.status != 202) return null
+        val reply = try { c.contentResolver.openInputStream(uri)?.use { Api.upload(c, "/api/app/calls", fields, it, "call.$ext", mime) } } catch (e: Exception) { null }
+        if (reply == null || reply.status != 202) { queue(c, uri, name, mime, fields); return null }  // no network or the server is restarting: kept and sent again by itself
         val id = JSONObject(reply.body).getString("id")
         Prefs.addPending(c, id)
         remember(c, id, uri, name, mime, fields, 0)
@@ -288,12 +321,17 @@ object Uploader {
     /** Checks the calls still being processed. Tells the person about each finished one and saves its files. Returns how many finished. */
     fun checkPending(c: Context): Int {
         var finished = 0
+        retryQueued(c)
         for (id in Prefs.pending(c)) {
             val r = Api.request(c, "GET", "/api/app/calls/$id")
             if (r.status == 404 || r.status == 401) { Prefs.removePending(c, id); continue }
             if (r.status != 200) continue
             val call = JSONObject(r.body)
             when (call.optString("status")) {
+                "processing" -> {  // stuck for over 20 minutes (the server lost it): the same recording is sent again
+                    val sentAt = try { JSONObject(Prefs.sources(c)).optJSONObject(id)?.optLong("sentAt", 0L) ?: 0L } catch (e: Exception) { 0L }
+                    if (sentAt > 0 && System.currentTimeMillis() - sentAt > 20 * 60 * 1000L) resendFailed(c, id)
+                }
                 "done" -> {
                     Prefs.removePending(c, id)
                     finished++
@@ -301,7 +339,7 @@ object Uploader {
                     notify(c, id, "Call notes are ready", call.optString("title").ifEmpty { "Tap to see the notes and your WhatsApp message" })
                 }
                 "failed" -> {
-                    if (call.optString("error").contains("restarted") && resendAfterRestart(c, id)) continue  // sent again by itself
+                    if (!call.optString("error").contains("No speech", ignoreCase = true) && resendFailed(c, id)) continue  // sent again by itself
                     Prefs.removePending(c, id)
                     finished++
                     notify(c, id, "A call could not be processed", call.optString("error").ifEmpty { "Please try again." })
@@ -356,7 +394,7 @@ object Uploader {
         return null
     }
 
-    /** Everything Troubleshoot shows: what the phone has, what Talkwise can see, and what the last check did. */
+    /** Everything Troubleshoot shows: what the phone has, what Iyampal can see, and what the last check did. */
     fun diagnose(c: Context): JSONObject {
         val out = JSONObject()
         out.put("watching", Prefs.watching(c)).put("allAudio", Prefs.allAudio(c)).put("lastRun", Prefs.lastRun(c))

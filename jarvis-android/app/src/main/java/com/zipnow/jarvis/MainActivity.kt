@@ -63,7 +63,7 @@ class MainActivity : Activity() {
         Jobs.schedule(this)
         RecorderService.sync(this)
         ListenService.sync(this)  // a shift that was on goes on listening when the app is opened
-        AssistService.sync(this)  // hands-free Talkwise too
+        AssistService.sync(this)  // hands-free Iyampal too
         PlaceService.sync(this)  // location sharing resumes when the app is opened (Android does not allow starting it at boot)
     }
 
@@ -236,7 +236,7 @@ class MainActivity : Activity() {
                 return shiftState().toString()
             }
             "shiftStart" -> {
-                if (!Uploader.has(this, Manifest.permission.RECORD_AUDIO)) throw IllegalStateException("Allow the microphone for Talkwise first.")
+                if (!Uploader.has(this, Manifest.permission.RECORD_AUDIO)) throw IllegalStateException("Allow the microphone for Iyampal first.")
                 Prefs.setAssist(this, false)  // the microphone is used by one thing at a time
                 runOnUiThread { AssistService.sync(this) }
                 Prefs.setShift(this, true)
@@ -253,7 +253,7 @@ class MainActivity : Activity() {
                 return "{}"
             }
             "assistStart" -> {
-                if (!Uploader.has(this, Manifest.permission.RECORD_AUDIO)) throw IllegalStateException("Allow the microphone for Talkwise first.")
+                if (!Uploader.has(this, Manifest.permission.RECORD_AUDIO)) throw IllegalStateException("Allow the microphone for Iyampal first.")
                 if (Prefs.shift(this)) throw IllegalStateException("Waiter mode is using the microphone. End the shift first.")
                 Prefs.setAssist(this, true)
                 Prefs.setAssistLast(this, "Listening. Say “Hi Talkwise”.")
@@ -317,7 +317,7 @@ class MainActivity : Activity() {
                 if (reply.status != 201) throw IllegalStateException(try { JSONObject(reply.body).optString("detail") } catch (e: Exception) { "" }.ifEmpty { "The logo could not be saved." })
                 return JSONObject().put("done", true).toString()
             }
-            "saveUrl" -> {  // any file from the server for the signed-in person (the CRM exports): saved in the Talkwise folder and opened
+            "saveUrl" -> {  // any file from the server for the signed-in person (the CRM exports): saved in the Iyampal folder and opened
                 val bytes = Api.download(this, a.getString("path")) ?: throw IllegalStateException("The file is not ready yet.")
                 val mime = a.optString("mime", "application/octet-stream")
                 val saved = Files.save(this, Files.readable(a.getString("name")), mime, bytes, replace = true) ?: throw IllegalStateException("Could not save the file.")
@@ -498,7 +498,7 @@ class MainActivity : Activity() {
                 return "{}"
             }
             "copy" -> {
-                runOnUiThread { (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Talkwise", a.getString("text"))) }
+                runOnUiThread { (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Iyampal", a.getString("text"))) }
                 return "{}"
             }
         }

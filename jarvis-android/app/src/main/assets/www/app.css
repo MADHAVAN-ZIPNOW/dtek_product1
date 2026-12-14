@@ -385,3 +385,9 @@ body, .scene { background: var(--bg); }
 .wordmark { text-align: center; font-size: 24px; font-weight: 800; letter-spacing: .01em; color: var(--text); margin: 0 0 2px; }
 .auth .card { background: #fff; }
 .needname { border-left: 4px solid var(--amber); background: #FFF8EC; } .needname .title { color: #7A4A0E; }
+
+/* ---- the little cube in the side menu turns while the menu is open (the idle rule above stops every cube); nothing runs while the menu is closed, so it costs nothing ---- */
+.drawer.open .sidehead .hero[data-state="idle"] .hero-cube { animation: h-spin 9s linear infinite !important; }
+.drawer.open .sidehead .hero[data-state="idle"] .hero-core { animation: h-spin 6s linear infinite reverse !important; }
+.drawer.open .sidehead .hero[data-state="idle"] .hero-halo { animation: h-pulse 3s ease-in-out infinite !important; }
+.drawer.open .sidehead .hero[data-state="idle"] .hero-stage { animation: h-float 4s ease-in-out infinite !important; }

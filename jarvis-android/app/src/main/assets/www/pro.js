@@ -201,7 +201,7 @@ async function clientSheet(key) {
     ${proSec("Earlier calls", p.history.map((h) => `<button class="glass call" data-call="${esc(h.id)}" style="margin-top:6px"><div class="title">${esc(h.title || "Call")}</div><div class="faint">${esc(h.date)}</div></button>`).join(""))}
     ${proSec("Their data", `<p class="faint" style="margin:0 0 6px">Everything kept about ${esc(p.name)}: their calls, files, Excel and this recap.</p><div class="row" style="flex-wrap:wrap"><button class="btn small ghost" id="clExport">Export</button><button class="btn small ghost" id="clDelete" style="color:#DC2626">Delete their data</button></div>`)}`, true);
   sh.querySelectorAll("[data-call]").forEach((b) => (b.onclick = () => { document.querySelectorAll(".sheet").forEach((x) => x.__close && x.__close()); openCall(b.dataset.call); }));
-  $("#clExport", sh).onclick = async () => { try { const f = await native("saveUrl", { path: `/api/app/pro/clients/${encodeURIComponent(key)}/export`, name: "Talkwise data - " + p.name + ".json", mime: "application/json" }); toast("Saved in " + f.where); await native("openFile", { uri: f.uri, mime: f.mime }).catch(() => {}); } catch (e) { toast(e.message); } };
+  $("#clExport", sh).onclick = async () => { try { const f = await native("saveUrl", { path: `/api/app/pro/clients/${encodeURIComponent(key)}/export`, name: "Iyampal data - " + p.name + ".json", mime: "application/json" }); toast("Saved in " + f.where); await native("openFile", { uri: f.uri, mime: f.mime }).catch(() => {}); } catch (e) { toast(e.message); } };
   $("#clDelete", sh).onclick = async (e) => {
     if (!e.target.dataset.sure) { e.target.dataset.sure = "1"; e.target.textContent = "Tap again to delete for good"; setTimeout(() => { delete e.target.dataset.sure; e.target.textContent = "Delete their data"; }, 4000); return; }
     try {
@@ -278,7 +278,7 @@ async function businessSheet() {
   $("#bzTest", s).onclick = async () => { try { await save(); const r = await api("POST", "/api/app/pro/workspace/webhook/test"); toast(r.ok ? "Sent. Check your sheet or CRM." : r.detail || "It did not work."); } catch (e) { toast(e.message); } };
   $("#bzScript", s).onclick = () => { native("copy", { text: w.sheetsScript }); toast("Script copied. Paste it in Apps Script."); };
   s.querySelectorAll("[data-crm]").forEach((b) => (b.onclick = async () => {
-    try { const r = await native("saveUrl", { path: "/api/app/pro/export/crm?preset=" + b.dataset.crm, name: "Talkwise calls - " + b.dataset.crm + ".csv", mime: "text/csv" }); toast("Saved in " + r.where); await native("openFile", { uri: r.uri, mime: r.mime }).catch(() => {}); } catch (e) { toast(e.message); }
+    try { const r = await native("saveUrl", { path: "/api/app/pro/export/crm?preset=" + b.dataset.crm, name: "Iyampal calls - " + b.dataset.crm + ".csv", mime: "text/csv" }); toast("Saved in " + r.where); await native("openFile", { uri: r.uri, mime: r.mime }).catch(() => {}); } catch (e) { toast(e.message); }
   }));
 }
 
@@ -303,7 +303,7 @@ async function proConsentGate() {
 }
 function proNoticeSheet(prefer) {
   let region = prefer || proGuessRegion();
-  const s = sheetOf(`<h2>Before you record calls</h2><p class="muted" style="margin:6px 0 8px">Talkwise writes notes from your recorded calls. The law on recording depends on where you and the other person are. Choose your region:</p>
+  const s = sheetOf(`<h2>Before you record calls</h2><p class="muted" style="margin:6px 0 8px">Iyampal writes notes from your recorded calls. The law on recording depends on where you and the other person are. Choose your region:</p>
     <div class="row" style="flex-wrap:wrap;gap:6px">${Object.entries(PRO_REGIONS).map(([k, v]) => `<button class="chip ${k === region ? "blue" : ""}" data-rg="${k}">${esc(v[0])}</button>`).join("")}</div>
     <div class="glass pad" id="rgText" style="margin-top:10px"></div>
     <p class="muted" style="margin:10px 0 4px"><b>What to say at the start of a call:</b></p><div class="glass pad">“I record my calls so I can take accurate notes. Is that OK?”</div>
@@ -324,7 +324,7 @@ async function privacySheet() {
   try { w = await api("GET", "/api/app/pro/workspace"); } catch (e) { toast(e.message); return; }
   const c = w.consent || {};
   const s = sheetOf(`<h2>Privacy and your data</h2>
-    ${proSec("Where your data is kept", `<p class="muted" style="margin:0">On the Talkwise server, a cloud server on Render, encrypted. Only your account can read it. Recordings are deleted from the server as soon as they are turned into text. Notes, files and Excel are removed automatically after 90 days, or when you delete them.</p>`)}
+    ${proSec("Where your data is kept", `<p class="muted" style="margin:0">On the Iyampal server, a cloud server on Render, encrypted. Only your account can read it. Recordings are deleted from the server as soon as they are turned into text. Notes, files and Excel are removed automatically after 90 days, or when you delete them.</p>`)}
     ${proSec("Who helps process it", `<p class="muted" style="margin:0">Groq turns the speech into text and helps write notes. Anthropic's Claude helps with some notes. Your location is shared only with the people you connect with, and you can pause it at any time.</p>`)}
     ${proSec("Recording notice", `<p class="muted" style="margin:0 0 6px">${c.accepted_at ? "Confirmed on " + esc(c.accepted_at.slice(0, 10)) + " for " + esc((PRO_REGIONS[c.region] || ["?"])[0]) + "." : "Not confirmed yet."}</p><div class="row" style="flex-wrap:wrap"><button class="btn small" id="pvNotice">${c.accepted_at ? "Change" : "Confirm now"}</button><button class="btn small ghost" id="pvCopy">Copy the notice message</button></div>`)}
     ${proSec("Your data", `<div class="row" style="flex-wrap:wrap"><button class="btn small ghost" id="pvExport">Export all my calls (CSV)</button><button class="btn small ghost" id="pvClients">Delete one client's data</button></div>
@@ -332,7 +332,7 @@ async function privacySheet() {
       <div class="row"><input class="input grow" id="pvWord" placeholder="DELETE" autocapitalize="characters" /><button class="btn small ghost" id="pvAll" style="color:#DC2626">Delete all</button></div>`)}`, true);
   $("#pvNotice", s).onclick = () => { s.__close(); proNoticeSheet((w.consent || {}).region); };
   $("#pvCopy", s).onclick = () => { native("copy", { text: PRO_NOTICE_MSG }); toast("Copied. Paste it in a message to the person."); };
-  $("#pvExport", s).onclick = async () => { try { const f = await native("saveUrl", { path: "/api/app/pro/export/crm?preset=sheets", name: "Talkwise calls.csv", mime: "text/csv" }); toast("Saved in " + f.where); await native("openFile", { uri: f.uri, mime: f.mime }).catch(() => {}); } catch (e) { toast(e.message); } };
+  $("#pvExport", s).onclick = async () => { try { const f = await native("saveUrl", { path: "/api/app/pro/export/crm?preset=sheets", name: "Iyampal calls.csv", mime: "text/csv" }); toast("Saved in " + f.where); await native("openFile", { uri: f.uri, mime: f.mime }).catch(() => {}); } catch (e) { toast(e.message); } };
   $("#pvClients", s).onclick = () => { s.__close(); clientsSheet(); };
   $("#pvAll", s).onclick = async () => {
     if ($("#pvWord", s).value.trim() !== "DELETE") { toast("Type DELETE first."); return; }
@@ -346,11 +346,11 @@ async function recapSheet() {
   try { st = await native("recapState"); } catch (e) { toast("This works only in the Android app."); return; }
   const s = sheetOf(`<h2>Recap when a call starts</h2><p class="muted" style="margin:6px 0 10px">When someone you have talked to before rings you (or you call them), a small card appears over the call screen: what is still open with them and a line to start with.</p>
     <div class="setrow"><div class="t"><b>1. See who is calling</b><small>${st.phone && st.callLog ? "Allowed ✓" : "Needs the phone and call log permissions."}</small></div><button class="btn small" id="rcPerm" ${st.phone && st.callLog ? "disabled" : ""}>Allow</button></div>
-    <div class="setrow"><div class="t"><b>2. Show over other apps</b><small>${st.overlay ? "Allowed ✓" : "Switch on 'Display over other apps' for Talkwise, then come back."}</small></div><button class="btn small" id="rcOver" ${st.overlay ? "disabled" : ""}>Allow</button></div>
+    <div class="setrow"><div class="t"><b>2. Show over other apps</b><small>${st.overlay ? "Allowed ✓" : "Switch on 'Display over other apps' for Iyampal, then come back."}</small></div><button class="btn small" id="rcOver" ${st.overlay ? "disabled" : ""}>Allow</button></div>
     <div class="setrow"><div class="t"><b>Show the recap</b><small>Only for people you have talked to before.</small></div><button class="switch ${st.on ? "on" : ""}" id="rcOn" aria-label="Show the recap"></button></div>
-    <p class="faint" style="margin-top:8px">Only on Android. iPhone does not let any app show anything over a call. On some phones (Xiaomi, Oppo, Vivo, Samsung) also allow "Pop-up windows while running in the background" in the phone's app settings for Talkwise.</p>`, true);
+    <p class="faint" style="margin-top:8px">Only on Android. iPhone does not let any app show anything over a call. On some phones (Xiaomi, Oppo, Vivo, Samsung) also allow "Pop-up windows while running in the background" in the phone's app settings for Iyampal.</p>`, true);
   $("#rcPerm", s).onclick = async () => { try { await native("recapPerms"); } catch (e) { toast(e.message); } s.__close(); recapSheet(); };
-  $("#rcOver", s).onclick = async () => { await native("recapOverlay"); toast("Switch it on for Talkwise, then come back."); };
+  $("#rcOver", s).onclick = async () => { await native("recapOverlay"); toast("Switch it on for Iyampal, then come back."); };
   $("#rcOn", s).onclick = async () => {
     const want = !st.on;
     if (want && !(st.phone && st.callLog && st.overlay)) { toast("Allow steps 1 and 2 first."); return; }

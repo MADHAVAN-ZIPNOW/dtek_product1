@@ -1,1 +1,1 @@
-{"versionCode": 60, "versionName": "1.0.59", "notes": "Call card: a Mobile number box under Who was this with, so the number goes into the candidate sheet.", "mandatory": false}
+{"versionCode": 61, "versionName": "1.0.60", "notes": "New name: Iyampal. Faster. The side menu cube turns again. A call that was lost (server restart, no network, stuck) is sent again by itself.", "mandatory": false}
