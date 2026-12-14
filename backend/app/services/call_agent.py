@@ -505,7 +505,15 @@ class CallAgent:
             # a few formats and checks the file's type, so the raw recording must never go to it directly.
             mp3 = str(Path(audio_path).with_name("call.mp3"))
             await extract_audio(audio_path, mp3, ffmpeg, clean=True)
-            lines, read = await speech_groq.transcribe_full(mp3, ffmpeg, names=", ".join(n for n in (call.get("owner_name"), call.get("contact_name")) if n) + ".")
+            voice = mp3
+            if call.get("candidate_sheet"):  # the WeCare4U login: a strongly noise-cleaned copy (speech band, denoise, levelled voices) is what BOTH Groq and Gemini listen to
+                clean_voice = str(Path(audio_path).with_name("call-voice.mp3"))
+                try:
+                    await extract_audio(audio_path, clean_voice, ffmpeg, strong=True)
+                    voice = clean_voice
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Noise clean-up failed (%s); the normal audio is used.", type(exc).__name__)
+            lines, read = await speech_groq.transcribe_full(voice, ffmpeg, names=", ".join(n for n in (call.get("owner_name"), call.get("contact_name")) if n) + ".")
             call["read"] = read
             if not lines:
                 raise RuntimeError("No speech was heard in this recording.")
@@ -516,12 +524,6 @@ class CallAgent:
             await self._stage(call, "Working out who said what")
             heard = None
             if call.get("candidate_sheet"):  # the WeCare4U login: Gemini listens to the whole call (Tamil + English, names, numbers)
-                voice = str(Path(audio_path).with_name("call-voice.mp3"))  # a second, noise-cleaned copy only for Gemini; if the clean-up fails the normal copy is used
-                try:
-                    await extract_audio(audio_path, voice, ffmpeg, strong=True)
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning("Noise clean-up failed (%s); the normal audio is used.", type(exc).__name__)
-                    voice = mp3
                 heard = await speech_gemini.dialogue(self.http, voice, me, call["contact_name"] or "", sum(len(ln["text"]) for ln in call["lines"]))
                 call["read"]["engine"] = "gemini" if heard else "groq"
             call["dialogue"] = heard or await self._dialogue(call, me, who, call["lines"])
