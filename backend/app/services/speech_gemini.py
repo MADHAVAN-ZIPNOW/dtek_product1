@@ -2,6 +2,7 @@
 its calls mix Tamil and English, and the names, qualifications and numbers must be right. Any failure returns None and the normal path (Groq + Claude) is used."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -44,15 +45,27 @@ async def dialogue(http: httpx.AsyncClient, mp3_path: str, me: str, them: str, o
     if not audio or len(audio) > MAX_BYTES:
         return None
     model = os.getenv("CANDIDATE_GEMINI_MODEL", "gemini-3.5-flash").strip() or "gemini-3.5-flash"
+    backup = os.getenv("CANDIDATE_GEMINI_FALLBACK", "gemini-3.5-flash-lite").strip()
     body: dict[str, Any] = {"contents": [{"parts": [{"text": PROMPT.format(me=me or "Recruiter", them=them or "the other person")},
                                                     {"inline_data": {"mime_type": "audio/mpeg", "data": base64.b64encode(audio).decode()}}]}],
                             "generationConfig": {"temperature": 0, "maxOutputTokens": 16000, "responseMimeType": "application/json"}}
-    try:
-        res = await http.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", headers={"x-goog-api-key": key}, json=body, timeout=240)
-    except (httpx.TimeoutException, httpx.TransportError):
-        return None
-    if res.status_code != 200:
-        logger.warning("Gemini call transcript answered HTTP %s", res.status_code)
+    # 429 (too many requests / quota) and 503 (busy) are common on Gemini's free plan: wait and try again, then try the backup model (it has its own limit).
+    plan = [(model, 0), (model, 12), (backup, 0)] if backup and backup != model else [(model, 0), (model, 12), (model, 30)]
+    res = None
+    for name, wait in plan:
+        if wait:
+            await asyncio.sleep(wait)
+        try:
+            res = await http.post(f"https://generativelanguage.googleapis.com/v1beta/models/{name}:generateContent", headers={"x-goog-api-key": key}, json=body, timeout=240)
+        except (httpx.TimeoutException, httpx.TransportError):
+            res = None
+            continue
+        if res.status_code == 200:
+            break
+        logger.warning("Gemini call transcript (%s) answered HTTP %s", name, res.status_code)
+        if res.status_code not in (429, 500, 502, 503, 504):
+            return None
+    if res is None or res.status_code != 200:
         return None
     try:
         text = "".join(p.get("text", "") for p in res.json()["candidates"][0]["content"]["parts"])

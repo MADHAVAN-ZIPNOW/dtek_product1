@@ -309,3 +309,36 @@ def test_long_remarks_are_not_cut_in_the_middle():
     longer = ("முடிந்த வாக்கியம். " * 400)
     cut = cs._notes(longer)
     assert len(cut) <= 3000 and cut.endswith(".")
+
+
+def test_gemini_retries_when_busy_then_uses_the_backup_model(monkeypatch):
+    import asyncio
+    import httpx
+    from app.services import speech_gemini
+
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.delenv("CANDIDATE_STT", raising=False)
+    calls = []
+
+    async def fast_sleep(_):
+        return None
+
+    monkeypatch.setattr(speech_gemini.asyncio, "sleep", fast_sleep)
+
+    def handler(request):
+        calls.append(request.url.path)
+        if "gemini-3.5-flash-lite" in request.url.path:
+            words = "Hello, I am calling about the nurse job and I can work part time in Chennai."
+            return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": '[{"speaker":"recruiter","text":"' + words + '"},{"speaker":"other","text":"' + words + '"}]'}]}}]})
+        return httpx.Response(429, json={})
+
+    import tempfile, os
+    f = tempfile.NamedTemporaryFile(suffix=".mp3", delete=False); f.write(b"abc"); f.close()
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            return await speech_gemini.dialogue(http, f.name, "Me", "Her")
+
+    out = asyncio.run(run())
+    os.unlink(f.name)
+    assert out and len(calls) == 3 and "gemini-3.5-flash-lite" in calls[-1]
