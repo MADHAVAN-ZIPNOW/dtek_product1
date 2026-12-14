@@ -14,6 +14,7 @@
  */
 var TOKEN = 'PASTE_YOUR_TOKEN_HERE';
 var SHEET_NAME = 'Sheet1';
+var ALLOW_NEW_COLUMN = true;   // set to false for a client's sheet: the script then never adds a column (Duty Hours is simply not filled)
 var COLORS = { green: '#38761d', yellow: '#f1c232', red: '#cc0000' };
 var TEXT_ON = { green: '#ffffff', yellow: '#000000', red: '#ffffff' };
 var COLUMN_PATTERNS = {            // payload key -> a pattern for the header text in the header row
@@ -63,7 +64,8 @@ function write_(body) {
   var seen = JSON.parse(props.getProperty('SEEN') || '[]');
   if (body.callId && seen.indexOf(body.callId) >= 0) return { ok: true, detail: 'Already written.', row: 0 };
 
-  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME) || SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME);   // only this one tab, never another and never a new tab
+  if (!sh) return { ok: false, detail: 'The tab "' + SHEET_NAME + '" was not found. Nothing was written.', row: 0 };
   var c = body.candidate || {};
   if (blank_(c.name) && blank_(c.mobile)) return { ok: false, detail: 'No name or mobile number in this call.', row: 0 };
 
@@ -83,7 +85,7 @@ function write_(body) {
   var lastHead = 0;
   for (var h = 0; h < headers.length; h++) if (!blank_(headers[h])) lastHead = h + 1;
   NEW_COLUMNS.forEach(function (nc) {
-    if (cols[nc[0]]) return;
+    if (cols[nc[0]] || !ALLOW_NEW_COLUMN) return;
     lastHead++;
     if (lastHead > sh.getMaxColumns()) sh.insertColumnsAfter(sh.getMaxColumns(), lastHead - sh.getMaxColumns());  // the sheet may have no spare column at the right (that was the 'coordinates outside the sheet' error)
     var hc = sh.getRange(head, lastHead);
