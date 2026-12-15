@@ -70,3 +70,12 @@ def test_live_feed_requests_have_status_and_time_and_no_query():
     assert m.snapshot(hide_requests=True)["lines"] == []
     assert m.snapshot(since=first["now"])["lines"] == []
     assert first["topics"][-1]["lines"] == 0  # a request line is not counted as a "call" log line
+
+
+def test_security_headers_and_no_public_api_map():
+    from app.main import create_app
+    c = TestClient(create_app())
+    r = c.get("/api/health")
+    assert r.headers["strict-transport-security"].startswith("max-age=") and r.headers["x-frame-options"] == "SAMEORIGIN"
+    assert r.headers["referrer-policy"] and "microphone=(self)" in r.headers["permissions-policy"]
+    assert c.get("/openapi.json").headers.get("content-type", "").startswith("application/json") is False

@@ -161,7 +161,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    app = FastAPI(title="Meetings Agent", version="0.1.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Meetings Agent", version="0.1.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)  # the API map is not public
 
     app.add_middleware(
         GZipMiddleware, minimum_size=1024, compresslevel=3,  # lists and call details are text: three to ten times smaller; level 3 keeps the small server fast
@@ -191,6 +191,10 @@ def create_app() -> FastAPI:
         log_monitor.monitor.record_request(request.method, request.url.path, response.status_code, (time.perf_counter() - began) * 1000, int(response.headers.get('content-length') or 0), request.headers.get('x-forwarded-for') or client, request.headers.get('user-agent', ''))
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "microphone=(self), camera=(self), geolocation=(self), payment=()")
         return response
 
     @app.exception_handler(AzureDevOpsError)
