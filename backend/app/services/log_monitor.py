@@ -125,7 +125,7 @@ td.t{white-space:nowrap;color:#9fb0cc}.pill{display:inline-block;min-width:38px;
 <div class="bar"><select id="lv" autocomplete="off"><option value="">All levels</option><option>ERROR</option><option>WARNING</option><option>INFO</option></select>
 <input id="q" autocomplete="off" placeholder="Search the lines (for example: Candidate sheet, Gemini, failed)"><button id="re">Reload</button>
 <label><input type="checkbox" id="live" checked> <b id="dot" style="color:#107c10">● Live</b> (every second)</label>
-<label><input type="checkbox" id="hr"> hide requests</label><button id="clr">Clear screen</button></div>
+<label><input type="checkbox" id="hr"> hide requests</label><button id="clr">Clear screen</button><button id="bot">Jump to latest</button></div>
 <div class="wrap" style="overflow:auto;border-radius:6px"><table><thead><tr><th>Time</th><th>Status</th><th>Method</th><th>Path / message</th><th>Took</th><th>Size</th><th>Client</th><th>Level</th><th>Source</th></tr></thead><tbody id="rows"></tbody></table></div>
 <p style="margin:6px 0 0"><small>Lines are kept in memory only (the last 2000 since the server started). Phone numbers, e-mail addresses and keys are masked. No call text is logged.</small></p></main></div>
 <script>
@@ -135,7 +135,7 @@ function show(){$("login").hidden=!!tok;$("app").hidden=!tok}
 let last=0,rows=[];
 const kb=n=>n>=1048576?(n/1048576).toFixed(1)+" MB":n>=1024?(n/1024).toFixed(1)+" KB":n?n+" B":"";
 function draw(){$("rows").innerHTML=rows.map(x=>{const r=x.logger==="request",tm=new Date(x.t*1000),hms=tm.toLocaleTimeString([], {hour12:false});
- return '<tr><td class="t">'+hms+'</td><td>'+(r?'<span class="pill p'+String(x.status)[0]+'">'+x.status+'</span>':"")+'</td><td>'+(r?esc(x.method):"")+'</td><td class="m">'+esc(x.msg)+'</td><td>'+(r?x.ms:"")+'</td><td>'+(r?kb(x.size):"")+'</td><td>'+(r?esc(x.who||""):"")+'</td><td class="'+x.level+'">'+(r?"":x.level)+'</td><td>'+(r?"":esc(x.logger))+'</td></tr>'}).join("")||'<tr><td colspan="9">Waiting for the first line... it appears here by itself.</td></tr>'}
+ return '<tr><td class="t">'+hms+'</td><td>'+(r?'<span class="pill p'+String(x.status)[0]+'">'+x.status+'</span>':"")+'</td><td>'+(r?esc(x.method):"")+'</td><td class="m">'+esc(x.msg)+'</td><td>'+(r?x.ms:"")+'</td><td>'+(r?kb(x.size):"")+'</td><td>'+(r?esc(x.who||""):"")+'</td><td class="'+x.level+'">'+(r?"":x.level)+'</td><td>'+(r?"":esc(x.logger))+'</td></tr>'}).join("")||'<tr><td colspan="9">Waiting for the first line... new lines appear at the bottom by themselves.</td></tr>'}
 async function load(full){if(!tok)return;if(full){last=0;rows=[]}
  const u="/api/app/admin/logs?level="+encodeURIComponent($("lv").value)+"&search="+encodeURIComponent($("q").value)+"&since="+last+"&hide_requests="+($("hr").checked?1:0);
  let r;try{r=await fetch(u,{headers:{Authorization:"Bearer "+tok}})}catch(e){$("dot").style.color="#a4262c";return}
@@ -145,10 +145,10 @@ async function load(full){if(!tok)return;if(full){last=0;rows=[]}
  $("up").textContent="Server up "+h+" h "+m+" min";
  $("cards").innerHTML='<div class="card '+(c.ERROR?"bad":"ok")+'"><b>'+c.ERROR+'</b><span>Errors, last 24 h</span></div><div class="card '+(c.WARNING?"warn":"ok")+'"><b>'+c.WARNING+'</b><span>Warnings, last 24 h</span></div><div class="card"><b>'+c.INFO+'</b><span>Info lines, last 24 h</span></div><div class="card"><b>'+q.total+'</b><span>Requests, last 24 h</span></div><div class="card '+(q.server_errors?"bad":"ok")+'"><b>'+q.server_errors+'</b><span>Server errors (5xx)</span></div><div class="card '+(q.client_errors?"warn":"ok")+'"><b>'+q.client_errors+'</b><span>Client errors (4xx)</span></div><div class="card"><b>'+q.avg_ms+' ms</b><span>Average time · slowest '+q.slowest_ms+' ms</span></div>';
  $("topics").innerHTML=d.topics.map(t=>'<div class="card '+(t.problems?"warn":"")+'"><b>'+t.lines+'</b><span>'+esc(t.name)+(t.problems?" · "+t.problems+" problem(s)":"")+'</span></div>').join("");
- if(d.lines.length||full){rows=d.lines.concat(rows).slice(0,800);draw()}}
+ if(d.lines.length||full){const w=document.querySelector('.wrap'),stick=full||w.scrollTop+w.clientHeight>=w.scrollHeight-40;rows=rows.concat(d.lines.slice().reverse()).slice(-800);draw();if(stick)w.scrollTop=w.scrollHeight}}
 function tick(){clearInterval(timer);$("dot").textContent=$("live").checked?"● Live":"○ Paused";if($("live").checked)timer=setInterval(()=>load(false),1000)}
 $("go").onclick=async()=>{$("err").textContent="";const r=await fetch("/api/app/signin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:$("em").value,password:$("pw").value})});
  const d=await r.json().catch(()=>({}));if(!r.ok){$("err").textContent=d.detail||"Could not sign in.";return}tok=d.token;localStorage.setItem("mon_tok",tok);show();load(true);tick()};
-$("out").onclick=()=>{localStorage.removeItem("mon_tok");tok="";show()};$("re").onclick=()=>load(true);$("lv").onchange=()=>load(true);$("hr").onchange=()=>load(true);$("live").onchange=tick;$("clr").onclick=()=>{rows=[];draw()};$("q").onkeydown=e=>{if(e.key==="Enter")load(true)};
+$("out").onclick=()=>{localStorage.removeItem("mon_tok");tok="";show()};$("re").onclick=()=>load(true);$("lv").onchange=()=>load(true);$("hr").onchange=()=>load(true);$("live").onchange=tick;$("bot").onclick=()=>{const w=document.querySelector(".wrap");w.scrollTop=w.scrollHeight};$("clr").onclick=()=>{rows=[];draw()};$("q").onkeydown=e=>{if(e.key==="Enter")load(true)};
 show();load(true);tick();
 </script></body></html>"""
