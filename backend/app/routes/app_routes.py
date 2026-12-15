@@ -267,11 +267,11 @@ async def admin_stats(request: Request, user: User, settings: Annotated[Settings
 
 
 @router.get("/admin/logs")
-async def admin_logs(user: User, settings: Annotated[Settings, Depends(get_settings)], level: str = "", search: str = "", limit: int = 200) -> dict:
+async def admin_logs(user: User, settings: Annotated[Settings, Depends(get_settings)], level: str = "", search: str = "", limit: int = 200, since: float = 0.0, hide_requests: int = 0) -> dict:
     """For the owner (ADMIN_EMAILS): the last server log lines kept in memory (numbers, e-mail addresses and keys masked), with counts for the last 24 hours."""
     if not _is_admin(user, settings):
         raise HTTPException(status_code=403, detail="Only the owner of the app can see this.")
-    return log_monitor.monitor.snapshot(level[:8], search[:80], limit)
+    return log_monitor.monitor.snapshot(level[:8], search[:80], limit, since, bool(hide_requests))
 
 
 @public.get("/monitor", response_class=HTMLResponse, include_in_schema=False)

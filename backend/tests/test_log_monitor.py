@@ -55,3 +55,14 @@ def test_only_the_owner_reads_the_logs_and_the_page_is_public(client):
     assert ok.status_code == 200 and "last_24h" in ok.json()
     page = client.get("/monitor")
     assert page.status_code == 200 and "Owner sign-in" in page.text and page.headers["x-frame-options"] == "DENY"
+
+
+def test_live_feed_returns_only_new_lines_and_request_lines_have_no_query():
+    m = log_monitor.LogMonitor()
+    acc = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d', ("1.2.3.4:5", "GET", "/api/app/calls?token=abc", "1.1", 200), None)
+    m.emit(acc)
+    first = m.snapshot()
+    assert first["lines"][0]["msg"] == "GET /api/app/calls -> 200" and "1.2.3.4" not in str(first) and "abc" not in str(first)
+    assert m.snapshot(hide_requests=True)["lines"] == []
+    assert m.snapshot(since=first["now"])["lines"] == []
+    assert first["topics"][-1]["lines"] == 0  # a request line is not counted as a "call" log line
