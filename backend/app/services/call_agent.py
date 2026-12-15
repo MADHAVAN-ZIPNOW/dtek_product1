@@ -44,10 +44,11 @@ the people spoke. English words stay in ENGLISH letters, even in the middle of a
 
 Write JSON with exactly these keys:
 - "title": a short title for the call (max 8 words).
-- "summary": a complete, clear account of the call, written as short points, ONE point per line (separate lines with a line break), 4 to 14 lines, nothing important missed. Write about the PEOPLE in the third person, using their names (never "I", "you", "sir"). Group it in this order, leaving out a group only when it is empty: (1) what the call was about; (2) what the other person said, asked, wanted, agreed to, accepted or refused (every point: their questions, worries, conditions, their situation); (3) what the owner said, offered, asked or promised; (4) every number, price, salary, date, time, place, name and phone number mentioned; (5) what was decided and what happens next, who does it and by when. A short reply such as yes, ஆமா, ok, சரி is read together with the question before it and written as the fact it confirms (for example: "Agreed to come on Tuesday 15 December"). Never copy sentences from the transcript and never write it like a conversation: no greetings, no filler or hesitations, no question-and-answer pairs. Keep every fact that was said; do not add anything that was not said.
+- "summary": a complete, clear account of the call, written as short points, ONE point per line (separate lines with a line break), as many lines as there are real facts (a short call or a few words gets only 1 to 3 lines; a long call up to 14), nothing important missed. Write about the PEOPLE in the third person, using their names (never "I", "you", "sir"). Group it in this order, leaving out a group only when it is empty: (1) what the call was about; (2) what the other person said, asked, wanted, agreed to, accepted or refused (every point: their questions, worries, conditions, their situation); (3) what the owner said, offered, asked or promised; (4) every number, price, salary, date, time, place, name and phone number mentioned; (5) what was decided and what happens next, who does it and by when. A short reply such as yes, ஆமா, ok, சரி is read together with the question before it and written as the fact it confirms (for example: "Agreed to come on Tuesday 15 December"). Never copy sentences from the transcript and never write it like a conversation: no greetings, no filler or hesitations, no question-and-answer pairs. Keep every fact that was said; do not add anything that was not said.
 - "whatsapp": a short, warm WhatsApp message from me to {who}, in the language of the call: say thanks, recap what was agreed in 2-4 short lines,
   and list the next steps with who does what and by when ONLY if they were said. No greetings that were not natural, no emojis except at most one,
   no promises that were not made. Plain text, no markdown, at most 700 characters.
+TRUTH RULES (most important, they beat everything above): every line must be backed by words that are really in the transcript. Never add a person, relative (amma, anna, wife, friend), place, date, time, number, reason or plan that is not written in the transcript, and never fill a gap with a guess. Say who did or said something ONLY when the transcript makes it clear; if it is not clear who spoke, write the fact without naming anyone ("Said that he is on the way") or leave it out. Do not turn one unclear or short word into a story. If the call has only a few clear words, write only those few facts, and do not pad the summary or add "nothing was mentioned about ..." lines. The WhatsApp message must also use only what was clearly said, and be empty ("") when the call had too little to say.
 Never write anything about the sound or the transcript quality (noisy, unclear, could not hear, bad line, poor audio). A part marked [unclear] was not understood: leave it out, never guess it.
 
 Transcript:
@@ -87,7 +88,7 @@ speaking. Rewrite it as a dialogue.{note}
 
 - "me" is {me}, the owner of the phone. "them" is {them}.
 - Split the text into turns and say who speaks each turn. Use the context: greetings, who asks and who answers, names that are used, who
-  promises or decides something, "you" and "I". If a moment is unclear, pick the most likely speaker.
+  promises or decides something, "you" and "I". If a moment is unclear, pick the most likely speaker, but never add, guess or invent words: a word you cannot hear stays out or is written [unclear].
 - NAMES THE TEAM USES: {terms}. When the text has something that sounds like one of them, write the real name (for example "week for", "we care for you", "வீ கேர் ஃபார் யூ" -> WeCare4U).
 - Keep the words EXACTLY as spoken. Do not summarise, do not translate, do not add words. Tamil stays in Tamil script.
 - English words stay in ENGLISH letters, even in the middle of a Tamil sentence. If the text spells an English word in Tamil letters (for example மீட்டிங், டெட்லைன், ஓகே, ப்ராஜெக்ட், பட்ஜெட்), write the English word instead (meeting, deadline, okay, project, budget). Never turn an English word into Tamil letters.
@@ -506,7 +507,7 @@ class CallAgent:
             mp3 = str(Path(audio_path).with_name("call.mp3"))
             await extract_audio(audio_path, mp3, ffmpeg, clean=True)
             voice = mp3
-            if call.get("candidate_sheet"):  # the WeCare4U login: a strongly noise-cleaned copy (speech band, denoise, levelled voices) is what BOTH Groq and Gemini listen to
+            if True:  # every login: a strongly noise-cleaned copy (speech band, denoise, levelled voices) is what BOTH Groq and Gemini listen to
                 clean_voice = str(Path(audio_path).with_name("call-voice.mp3"))
                 try:
                     await extract_audio(audio_path, clean_voice, ffmpeg, strong=True)
