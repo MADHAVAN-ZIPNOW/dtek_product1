@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import os
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -178,9 +179,16 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def global_rate_limit(request: Request, call_next):  # type: ignore[no-untyped-def]
         client = request.client.host if request.client else "unknown"
+        began = time.perf_counter()
         if not _global_limiter.check(client):
+            log_monitor.monitor.record_request(request.method, request.url.path, 429, 0)
             return JSONResponse({"detail": "Too many requests. Please slow down."}, status_code=429)
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception:
+            log_monitor.monitor.record_request(request.method, request.url.path, 500, (time.perf_counter() - began) * 1000)
+            raise
+        log_monitor.monitor.record_request(request.method, request.url.path, response.status_code, (time.perf_counter() - began) * 1000)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response

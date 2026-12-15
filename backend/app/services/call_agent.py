@@ -478,6 +478,7 @@ class CallAgent:
 
     async def _stage(self, call: dict[str, Any], text: str) -> None:
         call["stage"] = text
+        logger.info("Call %s: %s", str(call.get("id", ""))[:8], text)  # the step names only, never call text
         await asyncio.to_thread(self.store.save, call)
 
     async def process(self, call: dict[str, Any], audio_path: str) -> None:

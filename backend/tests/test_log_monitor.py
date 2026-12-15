@@ -57,12 +57,14 @@ def test_only_the_owner_reads_the_logs_and_the_page_is_public(client):
     assert page.status_code == 200 and "Owner sign-in" in page.text and page.headers["x-frame-options"] == "DENY"
 
 
-def test_live_feed_returns_only_new_lines_and_request_lines_have_no_query():
+def test_live_feed_requests_have_status_and_time_and_no_query():
     m = log_monitor.LogMonitor()
-    acc = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d', ("1.2.3.4:5", "GET", "/api/app/calls?token=abc", "1.1", 200), None)
-    m.emit(acc)
+    m.record_request("GET", "/api/app/calls?token=abc", 200, 12.4)
+    m.record_request("POST", "/api/app/calls", 500, 80)
+    m.record_request("GET", "/api/health", 200, 1)  # not listed
     first = m.snapshot()
-    assert first["lines"][0]["msg"] == "GET /api/app/calls -> 200" and "1.2.3.4" not in str(first) and "abc" not in str(first)
+    assert [(x["status"], x["ms"], x["level"]) for x in first["lines"]] == [(500, 80, "ERROR"), (200, 12, "INFO")]
+    assert "abc" not in str(first) and first["requests"]["server_errors"] == 1 and first["requests"]["total"] == 2
     assert m.snapshot(hide_requests=True)["lines"] == []
     assert m.snapshot(since=first["now"])["lines"] == []
     assert first["topics"][-1]["lines"] == 0  # a request line is not counted as a "call" log line

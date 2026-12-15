@@ -36,18 +36,7 @@ class LogMonitor(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
-            if record.name.startswith(("httpx", "httpcore")):
-                return
-            if record.name.startswith("uvicorn.access"):  # one short line per request: method, path (no query string) and status; the client address is dropped
-                try:
-                    _client, method, path, _http, status = record.args  # type: ignore[misc]
-                    if str(path).split("?")[0] in ("/api/health", "/api/app/admin/logs", "/monitor"):  # the monitor and the health check must not fill itself
-                        return
-                    msg = clean(f"{method} {str(path).split('?')[0]} -> {status}")
-                except Exception:  # noqa: BLE001
-                    return
-                with self._lock:
-                    self.lines.append({"t": record.created, "level": "INFO", "logger": "request", "msg": msg})
+            if record.name.startswith(("httpx", "httpcore", "uvicorn.access")):  # requests come from record_request (with status and time taken)
                 return
             msg = clean(record.getMessage())
             if record.exc_info and record.exc_info[0] is not None:
@@ -56,6 +45,15 @@ class LogMonitor(logging.Handler):
                 self.lines.append({"t": record.created, "level": record.levelname, "logger": record.name, "msg": msg})
         except Exception:  # noqa: BLE001 - a logging helper must never break the server
             pass
+
+    def record_request(self, method: str, path: str, status: int, ms: float) -> None:
+        """One line per request: method, path without query string, status code and time taken. The client address and the body are never kept."""
+        path = path.split("?")[0]
+        if path in ("/api/health", "/api/app/admin/logs", "/monitor", "/api/app/ping"):  # the monitor and the pings must not fill the list
+            return
+        level = "ERROR" if status >= 500 else ("WARNING" if status >= 400 and status not in (401, 404) else "INFO")
+        with self._lock:
+            self.lines.append({"t": time.time(), "level": level, "logger": "request", "msg": clean(path), "method": method[:7], "status": int(status), "ms": int(ms)})
 
     def snapshot(self, level: str = "", search: str = "", limit: int = 200, since: float = 0.0, hide_requests: bool = False) -> dict[str, Any]:
         with self._lock:
@@ -67,9 +65,12 @@ class LogMonitor(logging.Handler):
         for needle, label in TOPICS:
             hit = [x for x in day if needle.lower() in x["msg"].lower()]
             topics.append({"name": label, "lines": len(hit), "problems": sum(1 for x in hit if x["level"] in ("ERROR", "WARNING"))})
+        reqs = [x for x in items if x["logger"] == "request" and now - x["t"] <= 86400]
+        requests = {"total": len(reqs), "client_errors": sum(1 for x in reqs if 400 <= x["status"] < 500), "server_errors": sum(1 for x in reqs if x["status"] >= 500),
+                    "avg_ms": int(sum(x["ms"] for x in reqs) / len(reqs)) if reqs else 0, "slowest_ms": max((x["ms"] for x in reqs), default=0)}
         want = [x for x in items if x["t"] > since and not (hide_requests and x["logger"] == "request")
                 and (not level or x["level"] == level.upper()) and (not search or search.lower() in x["msg"].lower())]
-        return {"now": now, "uptime_seconds": int(now - self.started), "kept": len(items), "last_24h": counts, "topics": topics,
+        return {"now": now, "uptime_seconds": int(now - self.started), "kept": len(items), "last_24h": counts, "requests": requests, "topics": topics,
                 "lines": list(reversed(want[-max(1, min(limit, 500)):]))}
 
 
@@ -88,14 +89,14 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name=
 *{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;font-family:Segoe UI,system-ui,sans-serif;background:#f3f2f1;color:#201f1e}
 header{background:#fff;border-bottom:1px solid #e1dfdd;padding:12px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 h1{font-size:18px;margin:0;flex:1}main{padding:14px;max-width:1100px;margin:0 auto}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:12px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:12px}
 .card{background:#fff;border:1px solid #e1dfdd;border-radius:6px;padding:10px 12px}.card b{display:block;font-size:22px}.card span{font-size:12px;color:#605e5c}
 .bad b{color:#a4262c}.warn b{color:#a05a00}.ok b{color:#107c10}
 input,select,button{font:inherit;padding:7px 10px;border:1px solid #c8c6c4;border-radius:4px;background:#fff}button{background:#0078d4;color:#fff;border-color:#0078d4;cursor:pointer}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}.bar input{flex:1;min-width:140px}
 table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e1dfdd;font-size:13px}
 td,th{padding:6px 8px;border-bottom:1px solid #edebe9;text-align:left;vertical-align:top}th{background:#faf9f8}
-td.t{white-space:nowrap;color:#605e5c}.ERROR{color:#a4262c;font-weight:600}.WARNING{color:#a05a00;font-weight:600}.INFO{color:#605e5c}
+td.t{white-space:nowrap;color:#605e5c}.s2{color:#107c10;font-weight:600}.s3{color:#0078d4;font-weight:600}.s4{color:#a05a00;font-weight:600}.s5{color:#a4262c;font-weight:600}td.m{font-family:Consolas,monospace;font-size:12px}.ERROR{color:#a4262c;font-weight:600}.WARNING{color:#a05a00;font-weight:600}.INFO{color:#605e5c}
 #login{max-width:340px;margin:60px auto;background:#fff;padding:18px;border:1px solid #e1dfdd;border-radius:6px;display:grid;gap:10px}
 .wrap{overflow-x:auto}small{color:#605e5c}
 </style></head><body>
@@ -105,27 +106,28 @@ td.t{white-space:nowrap;color:#605e5c}.ERROR{color:#a4262c;font-weight:600}.WARN
 <div class="cards" id="topics"></div>
 <div class="bar"><select id="lv" autocomplete="off"><option value="">All levels</option><option>ERROR</option><option>WARNING</option><option>INFO</option></select>
 <input id="q" autocomplete="off" placeholder="Search the lines (for example: Candidate sheet, Gemini, failed)"><button id="re">Reload</button>
-<label><input type="checkbox" id="live" checked> <b id="dot" style="color:#107c10">● Live</b> (every 2 s)</label>
-<label><input type="checkbox" id="hr" checked> hide requests</label><button id="clr">Clear screen</button></div>
-<div class="wrap"><table><thead><tr><th>Time</th><th>Level</th><th>Source</th><th>Message</th></tr></thead><tbody id="rows"></tbody></table></div>
+<label><input type="checkbox" id="live" checked> <b id="dot" style="color:#107c10">● Live</b> (every second)</label>
+<label><input type="checkbox" id="hr"> hide requests</label><button id="clr">Clear screen</button></div>
+<div class="wrap"><table><thead><tr><th>Time</th><th>Status</th><th>Method</th><th>Took</th><th>Level</th><th>Source</th><th>Message / path</th></tr></thead><tbody id="rows"></tbody></table></div>
 <p><small>Lines are kept in memory only (the last 2000 since the server started). Phone numbers, e-mail addresses and keys are masked. No call text is logged.</small></p></main></div>
 <script>
 const $=id=>document.getElementById(id);let tok=sessionStorage.getItem("mon_tok")||"",timer=null;
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 function show(){$("login").hidden=!!tok;$("app").hidden=!tok}
 let last=0,rows=[];
-function draw(){$("rows").innerHTML=rows.map(x=>'<tr><td class="t">'+new Date(x.t*1000).toLocaleTimeString()+'</td><td class="'+x.level+'">'+x.level+'</td><td>'+esc(x.logger)+'</td><td>'+esc(x.msg)+'</td></tr>').join("")||'<tr><td colspan="4">No lines yet. New lines appear here by themselves.</td></tr>'}
+function draw(){$("rows").innerHTML=rows.map(x=>{const r=x.logger==="request",tm=new Date(x.t*1000),hms=tm.toLocaleTimeString([], {hour12:false})+"."+String(tm.getMilliseconds()).padStart(3,"0");
+ return '<tr><td class="t">'+hms+'</td><td class="s'+(r?String(x.status)[0]:"")+'">'+(r?x.status:"")+'</td><td>'+(r?esc(x.method):"")+'</td><td>'+(r?x.ms+" ms":"")+'</td><td class="'+x.level+'">'+x.level+'</td><td>'+esc(x.logger)+'</td><td class="m">'+esc(x.msg)+'</td></tr>'}).join("")||'<tr><td colspan="7">No lines yet. New lines appear here by themselves.</td></tr>'}
 async function load(full){if(!tok)return;if(full){last=0;rows=[]}
  const u="/api/app/admin/logs?level="+encodeURIComponent($("lv").value)+"&search="+encodeURIComponent($("q").value)+"&since="+last+"&hide_requests="+($("hr").checked?1:0);
  let r;try{r=await fetch(u,{headers:{Authorization:"Bearer "+tok}})}catch(e){$("dot").style.color="#a4262c";return}
  if(r.status===401||r.status===403){sessionStorage.removeItem("mon_tok");tok="";show();$("err").textContent=r.status===403?"This account is not the owner.":"Please sign in again.";return}
- const d=await r.json(),c=d.last_24h,h=Math.floor(d.uptime_seconds/3600),m=Math.floor(d.uptime_seconds%3600/60);
+ const d=await r.json(),c=d.last_24h,q=d.requests,h=Math.floor(d.uptime_seconds/3600),m=Math.floor(d.uptime_seconds%3600/60);
  $("dot").style.color="#107c10";last=d.now;
  $("up").textContent="Server up "+h+" h "+m+" min";
- $("cards").innerHTML='<div class="card '+(c.ERROR?"bad":"ok")+'"><b>'+c.ERROR+'</b><span>Errors, last 24 h</span></div><div class="card '+(c.WARNING?"warn":"ok")+'"><b>'+c.WARNING+'</b><span>Warnings, last 24 h</span></div><div class="card"><b>'+c.INFO+'</b><span>Info lines, last 24 h</span></div><div class="card"><b>'+d.kept+'</b><span>Lines kept</span></div>';
+ $("cards").innerHTML='<div class="card '+(c.ERROR?"bad":"ok")+'"><b>'+c.ERROR+'</b><span>Errors, last 24 h</span></div><div class="card '+(c.WARNING?"warn":"ok")+'"><b>'+c.WARNING+'</b><span>Warnings, last 24 h</span></div><div class="card"><b>'+c.INFO+'</b><span>Info lines, last 24 h</span></div><div class="card"><b>'+q.total+'</b><span>Requests, last 24 h</span></div><div class="card '+(q.server_errors?"bad":"ok")+'"><b>'+q.server_errors+'</b><span>Server errors (5xx)</span></div><div class="card '+(q.client_errors?"warn":"ok")+'"><b>'+q.client_errors+'</b><span>Client errors (4xx)</span></div><div class="card"><b>'+q.avg_ms+' ms</b><span>Average time · slowest '+q.slowest_ms+' ms</span></div>';
  $("topics").innerHTML=d.topics.map(t=>'<div class="card '+(t.problems?"warn":"")+'"><b>'+t.lines+'</b><span>'+esc(t.name)+(t.problems?" · "+t.problems+" problem(s)":"")+'</span></div>').join("");
- if(d.lines.length||full){rows=d.lines.concat(rows).slice(0,500);draw()}}
-function tick(){clearInterval(timer);$("dot").textContent=$("live").checked?"● Live":"○ Paused";if($("live").checked)timer=setInterval(()=>load(false),2000)}
+ if(d.lines.length||full){rows=d.lines.concat(rows).slice(0,800);draw()}}
+function tick(){clearInterval(timer);$("dot").textContent=$("live").checked?"● Live":"○ Paused";if($("live").checked)timer=setInterval(()=>load(false),1000)}
 $("go").onclick=async()=>{$("err").textContent="";const r=await fetch("/api/app/signin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:$("em").value,password:$("pw").value})});
  const d=await r.json().catch(()=>({}));if(!r.ok){$("err").textContent=d.detail||"Could not sign in.";return}tok=d.token;sessionStorage.setItem("mon_tok",tok);show();load(true);tick()};
 $("out").onclick=()=>{sessionStorage.removeItem("mon_tok");tok="";show()};$("re").onclick=()=>load(true);$("lv").onchange=()=>load(true);$("hr").onchange=()=>load(true);$("live").onchange=tick;$("clr").onclick=()=>{rows=[];draw()};$("q").onkeydown=e=>{if(e.key==="Enter")load(true)};
