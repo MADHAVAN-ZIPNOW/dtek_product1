@@ -181,14 +181,14 @@ def create_app() -> FastAPI:
         client = request.client.host if request.client else "unknown"
         began = time.perf_counter()
         if not _global_limiter.check(client):
-            log_monitor.monitor.record_request(request.method, request.url.path, 429, 0)
+            log_monitor.monitor.record_request(request.method, request.url.path, 429, 0, 0, request.headers.get('x-forwarded-for') or client, request.headers.get('user-agent', ''))
             return JSONResponse({"detail": "Too many requests. Please slow down."}, status_code=429)
         try:
             response = await call_next(request)
         except Exception:
-            log_monitor.monitor.record_request(request.method, request.url.path, 500, (time.perf_counter() - began) * 1000)
+            log_monitor.monitor.record_request(request.method, request.url.path, 500, (time.perf_counter() - began) * 1000, 0, request.headers.get('x-forwarded-for') or client, request.headers.get('user-agent', ''))
             raise
-        log_monitor.monitor.record_request(request.method, request.url.path, response.status_code, (time.perf_counter() - began) * 1000)
+        log_monitor.monitor.record_request(request.method, request.url.path, response.status_code, (time.perf_counter() - began) * 1000, int(response.headers.get('content-length') or 0), request.headers.get('x-forwarded-for') or client, request.headers.get('user-agent', ''))
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
