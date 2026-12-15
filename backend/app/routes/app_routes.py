@@ -516,21 +516,55 @@ async def download_logo() -> FileResponse:
 
 
 GET_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Get the Iyampal app</title><style>
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(900px 600px at 50% 20%,#0a1536,#05060A 70%);color:#EAF0FF;font-family:"Segoe UI",system-ui,Roboto,sans-serif}
-.card{width:min(92vw,440px);padding:28px 22px;border-radius:22px;background:rgba(255,255,255,.06);border:1px solid rgba(140,170,255,.25);text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.45)}
-img{width:170px;filter:drop-shadow(0 0 14px rgba(47,125,255,.55))}p{color:#A9B6D8;line-height:1.5}
-a.btn{display:block;margin:20px 0 6px;padding:15px;border-radius:14px;color:#fff;font-weight:700;text-decoration:none;background:linear-gradient(135deg,#2F7DFF,#8B5CF6);box-shadow:0 0 24px rgba(47,125,255,.4)}
-ol{text-align:left;color:#A9B6D8;line-height:1.7;padding-left:20px}small{color:#8591B6}</style></head><body><div class="card">
-<img src="/download/dtek-logo.png" alt="Iyampal"><h2 style="margin:10px 0 0">Iyampal call notes</h2>
-<p>Your phone calls become notes, Excel, Word and PowerPoint files, and a WhatsApp message.</p>
-<a class="btn" href="/download/DTEK.apk">Download for Android{version}</a>
-<a class="btn" style="background:#1B2547;border:1px solid #2F7DFF" href="/m/">iPhone or computer: open in the browser</a>
-<ol><li>Open the downloaded file.</li><li>If Android asks, allow installing from this source.</li><li>Open Iyampal and create your account.</li></ol>
-<small>After this, updates appear inside the app by themselves.<br>On an iPhone you add each call recording yourself (the browser cannot see them). Tap Share, then Add to Home Screen.</small></div></body></html>"""
+<title>Download Iyampal for Android</title>
+<meta name="description" content="Iyampal turns your phone calls into clear notes, promises, a follow-up message, and Word, Excel and PowerPoint files. Tamil and English.">
+<meta property="og:title" content="Iyampal: call notes for your business"><meta property="og:description" content="Every call written clearly: summary, promises, follow-up message, Word, Excel and PowerPoint. Tamil and English. Download for Android.">
+<meta property="og:image" content="{base}/download/dtek-logo.png"><meta property="og:type" content="website"><meta name="theme-color" content="#05060A">
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(900px 600px at 50% 0%,#0a1536,#05060A 70%);color:#EAF0FF;font-family:"Segoe UI",system-ui,Roboto,sans-serif;padding:24px 14px}
+.wrap{max-width:460px;margin:0 auto}.card{padding:24px 20px;border-radius:22px;background:rgba(255,255,255,.06);border:1px solid rgba(140,170,255,.25);box-shadow:0 10px 30px rgba(0,0,0,.45);margin-bottom:14px}
+.hero{text-align:center}.hero img{width:120px;filter:drop-shadow(0 0 14px rgba(47,125,255,.55))}h1{font-size:26px;margin:8px 0 4px}h2{font-size:17px;margin:0 0 10px}
+p{color:#A9B6D8;line-height:1.55;margin:6px 0}small{color:#8591B6}
+a.btn,button.btn{display:block;width:100%;margin:14px 0 0;padding:15px;border-radius:14px;color:#fff;font:700 16px inherit;font-family:inherit;text-align:center;text-decoration:none;border:0;cursor:pointer;background:linear-gradient(135deg,#2F7DFF,#8B5CF6);box-shadow:0 0 24px rgba(47,125,255,.4)}
+a.btn.alt,button.btn.alt{background:#1B2547;border:1px solid #2F7DFF;box-shadow:none}
+.meta{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:10px}.chip{padding:4px 12px;border-radius:20px;background:rgba(47,125,255,.15);border:1px solid rgba(140,170,255,.3);font-size:13px;color:#cfe0ff}
+ul,ol{color:#A9B6D8;line-height:1.7;padding-left:20px;margin:0}li b{color:#EAF0FF}
+.note{white-space:pre-line;color:#cfe0ff}
+</style></head><body><div class="wrap">
+<div class="card hero"><img src="/download/dtek-logo.png" alt="Iyampal logo"><h1>Iyampal</h1><p>Your phone calls become clear notes, promises, a follow-up message and Word, Excel and PowerPoint files. Tamil and English.</p>
+<div class="meta"><span class="chip">Android</span>{chips}</div>
+<a class="btn" id="dl" href="/download/DTEK.apk">Download for Android</a>
+<a class="btn alt" href="/m/">iPhone or computer: open in the browser</a>
+<button class="btn alt" id="share" type="button">Share this link</button></div>
+{whatsnew}
+<div class="card"><h2>What you get</h2><ul>
+<li><b>Every call written clearly:</b> a short summary with every point, number and date.</li>
+<li><b>Promises and reminders:</b> what you and they promised, with due dates.</li>
+<li><b>Follow-up message:</b> a WhatsApp message is written; you tap Send.</li>
+<li><b>Files in one tap:</b> Word, Excel and PowerPoint, plus a quote and an invoice.</li>
+<li><b>Client memory:</b> a one-page recap of each person you talk to.</li></ul></div>
+<div class="card"><h2>How to install</h2><ol><li>Tap Download and open the file.</li><li>If Android asks, allow installing from this source.</li>
+<li>If Google Play Protect warns you, tap More details, then Install anyway.</li><li>Open Iyampal and create your account.</li></ol></div>
+<div class="card"><h2>Updates</h2><p>You do not need to come back to this page. When a new version is ready, the app shows an <b>Update now</b> pop-up by itself. Already installed? Open the app, then Settings, then Check for update.</p>
+<small>On an iPhone you add each call recording yourself, because the browser cannot see them. Tap Share, then Add to Home Screen.</small></div>
+</div><script>
+document.getElementById("share").onclick=async()=>{const d={title:"Iyampal for Android",text:"Download Iyampal: call notes for your business",url:location.origin+"/get"};
+ try{if(navigator.share){await navigator.share(d)}else{await navigator.clipboard.writeText(d.url);document.getElementById("share").textContent="Link copied"}}catch(e){}};
+</script></body></html>"""
 
 
 @public.get("/get", response_class=HTMLResponse, include_in_schema=False)
-async def get_page() -> HTMLResponse:
+async def get_page(request: Request) -> HTMLResponse:
+    """The page to share for installing the Android app. It shows the current version, the size and what is new; the in-app update pop-up downloads the same file."""
     v = _version()
-    return HTMLResponse(GET_PAGE.replace("{version}", f" (version {v['versionName']})" if v["versionName"] else ""))
+    f = DOWNLOADS / "DTEK.apk"
+    chips = ""
+    if v["versionName"]:
+        chips += f'<span class="chip">Version {html.escape(str(v["versionName"]))}</span>'
+    if f.is_file():
+        chips += f'<span class="chip">{f.stat().st_size / 1048576:.0f} MB</span>'
+    notes = html.escape(str(v.get("notes") or "")).strip()
+    whatsnew = f'<div class="card"><h2>What is new</h2><p class="note">{notes}</p></div>' if notes else ""
+    base = str(request.base_url).rstrip("/")
+    return HTMLResponse(GET_PAGE.replace("{chips}", chips).replace("{whatsnew}", whatsnew).replace("{base}", base),
+                        headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
