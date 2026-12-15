@@ -17,9 +17,9 @@ public = APIRouter(tags=["phone-web"])
 
 WWW = Path(os.getenv("PHONE_WWW_DIR") or Path(__file__).resolve().parents[3] / "jarvis-android" / "app" / "src" / "main" / "assets" / "www")
 FILES = {
-    "app.js": "text/javascript", "people.js": "text/javascript", "webshim.js": "text/javascript",
+    "app.js": "text/javascript", "people.js": "text/javascript", "pro.js": "text/javascript", "orders.js": "text/javascript", "webshim.js": "text/javascript",
     "app.css": "text/css", "hero.css": "text/css", "scene.css": "text/css", "tokens.css": "text/css",
-    "dtek-logo.png": "image/png",
+    "dtek-logo.png": "image/png", "logo-icon.png": "image/png",
 }
 NO_STORE = {"Cache-Control": "no-cache"}  # always the newest screens after an update
 
