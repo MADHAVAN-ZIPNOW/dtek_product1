@@ -104,11 +104,11 @@ def install() -> LogMonitor:
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Iyampal log monitor</title><style>
-*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;font-family:Segoe UI,system-ui,sans-serif;background:#f3f2f1;color:#201f1e}
+*{box-sizing:border-box}[hidden]{display:none!important}html,body{height:100%;overflow:hidden}#app{height:100vh;display:flex;flex-direction:column}#app main{flex:1;min-height:0;width:100%;display:flex;flex-direction:column}#app .wrap{flex:1;min-height:0}#app thead th{position:sticky;top:0;z-index:1}body{margin:0;font-family:Segoe UI,system-ui,sans-serif;background:#f3f2f1;color:#201f1e}
 header{background:#fff;border-bottom:1px solid #e1dfdd;padding:12px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
-h1{font-size:18px;margin:0;flex:1}main{padding:14px;max-width:1100px;margin:0 auto}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:12px}
-.card{background:#fff;border:1px solid #e1dfdd;border-radius:6px;padding:10px 12px}.card b{display:block;font-size:22px}.card span{font-size:12px;color:#605e5c}
+h1{font-size:18px;margin:0;flex:1}main{padding:10px 14px;max-width:1400px;margin:0 auto}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:8px}
+.card{background:#fff;border:1px solid #e1dfdd;border-radius:6px;padding:6px 12px}.card b{display:block;font-size:20px}.card span{font-size:12px;color:#605e5c}
 .bad b{color:#a4262c}.warn b{color:#a05a00}.ok b{color:#107c10}
 input,select,button{font:inherit;padding:7px 10px;border:1px solid #c8c6c4;border-radius:4px;background:#fff}button{background:#0078d4;color:#fff;border-color:#0078d4;cursor:pointer}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}.bar input{flex:1;min-width:140px}
@@ -126,8 +126,8 @@ td.t{white-space:nowrap;color:#9fb0cc}.pill{display:inline-block;min-width:38px;
 <input id="q" autocomplete="off" placeholder="Search the lines (for example: Candidate sheet, Gemini, failed)"><button id="re">Reload</button>
 <label><input type="checkbox" id="live" checked> <b id="dot" style="color:#107c10">● Live</b> (every second)</label>
 <label><input type="checkbox" id="hr"> hide requests</label><button id="clr">Clear screen</button></div>
-<div class="wrap" style="max-height:62vh;overflow:auto;border-radius:6px"><table><thead><tr><th>Time</th><th>Status</th><th>Method</th><th>Path / message</th><th>Took</th><th>Size</th><th>Client</th><th>Level</th><th>Source</th></tr></thead><tbody id="rows"></tbody></table></div>
-<p><small>Lines are kept in memory only (the last 2000 since the server started). Phone numbers, e-mail addresses and keys are masked. No call text is logged.</small></p></main></div>
+<div class="wrap" style="overflow:auto;border-radius:6px"><table><thead><tr><th>Time</th><th>Status</th><th>Method</th><th>Path / message</th><th>Took</th><th>Size</th><th>Client</th><th>Level</th><th>Source</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p style="margin:6px 0 0"><small>Lines are kept in memory only (the last 2000 since the server started). Phone numbers, e-mail addresses and keys are masked. No call text is logged.</small></p></main></div>
 <script>
 const $=id=>document.getElementById(id);let tok=localStorage.getItem("mon_tok")||"",timer=null;
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
