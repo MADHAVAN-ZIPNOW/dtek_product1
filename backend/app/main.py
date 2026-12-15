@@ -41,6 +41,8 @@ from .services import speech_local
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("pr_assistant")
+from .services import log_monitor
+log_monitor.install()  # keeps the last log lines in memory for the owner's /monitor page
 
 # Claude Code gets 60 seconds to start by default. On a busy PC that is not enough ("Control request timeout: initialize"), so give it 5 minutes.
 os.environ.setdefault("CLAUDE_CODE_STREAM_CLOSE_TIMEOUT", "300000")

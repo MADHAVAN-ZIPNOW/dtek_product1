@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
 
 from ..config import Settings, get_settings
-from ..services import call_files, candidate_sheet, doc_files
+from ..services import call_files, candidate_sheet, doc_files, log_monitor
 from ..services.app_users import AccountError
 from ..services.call_agent import EXTRA_KINDS, FILE_KINDS, TONES
 from ..services.rate_limit import RateLimiter
@@ -264,6 +264,20 @@ async def admin_stats(request: Request, user: User, settings: Annotated[Settings
     users = await asyncio.to_thread(request.app.state.users._load, True)
     calls = await asyncio.to_thread(lambda: sum(1 for k in request.app.state.calls.store._storage.keys("calls/") if k.endswith(".json.enc")))
     return await asyncio.to_thread(request.app.state.stats.snapshot, users, calls)
+
+
+@router.get("/admin/logs")
+async def admin_logs(user: User, settings: Annotated[Settings, Depends(get_settings)], level: str = "", search: str = "", limit: int = 200) -> dict:
+    """For the owner (ADMIN_EMAILS): the last server log lines kept in memory (numbers, e-mail addresses and keys masked), with counts for the last 24 hours."""
+    if not _is_admin(user, settings):
+        raise HTTPException(status_code=403, detail="Only the owner of the app can see this.")
+    return log_monitor.monitor.snapshot(level[:8], search[:80], limit)
+
+
+@public.get("/monitor", response_class=HTMLResponse, include_in_schema=False)
+async def monitor_page() -> HTMLResponse:
+    """The log monitor page. It holds no data itself: it signs the owner in and reads /api/app/admin/logs."""
+    return HTMLResponse(log_monitor.PAGE, headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex", "X-Frame-Options": "DENY"})
 
 
 @router.post("/calls", status_code=202)
