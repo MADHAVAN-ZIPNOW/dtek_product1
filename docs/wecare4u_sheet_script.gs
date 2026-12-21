@@ -54,6 +54,15 @@ function doPost(e) {
   }
 }
 
+/** The tab to write to: SHEET_NAME if it has the header row, else the first tab whose first 10 rows contain a 'Candidate Name' header. */
+function pickSheet_(ss) {
+  var named = ss.getSheetByName(SHEET_NAME), all = (named ? [named] : []).concat(ss.getSheets());
+  for (var i = 0; i < all.length; i++) {
+    var s = all[i], w = Math.max(1, Math.min(s.getLastColumn(), 30)), vals = s.getRange(1, 1, Math.min(10, s.getMaxRows()), w).getValues();
+    for (var r = 0; r < vals.length; r++) for (var k = 0; k < vals[r].length; k++) if (/candidate name/i.test(String(vals[r][k]))) return s;
+  }
+  return null;
+}
 function out_(obj) { return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON); }
 function digits_(v) { var d = String(v == null ? '' : v).replace(/\D/g, ''); return d.length >= 10 ? d.slice(-10) : ''; }
 function norm_(v) { return String(v == null ? '' : v).toLowerCase().replace(/\s+/g, ' ').trim(); }
@@ -64,7 +73,8 @@ function write_(body) {
   var seen = JSON.parse(props.getProperty('SEEN') || '[]');
   if (body.callId && seen.indexOf(body.callId) >= 0) return { ok: true, detail: 'Already written.', row: 0 };
 
-  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME);   // only this one tab, never another and never a new tab
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = pickSheet_(ss);   // the tab with the Candidate Name header row (SHEET_NAME first); never a new tab
   if (!sh) return { ok: false, detail: 'The tab "' + SHEET_NAME + '" was not found. Nothing was written.', row: 0 };
   var c = body.candidate || {};
   if (blank_(c.name) && blank_(c.mobile)) return { ok: false, detail: 'No name or mobile number in this call.', row: 0 };
