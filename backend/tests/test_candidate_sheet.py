@@ -342,3 +342,16 @@ def test_gemini_retries_when_busy_then_uses_the_backup_model(monkeypatch):
     out = asyncio.run(run())
     os.unlink(f.name)
     assert out and len(calls) == 3 and "gemini-3.5-flash-lite" in calls[-1]
+
+
+def test_the_recruiters_own_name_is_never_the_candidate():
+    call = {"owner_name": "Dhamu Thangadurai", "contact_name": "Tamo", "phone": "9000011111"}
+    assert cs.clean({"name": "Maheshwari"}, call)["name"] == "Maheshwari"  # the saved name is the recruiter's, in another spelling
+    assert cs.clean({"name": "Thamu"}, {"owner_name": "Dhamu Thangadurai", "contact_name": "", "phone": "9000011111"})["name"] == ""  # a heard recruiter name is dropped
+    assert cs.clean({"name": "Meena", "saved_name_ok": False}, {"owner_name": "Ravi", "contact_name": "Kumar", "phone": "9000011111"})["name"] == "Meena"  # the AI saw it is not the candidate
+    assert cs.clean({"name": "Meena"}, {"owner_name": "Ravi", "contact_name": "Kavitha", "phone": "9000011111"})["name"] == "Kavitha"  # a normal saved name still wins
+
+
+def test_no_salary_demand_shows_as_no_expectation():
+    c = cs.merge(cs.clean({"name": "Asha", "no_salary_demand": True, "roles": ["nurse"], "work": ["part_time"]}, {"phone": "9000011111", "contact_name": "Asha"}), [])
+    assert cs.payload({"id": "x", "started_at": "2026-12-10T10:00:00"}, c)["candidate"]["salary"] == "No Expectation"

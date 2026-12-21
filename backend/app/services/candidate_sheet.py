@@ -63,7 +63,8 @@ PROMPT = """This is a phone call on {date} between the recruiter ("me", {me}) an
 
 Fill ONLY what was really said about the person. Use an empty string, empty list, 0 or null when something was not said. Answer ONE JSON object with exactly these keys:
 - "person": "candidate" (looking for work), "patient" (needs care or is asking for a service) or "other"
-- "name": the name the OTHER person (not the recruiter) clearly says for themselves, in English letters. If you are not sure it was said, use "". Never use the recruiter's name or a name from a greeting
+- "name": the name the OTHER person (not the recruiter) clearly says for themselves, in English letters. If you are not sure it was said, use "". NEVER the recruiter's name ({me}, in any spelling or pronunciation, for example Dhamu / Thamu / Tamo / Thamo), never a name from a greeting, never a family member's name
+- "saved_name_ok": the name saved in the phone for the other person is "{who}". true when that is plausibly the OTHER person's own name; false when it is the recruiter's name ({me}, any spelling) or someone else's; null when you cannot tell
 - "age": a number, or 0
 - "gender": "Female" or "Male" only when it is clear from the conversation, otherwise ""
 - "mobile": a phone number if the person says one, otherwise ""
@@ -133,6 +134,23 @@ def _notes(v: Any) -> str:
     return (cut[:end + 1] if end > 600 else cut).strip()
 
 
+def _skeleton(word: str) -> str:
+    """A name by its sound, so Dhamu, Thamu, Tamo and Thamo all become "tm": letters only, th/dh/bh/kh/gh/ph as one sound, no vowels."""
+    w = re.sub(r"[^a-z]", "", word.lower())
+    for a, b in (("dh", "d"), ("th", "t"), ("bh", "b"), ("kh", "k"), ("gh", "g"), ("ph", "p")):
+        w = w.replace(a, b)
+    w = w.replace("d", "t").replace("z", "s").replace("w", "v")
+    return re.sub(r"[aeiouy]", "", w)
+
+
+def is_recruiter_name(name: str, call: dict[str, Any]) -> bool:
+    """True when this name is the recruiter's own (the phone's owner, or a name in CANDIDATE_RECRUITER_NAMES), in any spelling."""
+    words = re.split(r"[\s,.]+", f"{call.get('owner_name') or ''} {os.getenv('CANDIDATE_RECRUITER_NAMES', '')}")
+    mine = {_skeleton(w) for w in words if len(w) >= 3}
+    mine.discard("")
+    return any(len(_skeleton(w)) >= 2 and _skeleton(w) in mine for w in re.split(r"[\s,.]+", name or "") if len(w) >= 3)
+
+
 def clean(raw: dict[str, Any], call: dict[str, Any]) -> dict[str, Any]:
     """Whatever the AI returned, made safe. The mobile is the number the call was made with when there is one."""
     roles = _pick(raw, "roles", ("nurse", "care_assistant", "care_taker", "home_assistant", "other", "patient"))
@@ -144,7 +162,12 @@ def clean(raw: dict[str, Any], call: dict[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError):
         age = 0
     saved = _s(call.get("contact_name"), 60)  # the name saved in the phone is the real one: it wins over any name the AI heard (names are often misheard)
-    name = saved if saved and not re.fullmatch(r"[\d\s+()-]+", saved) else _s(raw.get("name"), 60)
+    if saved and (raw.get("saved_name_ok") is False or is_recruiter_name(saved, call)):
+        saved = ""  # unless it is the recruiter's own name (an uploaded recording is often saved under the owner's name) or the AI saw it is not the candidate
+    heard = _s(raw.get("name"), 60)
+    if heard and is_recruiter_name(heard, call):
+        heard = ""  # the recruiter is never the candidate
+    name = saved if saved and not re.fullmatch(r"[\d\s+()-]+", saved) else heard
     years = raw.get("experience_years")
     cand = {
         "name": name, "age": age if 14 <= age <= 80 else 0, "gender": raw.get("gender") if raw.get("gender") in ("Female", "Male") else "",
@@ -342,7 +365,7 @@ def payload(call: dict[str, Any], cand: dict[str, Any]) -> dict[str, Any]:
     ev = cand.get("eval") or evaluate(cand)
     return {"callId": call.get("id", ""), "date": dt.strftime("%d-%b-%Y") if dt else "", "candidate": {
         "name": cand["name"], "age": cand["age"] or "", "mobile": cand["mobile"], "qualification": cand["qualification"], "experience": cand["experience"],
-        "salary": cand["salary_text"], "role": cand.get("role_text", ""), "location": cand["location"], "district": cand["district"], "source": cand["source"],
+        "salary": cand["salary_text"] or ("No Expectation" if cand.get("no_salary_demand") else ""), "role": cand.get("role_text", ""), "location": cand["location"], "district": cand["district"], "source": cand["source"],
         "work_pref": _work_text(cand.get("work") or []), "notes": cand["notes"], "shift": cand["shift"], "gender": cand["gender"],
         "duty": DUTY_TEXT.get(cand.get("duty_hours") or "", "")},
         "rating": {"color": ev["color"], "reasons": [ev["remarks"]] if ev["remarks"] else []}}
