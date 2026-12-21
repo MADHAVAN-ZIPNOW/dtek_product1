@@ -18,6 +18,7 @@ class RecordingJobService : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         Thread {
             try {
+                RecorderService.sync(applicationContext)  // the phone may have stopped the watcher while the app was closed: start it again
                 Uploader.run(applicationContext)
                 FolderWatcher.pollOnce(applicationContext)
                 Updater.notifyIfNew(applicationContext)  // a new version of the app: a notification, even when the app is closed
@@ -37,6 +38,21 @@ class RecordingJobService : JobService() {
 object Jobs {
     private const val ON_NEW_AUDIO = 71
     private const val PERIODIC = 72
+    private const val AFTER_CALL_1 = 73
+    private const val AFTER_CALL_2 = 74
+
+    /** A call has just ended (even with the app closed): look for the recording after the recorder has finished writing it, and again a bit later, then keep the watchers going. */
+    fun afterCall(c: Context) {
+        schedule(c)
+        try { RecorderService.sync(c) } catch (e: Exception) { /* not allowed right now: the jobs below do the work */ }
+        val js = c.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+        val comp = ComponentName(c, RecordingJobService::class.java)
+        for ((id, delay) in listOf(AFTER_CALL_1 to 20_000L, AFTER_CALL_2 to 90_000L)) {
+            try {
+                js.schedule(JobInfo.Builder(id, comp).setMinimumLatency(delay).setOverrideDeadline(delay + 60_000L).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build())
+            } catch (e: Exception) { android.util.Log.w("DTEK", "Could not schedule the after-call check: ${e.message}") }
+        }
+    }
 
     fun schedule(c: Context) {
         val js = c.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler

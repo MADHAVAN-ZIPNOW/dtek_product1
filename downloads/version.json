@@ -1,1 +1,1 @@
-{"versionCode": 62, "versionName": "1.0.61", "notes": "Say \"Hi Iyampal\" to wake the assistant. Call summaries are fuller and clearer, with every point, number and date.", "mandatory": false}
+﻿{"versionCode": 63, "versionName": "1.0.62", "notes": "Call notes now start by themselves when a call ends, even if the app is closed. Allow phone state and \"no battery limits\" when asked. NOTE: install this once by hand (the app was re-signed); updates are automatic after that.", "mandatory": false}

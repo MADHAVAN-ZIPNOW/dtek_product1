@@ -27,6 +27,10 @@ import java.net.URLEncoder
 class CallRecapReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         if (i.action != TelephonyManager.ACTION_PHONE_STATE_CHANGED) return
+        // A call just ended: wake the upload even when the app is closed (this receiver runs without the app), so the notes start at once
+        if (i.getStringExtra(TelephonyManager.EXTRA_STATE) == TelephonyManager.EXTRA_STATE_IDLE && Prefs.watching(c) && Prefs.token(c).isNotEmpty()) {
+            try { Jobs.afterCall(c.applicationContext) } catch (e: Exception) { /* the 15-minute job is the backup */ }
+        }
         if (!Prefs.recapOnCall(c) || Prefs.token(c).isEmpty() || !Settings.canDrawOverlays(c)) return
         val state = i.getStringExtra(TelephonyManager.EXTRA_STATE) ?: return
         @Suppress("DEPRECATION") val number = i.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)

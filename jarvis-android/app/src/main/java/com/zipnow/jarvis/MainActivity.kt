@@ -62,9 +62,28 @@ class MainActivity : Activity() {
         web.loadUrl("file:///android_asset/www/index.html")
         Jobs.schedule(this)
         RecorderService.sync(this)
+        askBackgroundAccess()
         ListenService.sync(this)  // a shift that was on goes on listening when the app is opened
         AssistService.sync(this)  // hands-free Iyampal too
         PlaceService.sync(this)  // location sharing resumes when the app is opened (Android does not allow starting it at boot)
+    }
+
+    /** Once, when automatic notes are on: (1) phone-state permission, so Android tells the app when a call ends even if the app is closed; (2) no battery saving for the app, so the watcher is not stopped. */
+    private fun askBackgroundAccess() {
+        if (!Prefs.watching(this) || Prefs.token(this).isEmpty()) return
+        val sp = getSharedPreferences("bgAccess", MODE_PRIVATE)
+        try {
+            if (!Uploader.has(this, Manifest.permission.READ_PHONE_STATE) && !sp.getBoolean("askedPhone", false)) {
+                sp.edit().putBoolean("askedPhone", true).apply()
+                requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE), 96)
+                return
+            }
+            val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
+            if (!pm.isIgnoringBatteryOptimizations(packageName) && !sp.getBoolean("askedBattery", false)) {
+                sp.edit().putBoolean("askedBattery", true).apply()
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+            }
+        } catch (e: Exception) { /* the person can allow it in Settings */ }
     }
 
     override fun onNewIntent(intent: Intent) {

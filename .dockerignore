@@ -12,3 +12,7 @@ jarvis-android/app/build
 jarvis-android/.gradle
 jarvis-android/build
 dist/
+
+jarvis-android/keystore.properties
+*.jks
+jarvis-android/local.properties
