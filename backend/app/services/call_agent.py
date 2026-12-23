@@ -481,9 +481,30 @@ class CallAgent:
         logger.info("Call %s: %s", str(call.get("id", ""))[:8], text)  # the step names only, never call text
         await asyncio.to_thread(self.store.save, call)
 
+    def _start_keepalive(self) -> None:
+        """While a call is being made into notes, the server calls its own public address now and then. Azure puts a server to sleep after a few minutes
+        without web requests, and with the phone app closed nobody else calls it: the notes would be lost half-way (the 'interrupted by the restart' failures)."""
+        task = getattr(self, "_keepalive", None)
+        if task is not None and not task.done():
+            return
+        base = (os.getenv("KEEPALIVE_URL") or os.getenv("FRONTEND_URL") or "").strip().rstrip("/")
+        if not base.startswith("https://"):
+            return  # local runs and tests: nothing to keep awake
+
+        async def loop() -> None:
+            while self.running:
+                try:
+                    await self.http.get(base + "/api/health", timeout=20, headers={"User-Agent": "Iyampal-keepalive"})
+                except Exception:  # noqa: BLE001 - the next round tries again
+                    pass
+                await asyncio.sleep(45)
+
+        self._keepalive = asyncio.create_task(loop())
+
     async def process(self, call: dict[str, Any], audio_path: str) -> None:
         """Runs in the background after the phone uploaded the recording. Never raises: a failure is saved on the call."""
         self.running.add(call["id"])
+        self._start_keepalive()
         if self._one_at_a_time.locked():
             await self._stage(call, "Waiting for your other calls to finish")
         try:
