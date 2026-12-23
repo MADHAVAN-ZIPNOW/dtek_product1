@@ -6,6 +6,7 @@ calls. Uploading a recording starts the work in the background; the phone checks
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import html
 import json
 import os
@@ -303,6 +304,7 @@ async def upload_call(
         raise HTTPException(status_code=403, detail="Please accept the recording notice in the Iyampal app first (Settings, Privacy and your data).")
     workdir = Path(tempfile.mkdtemp(prefix="call-"))
     path, size, cap = workdir / "call.bin", 0, settings.meeting_upload_max_mb * 1024 * 1024
+    digest = hashlib.sha256()
     try:
         with path.open("wb") as out:
             first = True
@@ -317,12 +319,20 @@ async def upload_call(
                 if size > cap:
                     raise HTTPException(status_code=413, detail="That recording is too large.")
                 out.write(chunk)
+                digest.update(chunk)
         if size == 0:
             raise HTTPException(status_code=422, detail="The recording is empty.")
     except BaseException:
         shutil.rmtree(workdir, ignore_errors=True)
         raise
+    sha = digest.hexdigest()
+    for same in await asyncio.to_thread(agent.store.list, user["id"]):
+        if same.get("audio_sha") == sha and same.get("status") == "processing":
+            shutil.rmtree(workdir, ignore_errors=True)  # this exact recording is already being made into notes: never twice, so no double rows in the sheet
+            return {"id": same["id"], "status": same["status"]}
     call = await asyncio.to_thread(agent.new_call, user, {"contact_name": contact_name, "phone": phone, "direction": direction, "duration": duration, "started_at": started_at, "source": source, "label": label})
+    call["audio_sha"] = sha
+    await asyncio.to_thread(agent.store.save, call)
     if call.get("candidate_sheet") or os.getenv("KEEP_AUDIO_FOR_RETRY", "") == "all":
         # the recording is kept (encrypted) only until the notes are made, so a failed or cut-off call is made again by the server itself; then it is deleted
         try:

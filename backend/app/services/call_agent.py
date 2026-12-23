@@ -130,7 +130,7 @@ class CallStore:
 
     @staticmethod
     def _summary(c: dict[str, Any]) -> dict[str, Any]:
-        return ({k: c.get(k) for k in ("id", "title", "summary", "contact_name", "phone", "started_at", "direction", "duration", "source", "status", "stage", "error", "clarity", "label")}
+        return ({k: c.get(k) for k in ("id", "title", "summary", "contact_name", "phone", "started_at", "direction", "duration", "source", "status", "stage", "error", "clarity", "label", "audio_sha")}
                 | {"counts": {k: len(v) for k, v in call_files.sections(c.get("rows") or []).items()},
                    "promises_open": sum(1 for p in c.get("promises") or [] if not p.get("done")), "quote_status": (c.get("quote") or {}).get("status", "")})
 
