@@ -170,3 +170,40 @@ def test_weak_spans_join_close_unsure_parts_worst_first():
     out = weak_spans([(0.0, 2.0, -1.0), (3.0, 5.0, -1.2), (40.0, 42.0, -2.0)])
     assert out[0][0] == 40.0 and len(out) == 2
     assert out[1][:2] == (0.0, 5.0) and abs(out[1][2] + 1.1) < 1e-9
+
+
+class _Resp:
+    def __init__(self, code, text="", body=None):
+        self.status_code, self.text, self._body, self.headers = code, text, body or {}, {}
+
+    def json(self):
+        return self._body
+
+
+def test_a_used_up_daily_limit_switches_to_the_turbo_model_at_once(tmp_path, monkeypatch):
+    """Groq's 'requests per day' limit cannot be waited out in minutes: the next model is tried straight away, and the queue is not blocked."""
+    import asyncio
+
+    speech_groq._DAY_LIMITED.clear()
+    monkeypatch.setenv("GROQ_MODEL", "whisper-large-v3")
+    seen = []
+
+    class Http:
+        async def post(self, url, headers=None, data=None, files=None, timeout=0):
+            seen.append(data["model"])
+            if data["model"] == "whisper-large-v3":
+                return _Resp(429, 'Rate limit reached ... on requests per day (RPD): Limit 100, Used 100')
+            return _Resp(200, body={"text": "ok", "segments": []})
+
+    f = tmp_path / "a.mp3"
+    f.write_bytes(b"x")
+    out = asyncio.run(speech_groq._send(Http(), f, "key"))
+    assert out["text"] == "ok" and seen == ["whisper-large-v3", "whisper-large-v3-turbo"]
+    seen.clear()
+    asyncio.run(speech_groq._send(Http(), f, "key"))
+    assert seen == ["whisper-large-v3-turbo"]  # the used-up model is not asked again for a while
+    speech_groq._DAY_LIMITED["whisper-large-v3-turbo"] = 9e12
+    with pytest.raises(Exception) as err:
+        asyncio.run(speech_groq._send(Http(), f, "key"))
+    assert "limit for today" in str(err.value)
+    speech_groq._DAY_LIMITED.clear()

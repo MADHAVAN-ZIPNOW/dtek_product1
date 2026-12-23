@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -161,6 +162,20 @@ async def _split(audio: str, workdir: Path, ffmpeg: str) -> list[tuple[Path, flo
     return [(p, i * float(seconds)) for i, p in enumerate(parts)]
 
 
+_DAY_LIMITED: dict[str, float] = {}  # model -> until when Groq said its DAILY limit is used up (waiting a few minutes cannot help)
+
+
+def _day_limit(text: str) -> bool:
+    t = text.lower()
+    return "per day" in t or "(rpd)" in t or "(asd)" in t or "audio seconds per day" in t
+
+
+def _models() -> list[str]:
+    """The main model, then the turbo one (its own daily counter), skipping any whose daily limit is used up."""
+    wanted = [m for m in (model(), (os.getenv("GROQ_FALLBACK_MODEL", "whisper-large-v3-turbo") or "").strip()) if m]
+    return [m for i, m in enumerate(wanted) if m not in wanted[:i] and _DAY_LIMITED.get(m, 0.0) < time.time()]
+
+
 async def _send(http: httpx.AsyncClient, path: Path, key: str, force_language: str = "", hint: str | None = None) -> dict[str, Any]:
     """One audio file to Groq, retrying on rate limits (429), server errors and network problems."""
     data = {"model": model(), "response_format": "verbose_json", "temperature": "0"}
@@ -182,6 +197,10 @@ async def _send(http: httpx.AsyncClient, path: Path, key: str, force_language: s
     last = ""
     for attempt in range(1, TRIES + 1):
         wait = min(2 ** attempt, 30)
+        usable = _models()
+        if not usable:
+            raise MediaError("Groq's speech limit for today is used up. It starts again within a day; the notes will be made after that.")
+        data["model"] = usable[0]
         try:
             res = await http.post(URL, headers={"Authorization": f"Bearer {key}"}, data=data,
                                   files={"file": (path.name, path.read_bytes(), "audio/mpeg")}, timeout=300)
@@ -193,6 +212,10 @@ async def _send(http: httpx.AsyncClient, path: Path, key: str, force_language: s
             last = f"HTTP {res.status_code}: {res.text[:200]}"
             if res.status_code in (401, 403):
                 raise MediaError("Groq refused the API key. Check GROQ_API_KEY.")
+            if res.status_code == 429 and _day_limit(res.text):
+                _DAY_LIMITED[data["model"]] = time.time() + 3600  # look again in an hour
+                logger.warning("Groq daily limit used up for %s; trying the next model", data["model"])
+                continue
             if res.status_code == 429:
                 try:
                     wait = max(wait, min(float(res.headers.get("retry-after", 0)), 120))
