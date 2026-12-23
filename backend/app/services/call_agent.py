@@ -16,6 +16,7 @@ import os
 import re
 import secrets
 import shutil
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -30,6 +31,7 @@ from .speech_azure import extract_audio, find_ffmpeg
 
 logger = logging.getLogger("pr_assistant.calls")
 ID_RE = re.compile(r"^[0-9a-f]{16}$")
+MAX_TRIES = 3  # a call that fails (or is cut off by a restart) is made again by the server by itself, up to this many tries in all
 EXTRA_KINDS = {"quote": "docx", "invoice": "docx", "proposal": "pptx"}  # made on request from the call card; stored like the other files
 FILE_KINDS = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
               "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -121,6 +123,7 @@ class CallStore:
 
     def __init__(self, storage, secret: str) -> None:
         self._storage = storage
+        self.to_retry: list[tuple[str, str]] = []  # (person, call id) of calls a restart interrupted that still have their recording: made again by themselves
         self._fernet = Fernet(base64.urlsafe_b64encode(hashlib.sha256(("calls:" + secret).encode()).digest()))
         self._index: dict[str, dict[str, dict[str, Any]]] = {}  # person -> call id -> the short summary the Calls tab shows (the phone asks for it every few seconds)
         self._lite: dict[str, dict[str, dict[str, Any]]] = {}  # person -> call id -> the call without its word-for-word text (Clients, Weekly, the call pop-up and the exports use this)
@@ -239,6 +242,7 @@ class CallStore:
         self._lite.clear()
         """After a restart: calls that were still being made can never finish (their work died with the server). Say so instead of leaving them spinning."""
         n = 0
+        audio_keys = {k for k in self._storage.keys("calls/") if k.endswith(".audio.enc")}  # recordings kept for a retry (WeCare4U): those calls start again instead of failing
         for key, raw in self._storage.items("calls/", ".json.enc"):
             if not key.endswith(".json.enc"):
                 continue
@@ -247,10 +251,42 @@ class CallStore:
             except (InvalidToken, ValueError):
                 continue
             if c.get("status") == "processing":
-                c.update(status="failed", stage="Failed", error="The server restarted while making these notes. Please add the recording again.")
+                tries = int(c.get("tries") or 0) + 1
+                if tries < MAX_TRIES and self._key(c["user"], c["id"], "audio") in audio_keys:
+                    c.update(tries=tries, stage="Starting again after a restart", error="")
+                    self.to_retry.append((c["user"], c["id"]))
+                else:
+                    c.update(status="failed", stage="Failed", error="The server restarted while making these notes. Please add the recording again.")
+                    self.drop_audio(c["user"], c["id"])
                 self._storage.put(key, self._fernet.encrypt(json.dumps(c, ensure_ascii=False).encode()))
                 n += 1
         return n
+
+    def keep_audio(self, user_id: str, call_id: str, data: bytes) -> bool:
+        """The recording, encrypted, until the notes are made (or the retries are used up). Only small ones; it is deleted as soon as the call is finished."""
+        if not data or len(data) > 40 * 1024 * 1024:
+            return False
+        self._storage.put(self._key(user_id, call_id, "audio"), self._fernet.encrypt(data))
+        return True
+
+    def get_audio(self, user_id: str, call_id: str) -> bytes | None:
+        try:
+            raw = self._storage.get(self._key(user_id, call_id, "audio"))
+            return self._fernet.decrypt(raw) if raw else None
+        except (KeyError, InvalidToken):
+            return None
+
+    def has_audio(self, user_id: str, call_id: str) -> bool:
+        try:
+            return self._storage.get(self._key(user_id, call_id, "audio")) is not None
+        except KeyError:
+            return False
+
+    def drop_audio(self, user_id: str, call_id: str) -> None:
+        try:
+            self._storage.delete(self._key(user_id, call_id, "audio"))
+        except KeyError:
+            pass
 
     def _read(self, key: str) -> bytes | None:
         try:
@@ -363,6 +399,7 @@ class CallStore:
 
     def delete(self, user_id: str, call_id: str) -> bool:
         found = False
+        self.drop_audio(user_id, call_id)
         for ext in ("json", *FILE_KINDS):
             try:
                 found = self._storage.delete(self._key(user_id, call_id, ext)) or found
@@ -403,6 +440,7 @@ class CallAgent:
         self.claude, self.model, self.store, self.http = claude, model, store, http
         self.default_country = default_country
         self.running: set[str] = set()
+        self.retry_due: dict[str, tuple[str, float]] = {}  # call id -> (person, when to try again): calls that failed and still have their recording
         self.workspace = None  # the business profile store, set by the app: logo, profession, payment link, webhook (None = those extras are off)
         self._sheet_retry: dict[str, float] = {}
         self._sheet_busy: set[str] = set()
@@ -511,12 +549,46 @@ class CallAgent:
             async with self._one_at_a_time:
                 await self._process(call, audio_path)
         except Exception as exc:  # noqa: BLE001 - saved on the call so the phone can show why
+            message = str(exc)[:300] or type(exc).__name__
             logger.warning("Call %s failed: %s", call["id"], type(exc).__name__)
-            call["status"], call["stage"], call["error"] = "failed", "Failed", str(exc)[:300] or type(exc).__name__
+            tries = int(call.get("tries") or 0) + 1
+            if "No speech" not in message and tries < MAX_TRIES and await asyncio.to_thread(self.store.has_audio, call["user"], call["id"]):
+                # the server still has the recording (WeCare4U): it makes the notes again by itself in a few minutes, so nobody has to press anything
+                call["tries"], call["status"], call["error"] = tries, "processing", ""
+                call["stage"] = f"Trying again by itself (try {tries + 1} of {MAX_TRIES})"
+                self.retry_due[call["id"]] = (call["user"], time.time() + 120 * tries)
+            else:
+                call["status"], call["stage"], call["error"] = "failed", "Failed", message
         finally:
             await asyncio.to_thread(self.store.save, call)
             self.running.discard(call["id"])
-            shutil.rmtree(Path(audio_path).parent, ignore_errors=True)  # the recording itself is never kept on the server
+            if call.get("status") != "processing":
+                await asyncio.to_thread(self.store.drop_audio, call["user"], call["id"])  # finished (or given up): the recording is deleted
+            shutil.rmtree(Path(audio_path).parent, ignore_errors=True)  # the working copy is never kept
+
+    async def retry_loop(self) -> None:
+        """Makes the notes again for calls that failed or were cut off by a restart, while the server still has their recording. Runs for the life of the server."""
+        for user, cid in list(self.store.to_retry):
+            self.retry_due[cid] = (user, time.time() + 15)
+        self.store.to_retry.clear()
+        while True:
+            await asyncio.sleep(30)
+            try:
+                now = time.time()
+                for cid, (user, at) in list(self.retry_due.items()):
+                    if at > now or cid in self.running:
+                        continue
+                    self.retry_due.pop(cid, None)
+                    call = await asyncio.to_thread(self.store.get, user, cid)
+                    data = await asyncio.to_thread(self.store.get_audio, user, cid)
+                    if not call or call.get("status") != "processing" or not data:
+                        continue
+                    workdir = Path(tempfile.mkdtemp(prefix="call-"))
+                    (workdir / "call.bin").write_bytes(data)
+                    logger.info("Call %s: trying again (try %d of %d)", cid[:8], int(call.get("tries") or 0) + 1, MAX_TRIES)
+                    asyncio.create_task(self.process(call, str(workdir / "call.bin")))
+            except Exception:  # noqa: BLE001 - never let the loop die
+                logger.exception("Retry loop problem")
 
     async def _process(self, call: dict[str, Any], audio_path: str) -> None:
         if True:
@@ -536,19 +608,28 @@ class CallAgent:
                     voice = clean_voice
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Noise clean-up failed (%s); the normal audio is used.", type(exc).__name__)
-            lines, read = await speech_groq.transcribe_full(voice, ffmpeg, names=", ".join(n for n in (call.get("owner_name"), call.get("contact_name")) if n) + ".")
-            call["read"] = read
-            if not lines:
-                raise RuntimeError("No speech was heard in this recording.")
-            call["lines"] = [{"offset": ln.get("offset", 0), "text": ln.get("text", "")} for ln in lines]
             who = call["contact_name"] or call["phone"] or "the other person"
             me = call.get("owner_name") or "Me"
+            heard = None
+            if call.get("candidate_sheet"):  # the WeCare4U login: Gemini is the MAIN listener (Tamil + English, names, numbers, who said what); Groq is only the backup
+                heard = await speech_gemini.dialogue(self.http, voice, me, call["contact_name"] or "", 0)
+                if heard:
+                    try:
+                        seconds = await speech_groq._duration(voice, ffmpeg)
+                    except Exception:  # noqa: BLE001 - only used for the call length
+                        seconds = 0
+                    call["read"] = {"engine": "gemini-main", "seconds": seconds, "unread": 0}
+                    call["lines"] = [{"offset": 0, "text": d["text"]} for d in heard if d.get("text")]
+            if not heard:
+                lines, read = await speech_groq.transcribe_full(voice, ffmpeg, names=", ".join(n for n in (call.get("owner_name"), call.get("contact_name")) if n) + ".")
+                call["read"] = read
+                if not lines:
+                    raise RuntimeError("No speech was heard in this recording.")
+                call["lines"] = [{"offset": ln.get("offset", 0), "text": ln.get("text", "")} for ln in lines]
+                if call.get("candidate_sheet"):
+                    call["read"]["engine"] = "groq"  # Gemini could not listen: Groq + Claude made the text this time
 
             await self._stage(call, "Working out who said what")
-            heard = None
-            if call.get("candidate_sheet"):  # the WeCare4U login: Gemini listens to the whole call (Tamil + English, names, numbers)
-                heard = await speech_gemini.dialogue(self.http, voice, me, call["contact_name"] or "", sum(len(ln["text"]) for ln in call["lines"]))
-                call["read"]["engine"] = "gemini" if heard else "groq"
             call["dialogue"] = heard or await self._dialogue(call, me, who, call["lines"])
             call["clarity"] = call_files.clarity_of(call)  # Clear / Partly clear / Very noisy: shown on the call card and in the Excel, Word and PowerPoint
             if not call.get("duration") and (call.get("read") or {}).get("seconds"):  # the phone did not say how long it was: the length of the recording is used
@@ -574,7 +655,7 @@ class CallAgent:
                 if not call.get("candidate_sheet"):
                     return None
                 try:
-                    return await candidate_sheet.extract(self.think, call)
+                    return await candidate_sheet.extract(self.think_claude, call)
                 except Exception as exc:  # noqa: BLE001 - the notes are still made without it
                     logger.warning("Candidate step failed: %s", type(exc).__name__)
                     return None
@@ -611,6 +692,16 @@ class CallAgent:
             asyncio.create_task(self.deliver(call, "call.done"))  # the owner's webhook (Google Sheets, a CRM), if one is set
             if call.get("candidate"):
                 asyncio.create_task(self.deliver_candidate(call))  # the WeCare4U candidate sheet
+
+    async def think_claude(self, system: str, user: str, timeout: int = 150) -> str:
+        """The WeCare4U sheet's name and remarks are written by Claude (much better Tamil notes than the small fast Groq model); Groq only if Claude fails."""
+        try:
+            text = await self.claude.run_custom(user, self._options(system), timeout=timeout)
+            if str(text or "").strip():
+                return text
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Claude could not write the candidate details (%s); the backup model is used.", type(exc).__name__)
+        return await self.think(system, user)
 
     async def think(self, system: str, user: str, timeout: int = 90) -> str:
         """One AI answer as text (JSON when asked in the prompt): a fast Groq text model first, Claude as the backup."""
@@ -657,7 +748,7 @@ class CallAgent:
         if not force and done.get("ok") and str(done.get("detail") or "").startswith("Added row"):  # it already has its own row: another tap must not add a second one
             return {"ok": True, "detail": "Already in the sheet. " + str(done["detail"])}
         try:
-            found = await candidate_sheet.extract(self.think, call)
+            found = await candidate_sheet.extract(self.think_claude, call)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Candidate step failed on resend: %s", type(exc).__name__)
             found = None

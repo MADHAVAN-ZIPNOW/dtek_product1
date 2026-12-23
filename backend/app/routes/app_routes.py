@@ -323,6 +323,12 @@ async def upload_call(
         shutil.rmtree(workdir, ignore_errors=True)
         raise
     call = await asyncio.to_thread(agent.new_call, user, {"contact_name": contact_name, "phone": phone, "direction": direction, "duration": duration, "started_at": started_at, "source": source, "label": label})
+    if call.get("candidate_sheet") or os.getenv("KEEP_AUDIO_FOR_RETRY", "") == "all":
+        # the recording is kept (encrypted) only until the notes are made, so a failed or cut-off call is made again by the server itself; then it is deleted
+        try:
+            await asyncio.to_thread(lambda: agent.store.keep_audio(user["id"], call["id"], path.read_bytes()))
+        except Exception:  # noqa: BLE001 - no retry copy: the call is still processed normally
+            pass
     asyncio.create_task(agent.process(call, str(path)))
     return {"id": call["id"], "status": call["status"]}
 

@@ -128,6 +128,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             logger.info("Marked %d call(s) that were interrupted by the restart as failed", fixed)
     except Exception:  # noqa: BLE001 - never stop the server because of housekeeping
         logger.exception("Could not tidy the saved calls at start")
+    retry_task = asyncio.create_task(app.state.calls.retry_loop())  # failed or restart-cut calls that still have their recording are made again by themselves
     app.state.meetings = None
     app.state.auto = None
     auto_task: asyncio.Task[None] | None = None
@@ -147,6 +148,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        retry_task.cancel()
         if switch_task:
             switch_task.cancel()
         await app.state.pool.stop()
